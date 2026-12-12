@@ -99,6 +99,15 @@ L'intégration continue applique la marque d'exemple à une vraie machine Ubuntu
 - **GRUB** : le thème et les entrées de menu générées sont gravés dans une image amorçable que le vrai GRUB affiche dans une machine virtuelle QEMU ; l'écran est capturé.
 - **Plymouth** : le démon de démarrage affiche le thème sur un écran X virtuel (moteur de rendu x11 de Plymouth) ; l'écran est capturé.
 
+<table>
+<tr>
+<td width="50%"><img src="captures/marque-grub-reel.jpg" alt="Menu GRUB réel à la marque"><br>Menu GRUB réel (QEMU) avec la marque d'exemple.</td>
+<td width="50%"><img src="captures/marque-plymouth-reel.jpg" alt="Écran Plymouth réel à la marque"><br>Écran de démarrage Plymouth réel (écran virtuel).</td>
+</tr>
+</table>
+
+Sous Ubuntu, le thème Plymouth est choisi par `update-alternatives` (Ubuntu ne fournit pas `plymouth-set-default-theme`), puis l'initramfs est régénéré ; sous RHEL, par `plymouth-set-default-theme -R`.
+
 Chaque capture doit montrer la couleur de la marque, puis la marque est retirée et le retour à l'état d'origine est contrôlé. La même vérification se rejoue sur une machine de test de la banque : `sudo deploy/ci/rendu_demarrage.sh sortie "#18B69B"`.
 
 **Kubernetes** : le thème de connexion est monté dans Keycloak depuis un ConfigMap (`aegis-keycloak-theme`, par `spec.unsupported.podTemplate` de l'opérateur) ; aucune image Keycloak à construire. Le thème est limité à 900 Ko (logos et fond compris).

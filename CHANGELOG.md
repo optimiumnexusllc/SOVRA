@@ -2,6 +2,21 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.26.1 — écran de démarrage Plymouth activé sous Ubuntu, rendus réels publiés
+
+### Corrigé
+- **Plymouth sous Ubuntu** : Ubuntu ne fournit pas `plymouth-set-default-theme`. `sovra marque appliquer` choisit désormais le thème par le mécanisme `update-alternatives` (le groupe `default.plymouth` est créé s'il n'existe pas encore, cas d'une installation minimale), puis régénère l'initramfs (`update-initramfs -u`, ou `dracut -f`). `sovra marque restaurer` retire le thème des alternatives. Sur RHEL et dérivés, `plymouth-set-default-theme -R` reste utilisé.
+- **Contrôle de rendu** : le démon Plymouth est lancé comme au démarrage (`splash` sur la ligne de commande du noyau) en ignorant la console série de la machine de test, qui forçait l'affichage texte. Les fichiers produits restent lisibles par l'archivage des résultats.
+
+### Vérifié
+- Rendu réel en intégration continue, sur la marque d'exemple « HORIZON IA » :
+  - **GRUB** dans QEMU : thème, entrées de menu « HORIZON IA GNU/Linux », barre de progression et slogan affichés ; environ 1,1 % des pixels à la couleur de la marque, 80 teintes ;
+  - **Plymouth** sur écran X virtuel : thème de la marque chargé par le démon (journal `load_theme` et textes « HORIZON IA » et slogan rendus), 0,82 % des pixels à la couleur de la marque, 142 teintes.
+- Les deux captures sont dans `docs/captures/marque-grub-reel.jpg` et `docs/captures/marque-plymouth-reel.jpg`.
+
+### Ce qui reste, en toute franchise
+- Rendu vérifié en machine virtuelle et sur écran virtuel ; sur un serveur physique, la résolution et le pilote graphique peuvent changer la mise en page, et une console série (iLO, iDRAC en mode texte) affiche le menu texte et les messages de démarrage sans thème graphique.
+
 ## 3.26.0 — démarrage à la marque vérifié à l'écran, thème de connexion sur Kubernetes, publication automatique
 
 ### Démarrage : rendu réel, vérifié à chaque modification
