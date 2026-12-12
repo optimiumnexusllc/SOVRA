@@ -107,7 +107,8 @@ def test_litellm_guardrail_masks_french_and_african_pii(presidio_api):
     assert "<RIB_AFRIQUE>" in masked and "<PERSON>" in masked, masked
 
 
-def test_demarrage_comme_dans_l_image_officielle(tmp_path):
+@pytest.mark.parametrize("registre", ["defaut", "sovra"])
+def test_demarrage_comme_dans_l_image_officielle(tmp_path, registre):
     """L'image officielle fournit AUSSI son registre de reconnaisseurs par défaut (anglais seul). Sans section
     « recognizer_registry » dans analyzer.yaml, le moteur refusait de démarrer (langues incohérentes) : constaté
     lors de la recette tout-en-un 3.24. Reproduit ici avec le registre par défaut de la bibliothèque."""
@@ -120,9 +121,10 @@ def test_demarrage_comme_dans_l_image_officielle(tmp_path):
             m["model_name"] = m["model_name"].replace("_lg", "_sm")
     (tmp_path / "nlp.yaml").write_text(yaml.safe_dump(nlp))
     defaut = Path(presidio_analyzer.__file__).parent / "conf" / "default_recognizers.yaml"
+    fichier = defaut if registre == "defaut" else HERE / "recognizers.yaml"  # l'image fournit le sien (Dockerfile)
     moteur = AnalyzerEngineProvider(analyzer_engine_conf_file=HERE / "analyzer.yaml",
                                     nlp_engine_conf_file=tmp_path / "nlp.yaml",
-                                    recognizer_registry_conf_file=defaut).create_engine()
+                                    recognizer_registry_conf_file=fichier).create_engine()
     trouves = {r.entity_type for r in moteur.analyze(
         "Jean Dupont, IBAN FR7630006000011234567890189, jean.dupont@banque.fr, tél +33 6 12 34 56 78", language="fr")}
     assert {"PERSON", "IBAN_CODE", "EMAIL_ADDRESS", "PHONE_NUMBER"} <= trouves
