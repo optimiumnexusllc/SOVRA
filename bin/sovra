@@ -231,8 +231,14 @@ cmd_creds() {
 EOF
 }
 
+# État de santé Docker d'un service (healthy, unhealthy, starting ; vide sans contrôle de santé)
+sante() {
+  local id; id="$(dc ps -q "$1" 2>/dev/null | head -1)"
+  [[ -n "$id" ]] && docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id" 2>/dev/null || true
+}
+
 cmd_wait() {
-  local minutes="${1:-30}" d deadline code
+  local minutes="${1:-30}" d deadline code relances=0
   d="$(env_get SOVRA_DOMAIN)"; deadline=$(( $(date +%s) + minutes * 60 ))
   info "Attente de CORTEX (téléchargement/chargement du modèle, jusqu'à ${minutes} min)…"
   while (( $(date +%s) < deadline )); do
@@ -241,6 +247,11 @@ cmd_wait() {
       -d '{"model":"sovra-chat","messages":[{"role":"user","content":"ping"}],"max_tokens":1}' \
       "$(url "llm.$d" /v1/chat/completions)" 2>/dev/null || true)"
     if [[ "$code" == "200" ]]; then ok "CORTEX répond : la plateforme est opérationnelle."; return 0; fi
+    # Analyseur Presidio bloqué (constaté en recette : serveur démarré sans processus de travail) → relance
+    if (( relances < 2 )) && [[ "$(sante aegis-presidio-analyzer)" == unhealthy ]]; then
+      echo; warn "Analyseur Presidio sans réponse (masquage obligatoire avant le modèle) : redémarrage"
+      dc restart aegis-presidio-analyzer >/dev/null 2>&1 || true; relances=$((relances + 1))
+    fi
     printf '.'; sleep 10
   done
   echo; die "CORTEX ne répond pas encore. Diagnostic : sovra logs cortex-gateway, puis cortex-vllm (ou cortex-ollama-pull) ; le masquage étant obligatoire, un analyseur aegis-presidio-analyzer arrêté bloque aussi toute génération"
