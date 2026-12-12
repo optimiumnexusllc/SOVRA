@@ -54,9 +54,10 @@ export DISPLAY=:77
 # plymouth vient d'être installé : réactivation du thème de la marque (alternatives sous Ubuntu)
 SOVRA_HOME="$ICI/../.." python3 "$ICI/../../lib/marque.py" appliquer --forcer --sans-grub
 # Sans « splash » sur la ligne de commande du noyau, plymouthd choisit l'affichage texte (details) ;
+# « plymouth.ignore-serial-consoles » évite le mode texte forcé par la console série du runner ;
 # « plymouth.ignore-udev » évite d'attendre une carte graphique : le moteur x11 ($DISPLAY) est retenu.
 plymouthd --debug --debug-file="$SORTIE/plymouth.log" --no-daemon --mode=boot \
-  --kernel-command-line="quiet splash plymouth.ignore-udev" &
+  --kernel-command-line="quiet splash plymouth.ignore-udev plymouth.ignore-serial-consoles" &
 PD=$!; sleep 2
 plymouth show-splash
 for p in 0.2 0.45 0.7; do plymouth system-update --progress="${p/0./}" 2>/dev/null || true; sleep 2; done
@@ -67,7 +68,7 @@ chmod -R a+rX "$SORTIE" 2>/dev/null || true
 
 # ── contrôle : la couleur de la marque est bien à l'écran ───────────────────
 echo "── Plymouth : thème et moteur de rendu retenus"
-grep -iE "renderer|x11|theme|plugin|splash|details" "$SORTIE/plymouth.log" | head -25 || echo "(journal plymouth vide)"
+{ grep -iE "renderer|x11|plugin|details forced|sovra-marque|load_theme|fail" "$SORTIE/plymouth.log" || true; } | head -40
 ls -l /usr/share/plymouth/themes/default.plymouth 2>/dev/null || true
 code=0
 python3 "$ICI/verifier_image.py" "$SORTIE/grub.png" "$ACCENT" "GRUB" || code=1
