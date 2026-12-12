@@ -9,7 +9,8 @@ on:
     - cron: "17 3 * * 1"        # chaque lundi : les images et modèles amont évoluent
   push:
     branches: [main]
-    paths: [install.sh, bootstrap.sh, bin/sovra, lib/**, compose/**, templates/**, versions.env, images/**, deploy/ci/**]
+    paths: [install.sh, bootstrap.sh, bin/sovra, lib/**, compose/**, templates/**, versions.env, images/**, deploy/**,
+            .github/workflows/aio.yml]
 
 concurrency:
   group: aio
