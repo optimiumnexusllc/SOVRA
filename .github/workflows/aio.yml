@@ -55,7 +55,9 @@ jobs:
         run: |
           set -x
           curl -fsk https://sovra.ci.local/api/config | python3 -c "import json,sys; b=json.load(sys.stdin)['brand']; assert b['name']=='HORIZON IA' and b['accent_color']=='#18B69B' and b['logo_url'].startswith('data:'), b['name']"
-          curl -fsk "https://auth.sovra.ci.local/realms/sovra/protocol/openid-connect/auth?client_id=console&response_type=code&redirect_uri=https://sovra.ci.local/&scope=openid" | grep -q "sovra-marque/login/resources.*marque.css\|marque.css"
+          # page de connexion Keycloak (client « console » : PKCE obligatoire) : le thème de la marque doit être servi
+          curl -sk -o /tmp/connexion.html "https://auth.sovra.ci.local/realms/sovra/protocol/openid-connect/auth?client_id=console&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fsovra.ci.local%2F&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+          grep -q "marque.css" /tmp/connexion.html || { head -c 3000 /tmp/connexion.html; exit 1; }
           grep -q "HORIZON IA — Banque Horizon Sahel" /etc/issue
           sh /etc/update-motd.d/05-sovra-marque | grep -q "HORIZON IA"
           grep -q 'GRUB_DISTRIBUTOR="HORIZON IA"' /etc/default/grub.d/90-sovra-marque.cfg
