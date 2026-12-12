@@ -16,6 +16,9 @@ die()   { printf '%s✘ %s%s\n' "$C_RED" "$*" "$C_0" >&2; exit 1; }
 step()  { printf '\n%s%s══ %s%s\n' "$C_B" "$C_GOLD" "$*" "$C_0"; }
 
 banner() {
+  # Marque blanche : bannière générée (sovra marque) si la plateforme porte un autre nom que SOVRA
+  local b="${SOVRA_HOME:-.}/generated/marque/banniere.txt"
+  if [[ -r "$b" ]] && ! grep -q "S O V R A" "$b"; then printf '%s' "$C_GOLD"; cat "$b"; printf '%s\n' "$C_0"; return; fi
   printf '%s' "$C_GOLD"
   cat <<'EOF'
    ███████╗ ██████╗ ██╗   ██╗██████╗  █████╗

@@ -39,6 +39,8 @@ elif cmd == "test":
     code = 1 if etat.get("test_ko") else 0
 elif cmd == "doctor":
     out = "✔ Docker 27"
+elif cmd == "marque appliquer":
+    out = "  ✔ Marque « SOVRA » appliquée au serveur : 13 fichier(s) écrit(s)\n    · Plymouth absent : écran de démarrage non installé (paquet plymouth)"
 elif cmd.startswith("securite memoire"):
     out = "  Lecture de la mémoire par root : difficile : root ne lit plus la mémoire sans redémarrer"
 json.dump(etat, open(etat_f, "w"))

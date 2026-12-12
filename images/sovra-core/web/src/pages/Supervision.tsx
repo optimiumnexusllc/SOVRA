@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { accent } from '../lib/marque'
 import { Activity, BellRing, ExternalLink, Mail, RefreshCw, Send, Target, Users } from 'lucide-react'
 import { api } from '../lib/api'
 import { useApp } from '../App'
@@ -35,7 +36,7 @@ export default function Supervision() {
         <Tabs value={range} onChange={setRange} items={[{ id: '30', label: '30 min' }, { id: '120', label: '2 h' }, { id: '360', label: '6 h' }]} />
       </div>
       <div className="mt-3 grid gap-4 md:grid-cols-2">
-        {([['tokens_s', 'Débit LLM', 'jetons/s', '#C9A227'], ['gpu_util', 'Utilisation GPU', '%', '#F59E0B'], ['cpu', 'Utilisation CPU', '%', '#3B82F6'], ['http_rps', 'Trafic HTTPS', 'req/s', '#10B981']] as const).map(([k, l, u, c]) => (
+        {([['tokens_s', 'Débit LLM', 'jetons/s', accent()], ['gpu_util', 'Utilisation GPU', '%', '#F59E0B'], ['cpu', 'Utilisation CPU', '%', '#3B82F6'], ['http_rps', 'Trafic HTTPS', 'req/s', '#10B981']] as const).map(([k, l, u, c]) => (
           <Card key={k} className="p-5 rise">
             <div className="mb-1 flex items-baseline justify-between">
               <span className="label">{l}</span>

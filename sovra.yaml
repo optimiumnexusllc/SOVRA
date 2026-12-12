@@ -6,14 +6,50 @@
 #  (re-génère la configuration et ne redémarre que ce qui a changé)
 # ═══════════════════════════════════════════════════════════════════════════
 
-# ── Identité / marque blanche ──────────────────────────────────────────────
-brand:
-  name: "SOVRA"
-  tagline: "L'intelligence souveraine. Dans vos murs."
-  organization: "Banque Exemple"          # nom affiché dans le portail et le chat
-  primary_color: "#0B1F3A"                # bleu nuit
-  accent_color: "#C9A227"                 # or
-  logo_url: ""                            # URL ou chemin /assets/logo.svg (optionnel)
+# ── MARQUE BLANCHE : la plateforme ET le serveur aux couleurs de la banque ──
+# Tout est facultatif (valeurs par défaut : SOVRA). Gabarits : {nom} {nom_court} {organisation} {slogan} {editeur}
+# Aperçu sans rien changer : sovra marque apercu · Serveur : sovra marque plan | appliquer | restaurer
+marque:
+  identite:
+    nom: "SOVRA"                          # nom de la plateforme (console, connexion, chat, démarrage, accueil)
+    nom_court: ""                         # invite du shell, icône (défaut : nom)
+    slogan: "L'intelligence souveraine. Dans vos murs."
+    organisation: "Banque Exemple"
+    editeur: "Optimium Nexus LLC"
+    afficher_propulse_par: true           # « Propulsé par … » en pied de console et de connexion
+    site_web: ""
+    mentions_legales: ""                  # ex. « Banque Exemple SA — agréée par … »
+    support: { courriel: "", telephone: "", url: "" }
+  couleurs:                               # #RRGGBB
+    principale: "#0B1F3A"                 # bleu nuit
+    accent: "#C9A227"                     # or (boutons, liens, titres, démarrage)
+    texte_sur_accent: "#1A1404"
+    fond_sombre: "#060B16"
+    fond_clair: "#F5F6FA"
+    succes: "#10B981"
+    alerte: "#F59E0B"
+    danger: "#EF4444"
+  typographie: { police: "Inter", police_mono: "JetBrains Mono" }   # polices installées sur les postes
+  logos:                                  # fichiers LOCAUX (chemin relatif à ce répertoire), 512 Ko au plus
+    principal: ""                         # ex. marque/logo.svg (console, connexion, démarrage si PNG)
+    icone: ""                             # ex. marque/icone.png (onglet du navigateur)
+    fond_connexion: ""                    # ex. marque/fond.jpg (pages de connexion)
+  console:
+    theme_defaut: sombre                  # sombre | clair | systeme
+    titre_onglet: "{nom} · {organisation}"
+    accueil: "{salutation}, {prenom}. {slogan}"
+    pied_de_page: ""
+    connexion: { titre: "{nom}", sous_titre: "{slogan}" }
+  sso: { theme: true }                    # page de connexion Keycloak aux couleurs de la marque
+  systeme:                                # serveur Linux (sovra marque appliquer ; fait par la mise en service)
+    actif: true
+    banniere_legale: "Système d'information de {organisation}. Accès réservé aux personnes autorisées ; toute connexion est journalisée."
+    accueil: true                         # message après connexion (motd), avec l'état de la plateforme
+    etat_plateforme: true
+    ssh: true                             # bannière SSH avant authentification
+    invite: { actif: true, format: "[{nom_court}] \\u@\\h:\\w\\$ " }
+    grub: { actif: true, distributeur: "{nom}", delai: 5, theme: true, fond: "" }   # fond : PNG facultatif
+    plymouth: { actif: true }             # écran de démarrage (si le paquet plymouth est installé)
 
 # ── Plateforme ─────────────────────────────────────────────────────────────
 platform:

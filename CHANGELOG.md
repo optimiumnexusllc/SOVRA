@@ -2,6 +2,31 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.25.0 — marque blanche complète : plateforme et serveur, du menu de démarrage à l'invite du shell
+
+### Une section, toute la plateforme
+- **`marque` dans `sovra.yaml`** : identité (nom, nom court, slogan, organisation, éditeur, « Propulsé par », site, mentions légales, support), huit couleurs, polices, trois logos, thème par défaut, titre d'onglet, message d'accueil à gabarits, pied de page, textes de connexion, thème SSO, et tout le volet serveur. L'ancienne section `brand` reste lue.
+- **Validation stricte** avant toute écriture ; logos embarqués (aucune URL externe) ; une marque invalide bloque `sovra apply` avec un message précis.
+- **Console** : couleurs claires et sombres, police, logo, icône d'onglet, thème par défaut (préférence de l'utilisateur conservée), accueil, pied de page avec support et « Propulsé par », graphiques à la couleur d'accent, page de connexion avec logo et image de fond.
+- **Connexion SSO** : thème Keycloak généré (couleurs, logo, fond), activé dans le royaume ; nom du royaume échappé.
+- **Chat, commande `sovra`, démonstration** (`sovra demo` montre la marque de la banque).
+
+### Le serveur aux couleurs de la banque
+- **`sovra marque plan | appliquer | restaurer | etat | apercu | importer`**.
+- Avant connexion : `/etc/issue`, `/etc/issue.net`, bannière SSH avec avertissement légal.
+- Après connexion : accueil coloré avec l'état de la plateforme ; invite du shell à la marque.
+- Démarrage : GRUB (nom du système, thème avec titre, couleurs, fond généré ou fourni, barre de progression, délai) et écran de démarrage Plymouth (fond, logo, nom, slogan, progression).
+- Debian/Ubuntu et RHEL/Rocky/Alma ; `/etc/os-release` jamais modifié.
+- **Sûreté** : échappement par contexte (getty, shell, GRUB, Plymouth) — une marque contenant `$(…)`, des accents graves ou des guillemets n'exécute rien (testé) ; sauvegarde de l'état d'origine, application idempotente, **restauration exacte octet pour octet** (testé).
+
+### Déploiement tout-en-un
+- `install.sh --marque FICHIER` importe la marque (logos copiés) ; la mise en service l'applique au serveur (nouvelle étape `marque`, désactivable avec `--sans-marque`) ; variable Ansible `sovra_marque_fichier`.
+- La recette tout-en-un installe désormais avec une marque d'exemple (banque fictive) et vérifie sur la machine réelle : console, page de connexion Keycloak, fichiers du serveur, puis retour à l'état d'origine.
+
+### Ce qui reste, en toute franchise
+- L'affichage réel de GRUB et de Plymouth au démarrage n'a pas été constaté (machine de recette sans écran) : seuls les fichiers et la régénération de la configuration sont vérifiés.
+- Kubernetes : le thème de connexion demande une image Keycloak qui l'embarque.
+
 ## 3.24.0 — publication GitHub, installation tout-en-un industrialisée, mise en service avec procès-verbal
 
 ### Installation et mise en service

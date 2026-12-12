@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { accent } from '../lib/marque'
 import {
   ArrowUp, Bot, Brain, Check, ChevronDown, Copy, FileSearch, Plus, Quote, Square, ThumbsDown, ThumbsUp, Trash2,
   Wrench, X,
@@ -188,8 +189,8 @@ export default function Assistant() {
           {!conv ? (
             <div className="mx-auto flex max-w-3xl flex-col items-center px-6 pt-[10vh] text-center rise">
               <div className="relative mb-6">
-                <div className="absolute inset-0 rounded-3xl blur-2xl" style={{ background: (asst?.color || '#C9A227') + '55' }} />
-                <div className="relative grid h-16 w-16 place-items-center rounded-3xl" style={{ background: (asst?.color || '#C9A227') + '22', color: asst?.color }}>
+                <div className="absolute inset-0 rounded-3xl blur-2xl" style={{ background: (asst?.color || accent()) + '55' }} />
+                <div className="relative grid h-16 w-16 place-items-center rounded-3xl" style={{ background: (asst?.color || accent()) + '22', color: asst?.color }}>
                   <Icon size={30} />
                 </div>
               </div>
@@ -215,7 +216,7 @@ export default function Assistant() {
                 </div>
               ) : (
                 <div key={i} className="flex gap-3.5 rise">
-                  <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl" style={{ background: (asst?.color || '#C9A227') + '22', color: asst?.color }}><Icon size={16} /></div>
+                  <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl" style={{ background: (asst?.color || accent()) + '22', color: asst?.color }}><Icon size={16} /></div>
                   <div className="min-w-0 flex-1 space-y-3">
                     {m.reasoning && <Reasoning text={m.reasoning} live={m.streaming && !m.content} />}
                     {!!m.steps?.length && <Timeline steps={m.steps} />}

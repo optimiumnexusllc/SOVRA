@@ -13,7 +13,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="/opt/sovra"
 DOMAIN=""; ACCEL=""; BUNDLE=""; YES=0; PLAN_ONLY=0; NV_TOOLKIT="auto"; SKIP_DOCKER=0; CONFIG=""
-MES_ARGS=(); SANS_MES=0
+MES_ARGS=(); SANS_MES=0; MARQUE=""
 
 # shellcheck source=lib/common.sh
 source "$SRC/lib/common.sh"
@@ -34,6 +34,8 @@ Options :
   --depositaires DOSSIER    Clés PGP publiques des dépositaires : parts du coffre chiffrées pour chacun
   --sans-durcissement       Ne pas fermer les accès root à la mémoire (ptrace, kexec…)
   --sans-sauvegardes        Ne pas programmer la sauvegarde quotidienne
+  --marque FICHIER          Marque blanche de la banque (YAML + logos) : console, connexion, serveur
+  --sans-marque             Ne pas appliquer la marque au serveur (accueil, invite, GRUB, démarrage)
   --sans-mise-en-service    S'arrêter au déploiement (mise en service plus tard : sovra mise-en-service)
   --yes                     Mode non interactif
 EOF
@@ -51,8 +53,9 @@ while [[ $# -gt 0 ]]; do
     --skip-docker-install) SKIP_DOCKER=1; shift ;;
     --plan-only) PLAN_ONLY=1; shift ;;
     --depositaires) MES_ARGS+=(--depositaires "$(readlink -f "$2")"); shift 2 ;;
-    --sans-durcissement|--sans-sauvegardes) MES_ARGS+=("$1"); shift ;;
+    --sans-durcissement|--sans-sauvegardes|--sans-marque) MES_ARGS+=("$1"); shift ;;
     --sans-mise-en-service) SANS_MES=1; shift ;;
+    --marque) MARQUE="$(readlink -f "$2")"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "Option inconnue : $1 (voir --help)" ;;
@@ -184,6 +187,11 @@ chmod 640 "$PREFIX/sovra.yaml"; chmod +x "$PREFIX/bin/sovra" "$PREFIX/install.sh
 mkdir -p "$PREFIX/generated/secrets"; chmod 700 "$PREFIX/generated/secrets"
 ln -sf "$PREFIX/bin/sovra" /usr/local/bin/sovra
 export SOVRA_HOME="$PREFIX"
+
+# Marque blanche de la banque → sovra.yaml (logos copiés dans $PREFIX/marque/)
+if [[ -n "$MARQUE" ]]; then
+  SOVRA_HOME="$PREFIX" python3 "$PREFIX/lib/marque.py" importer "$MARQUE" || die "Marque invalide : $MARQUE"
+fi
 
 # Surcharges en ligne de commande → sovra.yaml (commentaires préservés)
 [[ -n "$DOMAIN" ]] && sed -i -E "s|^(  domain: ).*|\1\"$DOMAIN\"|" "$PREFIX/sovra.yaml"

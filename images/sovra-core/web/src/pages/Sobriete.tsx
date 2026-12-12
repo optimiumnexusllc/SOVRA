@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { accent } from '../lib/marque'
 import { Leaf } from 'lucide-react'
 import { api } from '../lib/api'
 import { usePoll } from '../lib/hooks'
@@ -64,7 +65,7 @@ export default function Sobriete() {
             <Badge tone={p.tient ? 'ok' : 'bad'}>{p.tient ? 'le modèle tient' : 'mémoire insuffisante'}</Badge>
           </div>
           <Barre total={p.ram_go} parts={[['Système', p.reserve_systeme_go, '#64748b'], ['Services', p.services_go, '#3B82F6'],
-            ['Modèle', p.memoire_modele_go || 0, '#C9A227'], ['Marge', Math.max(0, p.marge_go), '#10B981']]} />
+            ['Modèle', p.memoire_modele_go || 0, accent()], ['Marge', Math.max(0, p.marge_go), '#10B981']]} />
           <div className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
             <div><span className="text-muted">Système</span> {num(p.reserve_systeme_go, 1)} Go</div>
             <div><span className="text-muted">Services</span> {num(p.services_go, 1)} Go ({p.sources_empreinte})</div>

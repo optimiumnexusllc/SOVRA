@@ -6,7 +6,7 @@ from pathlib import Path
 E = os.environ.get
 
 DEMO = E("SOVRA_DEMO", "0") == "1"
-VERSION = E("SOVRA_VERSION", "3.24.0")
+VERSION = E("SOVRA_VERSION", "3.25.0")
 
 BRAND = E("SOVRA_BRAND", "SOVRA")
 ORG = E("SOVRA_ORG", "Banque Exemple")
@@ -128,11 +128,19 @@ DEFAULT_PLATFORM = {
 }
 
 
+MARQUE_FILE = Path(E("MARQUE_FILE", "") or "/nonexistent")  # démonstration : marque de la banque (sovra demo)
+
+
 def platform() -> dict:
     data = json.loads(json.dumps(DEFAULT_PLATFORM))
     if PLATFORM_FILE.exists():
         try:
             data.update(json.loads(PLATFORM_FILE.read_text()))
+        except Exception:
+            pass
+    if MARQUE_FILE.is_file():
+        try:
+            data["brand"] = {**data.get("brand", {}), **json.loads(MARQUE_FILE.read_text())}
         except Exception:
             pass
     return data

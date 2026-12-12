@@ -5,3 +5,4 @@ sovra_offline_bundle: ""          # ex. /srv/paquets/sovra-1.0.0-offline.tar (si
 sovra_config_template: ""         # ex. files/sovra-prod.yaml (sinon sovra.yaml par défaut)
 sovra_prefix: /opt/sovra
 sovra_durcir_memoire: true      # ptrace_scope=3, kexec désactivé… (irréversible jusqu'au redémarrage)
+sovra_marque_fichier: ""          # ex. files/marque/marque.yaml (logos dans le même dossier) : marque blanche

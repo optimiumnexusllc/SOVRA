@@ -5,6 +5,13 @@
   become: true
   gather_facts: true
   tasks:
+    - name: Marque blanche de la banque (fichier YAML et logos de son dossier)
+      ansible.builtin.copy:
+        src: "{{ sovra_marque_fichier | dirname }}/"
+        dest: /tmp/sovra-marque/
+        mode: "0640"
+      when: sovra_marque_fichier | length > 0
+
     - name: Répertoire de livraison
       ansible.builtin.file: { path: /tmp/sovra-release, state: directory, mode: "0700" }
 
@@ -27,7 +34,9 @@
           {{ ['/tmp/sovra-release/install.sh', '--yes', '--prefix', sovra_prefix,
               '--domain', sovra_domain, '--accelerator', sovra_accelerator]
              + (['--offline-bundle', '/tmp/sovra-offline.tar'] if sovra_offline_bundle | length > 0 else [])
-             + (['--config', '/tmp/sovra-release/sovra.yaml'] if sovra_config_template | length > 0 else []) }}
+             + (['--config', '/tmp/sovra-release/sovra.yaml'] if sovra_config_template | length > 0 else [])
+             + (['--marque', '/tmp/sovra-marque/' + (sovra_marque_fichier | basename)] if sovra_marque_fichier | length > 0 else [])
+             + ([] if sovra_durcir_memoire | bool else ['--sans-durcissement']) }}
       register: install
       changed_when: true
 

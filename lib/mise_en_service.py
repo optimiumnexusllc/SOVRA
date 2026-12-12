@@ -10,15 +10,16 @@ Enchaîne, dans l'ordre et sans risque de double exécution (chaque étape véri
    5. cles_filiales      clés des filiales dans le coffre (groupe multi-filiales)
    6. annuaire           client Keycloak de lecture de l'annuaire
    7. memoire            fermeture des accès root à la mémoire (sovra securite memoire --appliquer)
-   8. sauvegardes        sauvegarde quotidienne programmée (systemd), avec rétention
-   9. recette            tests de fumée de bout en bout
-  10. diagnostic         contrôle du système (ressources, ports, versions)
+   8. marque             serveur aux couleurs de la banque : accueil, bannières, invite, GRUB, écran de démarrage
+   9. sauvegardes        sauvegarde quotidienne programmée (systemd), avec rétention
+  10. recette            tests de fumée de bout en bout
+  11. diagnostic         contrôle du système (ressources, ports, versions)
 
 puis écrit un PROCÈS-VERBAL de mise en service (Markdown + JSON) : ce qui a été fait, ce qui a échoué, et la
 liste des actions HUMAINES restantes (remise des parts, AC sur les postes, DNS…), qu'aucun script ne doit faire
 à la place d'une personne.
 
-Usage : sovra mise-en-service [--depositaires DOSSIER] [--sans-durcissement] [--sans-sauvegardes]
+Usage : sovra mise-en-service [--depositaires DOSSIER] [--sans-durcissement] [--sans-sauvegardes] [--sans-marque]
                               [--attente MIN] [--etapes a,b,…] [--json]
 """
 import json
@@ -34,7 +35,7 @@ HOME = Path(os.environ.get("SOVRA_HOME") or Path(__file__).resolve().parents[1])
 GEN = HOME / "generated"
 DOSSIER = GEN / "mise-en-service"
 ETAPES = ["deploiement", "disponibilite", "coffre", "secrets", "cles_filiales", "annuaire", "memoire",
-          "sauvegardes", "recette", "diagnostic"]
+          "marque", "sauvegardes", "recette", "diagnostic"]
 SYSTEMD = Path(os.environ.get("SOVRA_SYSTEMD_DIR", "/etc/systemd/system"))
 
 
@@ -210,6 +211,18 @@ class MiseEnService:
         return ("ok" if verdict.startswith(("fermé", "difficile")) else "averti"), \
             f"accès à la mémoire : {verdict or 'contrôle effectué'}"
 
+    def marque(self):
+        if self.o.get("sans_marque"):
+            return "ignore", "marque du serveur non appliquée (--sans-marque)"
+        if not ((self.cfg.get("marque") or {}).get("systeme") or {}).get("actif", True):
+            return "ignore", "marque du serveur désactivée (marque.systeme.actif: false)"
+        code, out = sovra("marque", "appliquer", timeout=600)
+        if code:
+            return "ko", "marque du serveur non appliquée\n" + _resume(out)
+        ignores = [ligne.strip(" ·") for ligne in out.splitlines() if "absent" in ligne]
+        return ("averti" if ignores else "ok"), (out.splitlines()[0].strip(" ✔") if out else "marque appliquée") \
+            + ("\n" + "\n".join(ignores) if ignores else "")
+
     def sauvegardes(self):
         if self.o.get("sans_sauvegardes"):
             return "ignore", "sauvegardes programmées désactivées (--sans-sauvegardes)"
@@ -369,6 +382,8 @@ def main(argv):
             o["sans_durcissement"] = True
         elif a == "--sans-sauvegardes":
             o["sans_sauvegardes"] = True
+        elif a == "--sans-marque":
+            o["sans_marque"] = True
         elif a == "--json":
             o["json"] = True
         else:

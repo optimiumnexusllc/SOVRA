@@ -1,7 +1,13 @@
 // SOVRA Console — accès API, authentification (démo / locale / OIDC PKCE) et flux SSE
 
 export type Config = {
-  brand: { name: string; organization: string; tagline: string; primary_color: string; accent_color: string; logo_url?: string }
+  brand: {
+    name: string; organization: string; tagline: string; primary_color: string; accent_color: string; logo_url?: string
+    short_name?: string; icon_url?: string; login_background_url?: string; colors?: Record<string, string>
+    font?: string; font_mono?: string; theme?: 'sombre' | 'clair' | 'systeme'; tab_title?: string; welcome?: string
+    footer?: string; login?: { title?: string; subtitle?: string }; powered_by?: string; legal?: string; website?: string
+    support?: { courriel?: string; telephone?: string; url?: string }
+  }
   plan: { accelerator: string; engine: string; tier: string; gpu_count: number; chat_model: string; hardware?: Record<string, any> }
   layers: { id: string; label: string; mission: string }[]
   urls: { layer: string; name: string; url: string }[]

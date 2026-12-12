@@ -13,9 +13,9 @@
   --color-muted: var(--muted);
   --color-accent: var(--accent);
   --color-brand: var(--brand);
-  --color-ok: #10b981;
-  --color-warn: #f59e0b;
-  --color-bad: #ef4444;
+  --color-ok: var(--ok, #10b981);
+  --color-warn: var(--warn, #f59e0b);
+  --color-bad: var(--bad, #ef4444);
 }
 
 :root {
@@ -67,7 +67,7 @@ body {
     @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium
       transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none cursor-pointer;
   }
-  .btn-primary { @apply bg-accent text-[#1a1404] hover:brightness-110 shadow-[0_6px_20px_-6px_var(--accent)]; }
+  .btn-primary { @apply bg-accent text-[var(--on-accent,#1a1404)] hover:brightness-110 shadow-[0_6px_20px_-6px_var(--accent)]; }
   .btn-ghost { @apply border border-line hover:bg-ink/5; }
   .btn-danger { @apply bg-bad/15 text-bad hover:bg-bad/25; }
   .input {
