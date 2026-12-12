@@ -470,7 +470,7 @@ def activer_plymouth(activer=True):
     if not (shutil.which("plymouthd") or Path("/usr/sbin/plymouthd").exists()):
         return "Plymouth absent : écran de démarrage non installé (paquet plymouth)"
     alt = Path("/usr/share/plymouth/themes/default.plymouth")
-    if shutil.which("update-alternatives") and (alt.is_symlink() or Path("/etc/alternatives/default.plymouth").exists()):
+    if shutil.which("update-alternatives") and not shutil.which("plymouth-set-default-theme"):  # Ubuntu
         if activer:
             r = subprocess.run(["update-alternatives", "--install", str(alt), "default.plymouth", PLYMOUTH_THEME, "300"],
                                capture_output=True, text=True)
