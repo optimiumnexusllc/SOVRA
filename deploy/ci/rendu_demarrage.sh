@@ -36,19 +36,23 @@ cp -r "$THEME" "$TMP/iso/boot/grub/themes/"
 } > "$TMP/iso/boot/grub/grub.cfg"
 echo "── grub.cfg de l'image :"; cat "$TMP/iso/boot/grub/grub.cfg"
 grub-mkrescue -o "$TMP/marque.iso" "$TMP/iso" >/dev/null 2>&1
-qemu-system-x86_64 -cdrom "$TMP/marque.iso" -m 256 -vga std -display none -no-reboot \
+qemu-system-x86_64 -cdrom "$TMP/marque.iso" -boot d -m 256 -vga std -display none -no-reboot \
   -monitor "unix:$TMP/qemu.sock,server,nowait" &
 QEMU=$!
-sleep 12
-echo "screendump $TMP/grub.ppm" | socat - "UNIX-CONNECT:$TMP/qemu.sock" >/dev/null; sleep 1
+for t in 6 12 20; do  # plusieurs instants : micrologiciel, chargement de GRUB, menu affiché
+  sleep $(( t == 6 ? 6 : 6 + (t - 12 > 0 ? 2 : 0) ))
+  echo "screendump $TMP/grub-$t.ppm" | socat - "UNIX-CONNECT:$TMP/qemu.sock" >/dev/null; sleep 1
+  convert "$TMP/grub-$t.ppm" "$SORTIE/grub-$t.png" 2>/dev/null || true
+done
 kill "$QEMU" 2>/dev/null || true
-convert "$TMP/grub.ppm" "$SORTIE/grub.png"
+cp "$SORTIE/grub-20.png" "$SORTIE/grub.png"
 
 # ── Plymouth ────────────────────────────────────────────────────────────────
 Xvfb :77 -screen 0 1280x800x24 >/dev/null 2>&1 &
 XV=$!; sleep 2
 export DISPLAY=:77
-plymouth-set-default-theme sovra-marque
+# plymouth vient d'être installé : réactivation du thème de la marque (alternatives sous Ubuntu)
+SOVRA_HOME="$ICI/../.." python3 "$ICI/../../lib/marque.py" appliquer --forcer --sans-grub
 plymouthd --debug --debug-file="$SORTIE/plymouth.log" --no-daemon --mode=boot &
 PD=$!; sleep 2
 plymouth --show-splash
@@ -58,5 +62,7 @@ plymouth quit 2>/dev/null || kill "$PD" 2>/dev/null || true
 kill "$XV" 2>/dev/null || true
 
 # ── contrôle : la couleur de la marque est bien à l'écran ───────────────────
-python3 "$ICI/verifier_image.py" "$SORTIE/grub.png" "$ACCENT" "GRUB"
-python3 "$ICI/verifier_image.py" "$SORTIE/plymouth.png" "$ACCENT" "Plymouth"
+code=0
+python3 "$ICI/verifier_image.py" "$SORTIE/grub.png" "$ACCENT" "GRUB" || code=1
+python3 "$ICI/verifier_image.py" "$SORTIE/plymouth.png" "$ACCENT" "Plymouth" || code=1
+exit "$code"
