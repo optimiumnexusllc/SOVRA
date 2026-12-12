@@ -10,6 +10,7 @@ Dépendances : Python 3.8+ et PyYAML.
 """
 import argparse
 import base64
+import html
 import json
 import re
 import os
@@ -17,6 +18,9 @@ import secrets
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import marque  # noqa: E402  (marque blanche : plateforme et serveur)
 
 try:
     import yaml
@@ -172,6 +176,14 @@ class Plan:
     def __init__(self, cfg, hw):
         self.cfg, self.hw = cfg, hw
         self.warnings, self.errors = [], []
+        # Marque blanche : la section « marque » (ou l'ancienne « brand ») est normalisée et validée ; « brand »
+        # est recalculée pour tout le code qui s'en sert (royaume, chat, bannière, résumé)
+        self.marque = marque.charger(cfg)
+        self.errors += marque.valider(self.marque, ROOT)
+        i, c = self.marque["identite"], self.marque["couleurs"]
+        cfg["brand"] = {"name": i["nom"], "organization": i["organisation"], "tagline": i["slogan"],
+                        "primary_color": c["principale"], "accent_color": c["accent"],
+                        "logo_url": self.marque["logos"].get("principal", "")}
         self.layers = {l: bool(cfg["layers"].get(l, {}).get("enabled", False)) for l in LAYERS}
         if not self.layers["bastion"]:
             self.warnings.append("BASTION est obligatoire : réactivé automatiquement.")
@@ -621,6 +633,8 @@ def render(args):
     os.chmod(GEN / "secrets", 0o700)
     write_file(GEN / "secrets" / "s3.json", render_s3(sec), mode=0o600)
     cles_filiales(plan)
+    if not plan.errors:  # marque blanche : thème de connexion, bannière, aperçu (generated/marque/)
+        marque.generer(cfg, GEN / "marque")
     if plan.on("cortex"):
         write_file(GEN / "cortex" / "litellm.yaml", render_litellm(cfg, plan))
     if plan.on("aegis"):
@@ -1134,7 +1148,8 @@ def render_realm(cfg, plan, sec, conn_secrets):
     ]
     data = {
         "realm": realm, "enabled": True, "displayName": cfg["brand"]["name"],
-        "displayNameHtml": f"<b>{cfg['brand']['name']}</b> · {cfg['brand'].get('organization', '')}",
+        **({"loginTheme": "sovra-marque"} if ((cfg.get("marque") or {}).get("sso") or {}).get("theme", True) else {}),
+        "displayNameHtml": f"<b>{html.escape(cfg['brand']['name'])}</b> · {html.escape(cfg['brand'].get('organization', ''))}",
         "internationalizationEnabled": True, "supportedLocales": ["fr", "en"], "defaultLocale": "fr",
         "loginWithEmailAllowed": True, "registrationAllowed": False, "resetPasswordAllowed": False,
         "bruteForceProtected": True, "failureFactor": 5,
@@ -1384,8 +1399,7 @@ groups:
 def render_platform(cfg, plan, hw):
     """Contexte de la plateforme exposé à la console (aucun secret)."""
     return json.dumps({
-        "brand": {k: cfg["brand"].get(k, "") for k in ("name", "organization", "tagline", "primary_color",
-                                                        "accent_color", "logo_url")},
+        "brand": marque.pour_console(plan.marque),
         "sobriete": plan.sob,
         "groupe": plan.groupe or {"actif": False},
         "sobriete_config": {"qualite_min": (cfg.get("sobriete") or {}).get("qualite_min"), "candidats": plan.candidats},

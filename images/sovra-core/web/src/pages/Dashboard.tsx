@@ -1,6 +1,7 @@
 import {
   Area, AreaChart, Bar as RBar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
+import { accent, accueil } from '../lib/marque'
 import {
   ArrowRight, BellRing, BookOpenText, Bot, Cpu, Gauge, MessageSquareText, Smile, Timer, Workflow, Zap,
 } from 'lucide-react'
@@ -9,6 +10,7 @@ import { usePoll } from '../lib/hooks'
 import { day, greeting, hhmm, num, pct } from '../lib/format'
 import { Badge, Card, Skeleton, Stat, StatusDot, cx } from '../components/ui'
 
+const palette = () => [accent(), ...PALETTE.slice(1)]
 const PALETTE = ['#C9A227', '#3B82F6', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#06B6D4']
 const ASST_LABEL: Record<string, string> = {
   conseiller: 'Conseiller', kyc: 'KYC / LCB-FT', credit: 'Crédit', reclamations: 'Réclamations',
@@ -70,7 +72,7 @@ export default function Dashboard() {
           <div>
             <div className="label">{config.brand.organization}</div>
             <h1 className="mt-2 text-[32px] font-semibold tracking-tight">
-              {greeting()}{first ? `, ${first}` : ''}. <span className="gradient-text">{config.brand.tagline}</span>
+              {(() => { const a = accueil(config.brand, greeting(), first); return <>{a.avant}<span className="gradient-text">{a.slogan}</span>{a.apres}</> })()}
             </h1>
             <div className="mt-3 flex flex-wrap gap-2">
               <span className="chip"><Cpu size={13} /> {config.plan.accelerator === 'nvidia'
@@ -115,7 +117,7 @@ export default function Dashboard() {
         <Card className="p-5 rise">
           <div className="label mb-3">Ressources de calcul</div>
           {[
-            ['GPU (utilisation)', cur.gpu_util, '#C9A227'], ['GPU (mémoire)', cur.gpu_mem, '#F59E0B'],
+            ['GPU (utilisation)', cur.gpu_util, accent()], ['GPU (mémoire)', cur.gpu_mem, '#F59E0B'],
             ['CPU', cur.cpu, '#3B82F6'], ['Mémoire vive', cur.memoire, '#10B981'],
           ].filter(([, v]) => v != null || !m).map(([l, v, c]) => (
             <div key={l as string} className="mb-4">
@@ -181,14 +183,14 @@ export default function Dashboard() {
               <ResponsiveContainer width="50%" height={190}>
                 <PieChart>
                   <Pie data={usage.par_assistant} dataKey="requetes" nameKey="assistant" innerRadius={50} outerRadius={80} paddingAngle={3} stroke="none">
-                    {usage.par_assistant.map((_: any, i: number) => <Cell key={i} fill={PALETTE[i % PALETTE.length]} />)}
+                    {usage.par_assistant.map((_: any, i: number) => <Cell key={i} fill={palette()[i % PALETTE.length]} />)}
                   </Pie>
                 </PieChart>
               </ResponsiveContainer>
               <div className="flex-1 space-y-1.5 text-sm">
                 {usage.par_assistant.map((a: any, i: number) => (
                   <div key={a.assistant} className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-sm" style={{ background: PALETTE[i % PALETTE.length] }} />
+                    <span className="h-2.5 w-2.5 rounded-sm" style={{ background: palette()[i % PALETTE.length] }} />
                     <span className="flex-1 truncate text-muted">{ASST_LABEL[a.assistant] || a.assistant}</span>
                     <span className="tabular-nums font-medium">{num(a.requetes)}</span>
                   </div>

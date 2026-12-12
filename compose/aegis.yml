@@ -32,6 +32,7 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
     volumes:
       - ./generated/secrets/sovra-realm.json:/opt/keycloak/data/import/sovra-realm.json:ro
+      - ./generated/marque/keycloak/sovra-marque:/opt/keycloak/themes/sovra-marque:ro   # marque blanche (connexion)
     labels:
       traefik.enable: "true"
       traefik.http.routers.auth.rule: Host(`auth.${SOVRA_DOMAIN}`)

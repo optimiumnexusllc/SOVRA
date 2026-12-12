@@ -1,0 +1,25 @@
+# Exemple de marque blanche (banque FICTIVE) : à fusionner dans sovra.yaml, section « marque ».
+#   sovra marque apercu   puis   sudo sovra marque appliquer
+marque:
+  identite:
+    nom: "HORIZON IA"
+    nom_court: "HORIZON"
+    slogan: "L'IA de confiance de Banque Horizon."
+    organisation: "Banque Horizon Sahel"
+    afficher_propulse_par: true
+    mentions_legales: "Banque Horizon Sahel SA — établissement fictif de démonstration"
+    support: { courriel: "support-ia@horizon.example", telephone: "+221 33 000 00 00" }
+  couleurs:
+    principale: "#0E3B43"
+    accent: "#18B69B"
+    texte_sur_accent: "#04201C"
+    fond_sombre: "#061A1E"
+    fond_clair: "#F3F8F7"
+  logos:
+    principal: deploy/marque-exemple/logo.svg
+    icone: deploy/marque-exemple/logo.svg
+  console:
+    theme_defaut: sombre
+    accueil: "{salutation}, {prenom}. {slogan}"
+  systeme:
+    banniere_legale: "Système d'information de {organisation}. Accès réservé ; connexions journalisées."

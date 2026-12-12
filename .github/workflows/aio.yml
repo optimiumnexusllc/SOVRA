@@ -41,7 +41,8 @@ jobs:
         run: |
           echo "127.0.0.1 sovra.ci.local chat.sovra.ci.local auth.sovra.ci.local llm.sovra.ci.local vault.sovra.ci.local docs.sovra.ci.local vector.sovra.ci.local" | sudo tee -a /etc/hosts
           sudo SOVRA_SRC=/opt/sovra-src SOVRA_ATTENTE_MIN=20 bash bootstrap.sh --paquet dist/sovra-$(cat VERSION).tar.gz \
-            --config /tmp/sovra-ci.yaml --domain sovra.ci.local --accelerator cpu --skip-docker-install --yes \
+            --config /tmp/sovra-ci.yaml --marque "$PWD/deploy/marque-exemple/marque.yaml" \
+            --domain sovra.ci.local --accelerator cpu --skip-docker-install --yes \
             --sans-durcissement
 
       - name: Procès-verbal de mise en service
@@ -49,6 +50,20 @@ jobs:
         run: |
           sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md || true
           sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Marque blanche appliquée partout (console, connexion, serveur) puis retirée
+        run: |
+          set -x
+          curl -fsk https://sovra.ci.local/api/config | python3 -c "import json,sys; b=json.load(sys.stdin)['brand']; assert b['name']=='HORIZON IA' and b['accent_color']=='#18B69B' and b['logo_url'].startswith('data:'), b['name']"
+          curl -fsk "https://auth.sovra.ci.local/realms/sovra/protocol/openid-connect/auth?client_id=console&response_type=code&redirect_uri=https://sovra.ci.local/&scope=openid" | grep -q "sovra-marque/login/resources.*marque.css\|marque.css"
+          grep -q "HORIZON IA — Banque Horizon Sahel" /etc/issue
+          sh /etc/update-motd.d/05-sovra-marque | grep -q "HORIZON IA"
+          grep -q 'GRUB_DISTRIBUTOR="HORIZON IA"' /etc/default/grub.d/90-sovra-marque.cfg
+          sudo grep -q "HORIZON IA" /boot/grub/grub.cfg || echo "::warning::grub.cfg non régénéré sur cette machine de recette"
+          sudo sovra marque etat
+          sudo sovra marque restaurer
+          ! grep -q "HORIZON" /etc/issue
+          test ! -e /etc/default/grub.d/90-sovra-marque.cfg
 
       - name: Captures de la console déployée
         if: success()

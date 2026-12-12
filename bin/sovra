@@ -82,6 +82,7 @@ ${C_GOLD}Industrialisation${C_0}
   bundle <fichier.tar>    Paquet hors-ligne (air-gap) : code + images [+ --with-models]
   load <fichier.tar>      Charge un paquet hors-ligne sur la machine cible
   mise-en-service [--depositaires D]  Coffre, secrets, annuaire, durcissement, sauvegardes, recette + procès-verbal
+  marque plan|generer|apercu|appliquer|restaurer|etat   Marque blanche : console, connexion, GRUB, démarrage, accueil, shell
   backup [répertoire]     Sauvegarde (PostgreSQL, Mongo, Qdrant, coffre, config)
   restore <répertoire>    Restaure une sauvegarde (PostgreSQL, Qdrant, coffre, config)
   uninstall [--purge]     Désinstalle (--purge : supprime aussi les données)
@@ -411,9 +412,11 @@ cmd_demo() {
     info "Construction de l'image $img (console + API)…"
     docker build -t "$img" "$SOVRA_HOME/images/sovra-core"
   fi
-  ok "Démonstration SOVRA : http://localhost:${port}  (Ctrl+C pour arrêter)"
-  docker run --rm -it -p "${port}:8080" -e SOVRA_DEMO=1 -e SOVRA_BRAND="$(cfg_get brand.name)" \
-    -e SOVRA_ORG="$(cfg_get brand.organization)" "$img" \
+  # marque blanche de la banque appliquée à la démonstration (logos, couleurs, textes)
+  python3 "$SOVRA_HOME/lib/marque.py" generer >/dev/null || die "Marque invalide : sovra marque plan"
+  ok "Démonstration : http://localhost:${port}  (Ctrl+C pour arrêter)"
+  docker run --rm -it -p "${port}:8080" -e SOVRA_DEMO=1 -e MARQUE_FILE=/config/marque.json \
+    -v "$GEN/marque/console.json:/config/marque.json:ro" "$img" \
     uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
 }
 
@@ -757,6 +760,7 @@ main() {
     bundle)     cmd_bundle "$@" ;;
     load)       cmd_load "$@" ;;
     mise-en-service) need_root; python3 "$SOVRA_HOME/lib/mise_en_service.py" "$@" ;;
+    marque)     python3 "$SOVRA_HOME/lib/marque.py" "${@:-plan}" ;;
     backup)     cmd_backup "$@" ;;
     restore)    cmd_restore "$@" ;;
     demo)       cmd_demo "$@" ;;

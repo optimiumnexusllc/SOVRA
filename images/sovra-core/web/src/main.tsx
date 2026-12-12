@@ -5,19 +5,23 @@ import './index.css'
 import App from './App'
 import { ToastProvider } from './components/ui'
 import { bootstrap, localLogin, oidcLogin, onAuthLost, type Config } from './lib/api'
+import { appliquerMarque, Logo } from './lib/marque'
 
 function Login({ config, onDone }: { config: Config; onDone: () => void }) {
   const [pw, setPw] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const n = config.brand.name
+  const b = config.brand
+  const n = b.login?.title || b.name
+  useEffect(() => { appliquerMarque(b) }, [b])
   return (
-    <div className="mesh grid min-h-full place-items-center p-6">
+    <div className="mesh grid min-h-full place-items-center p-6"
+      style={b.login_background_url ? { background: `url(${b.login_background_url}) center / cover no-repeat` } : undefined}>
       <div className="card w-full max-w-md p-9 rise">
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-amber-700 text-xl font-bold text-[#1a1404] shadow-xl shadow-accent/25">{n[0]}</div>
+          <div className="mx-auto mb-5 flex justify-center"><Logo b={b} taille={56} /></div>
           <div className="text-3xl font-bold tracking-[0.25em]">{n.slice(0, -1)}<span className="text-accent">{n.slice(-1)}</span></div>
-          <p className="mt-2 text-sm text-muted">{config.brand.tagline}</p>
+          <p className="mt-2 text-sm text-muted">{b.login?.subtitle || b.tagline}</p>
           <p className="mt-1 text-xs text-muted">{config.brand.organization}</p>
         </div>
         {config.auth.mode === 'oidc' ? (
@@ -36,6 +40,7 @@ function Login({ config, onDone }: { config: Config; onDone: () => void }) {
           </form>
         )}
         <p className="mt-6 text-center text-[11px] text-muted">IA 100 % on-premise · aucune donnée ne quitte l'établissement</p>
+        {(b.legal || b.powered_by) && <p className="mt-2 text-center text-[10.5px] text-muted opacity-80">{b.legal}{b.legal && b.powered_by ? ' · ' : ''}{b.powered_by}</p>}
       </div>
     </div>
   )

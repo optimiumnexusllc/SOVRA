@@ -22,6 +22,7 @@ import Quality from './pages/Quality'
 import Compliance from './pages/Compliance'
 import Agents from './pages/Agents'
 import Cases from './pages/Cases'
+import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
 export type Me = { sub: string; name: string; email?: string; roles: string[]; espaces: string[]; demo?: boolean
   groupe?: { actif: boolean; nom?: string; siege?: string; filiale?: string; perimetre?: string[]; filiales?: Record<string, any> } }
@@ -49,7 +50,7 @@ const NAV = [
 
 export default function App({ config }: { config: Config }) {
   const [route, go] = useHashRoute()
-  const [dark, setDark] = useState(local.get('sovra.dark', true))
+  const [dark, setDark] = useState(() => themeInitial(config.brand))
   const [palette, setPalette] = useState(false)
   const { data: me } = usePoll<Me>('/api/me')
   const { data: status, reload: refreshStatus } = usePoll<any>('/api/status', 15000)
@@ -57,10 +58,7 @@ export default function App({ config }: { config: Config }) {
   const { data: assts } = usePoll<any>('/api/assistants')
 
   useEffect(() => { document.documentElement.classList.toggle('dark', dark); local.set('sovra.dark', dark) }, [dark])
-  useEffect(() => {
-    document.documentElement.style.setProperty('--accent', config.brand.accent_color || '#C9A227')
-    document.title = `${config.brand.name} · ${config.brand.organization}`
-  }, [config])
+  useEffect(() => { appliquerMarque(config.brand) }, [config])
   useEffect(() => {
     const f = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(p => !p) } }
     window.addEventListener('keydown', f)
@@ -105,11 +103,9 @@ export default function App({ config }: { config: Config }) {
         {/* Barre latérale */}
         <aside className="hidden w-[248px] shrink-0 flex-col border-r border-line bg-elev/40 backdrop-blur-xl lg:flex">
           <div className="flex items-center gap-3 px-5 pb-6 pt-6">
-            <div className="relative grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-accent to-amber-700 font-bold text-[#1a1404] shadow-lg shadow-accent/20">
-              {name[0]}
-            </div>
-            <div>
-              <div className="text-[17px] font-bold tracking-[0.2em]">{name.slice(0, -1)}<span className="text-accent">{name.slice(-1)}</span></div>
+            <Logo b={config.brand} />
+            <div className="min-w-0">
+              <div className="truncate text-[17px] font-bold tracking-[0.2em]">{name.slice(0, -1)}<span className="text-accent">{name.slice(-1)}</span></div>
               <div className="text-[11px] text-muted">{config.brand.organization}</div>
             </div>
           </div>
@@ -146,6 +142,13 @@ export default function App({ config }: { config: Config }) {
               <Badge>v{config.version}</Badge>
             </div>
           </div>
+          {(config.brand.powered_by || config.brand.support?.courriel || config.brand.footer) && (
+            <div className="px-5 pb-4 text-[10.5px] leading-relaxed text-muted">
+              {config.brand.footer && <div>{config.brand.footer}</div>}
+              {config.brand.support?.courriel && <div>Support : <a className="hover:text-accent" href={`mailto:${config.brand.support.courriel}`}>{config.brand.support.courriel}</a>{config.brand.support.telephone ? ` · ${config.brand.support.telephone}` : ''}</div>}
+              {config.brand.powered_by && <div className="opacity-70">{config.brand.powered_by}</div>}
+            </div>
+          )}
         </aside>
 
         {/* Contenu */}

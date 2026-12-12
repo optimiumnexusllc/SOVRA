@@ -376,7 +376,9 @@ def build(cfg, env):
     if realm_file.exists():
         docs["50-keycloak"].append({"apiVersion": "k8s.keycloak.org/v2alpha1", "kind": "KeycloakRealmImport",
                                     "metadata": meta("sovra-realm", ns),
-                                    "spec": {"keycloakCRName": "aegis-keycloak", "realm": json.loads(realm_file.read_text())}})
+                                    "spec": {"keycloakCRName": "aegis-keycloak", "realm": {
+                                        k: v for k, v in json.loads(realm_file.read_text()).items()
+                                        if k != "loginTheme"}}})  # thème de marque : image Keycloak dédiée en Kubernetes
 
     # 55 — AEGIS : coffre OpenBao en haute disponibilité (stockage Raft intégré)
     vb = k.get("coffre") or {}

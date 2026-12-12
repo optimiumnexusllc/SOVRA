@@ -10,7 +10,7 @@ help:            ## Liste des cibles
 lint:            ## Contrôles statiques (shell, YAML, Python)
 	shellcheck -S warning install.sh bootstrap.sh bin/sovra lib/*.sh templates/postgres/*.sh
 	yamllint -d '{extends: relaxed, rules: {line-length: {max: 160}, colons: disable, commas: disable}}' sovra.yaml compose/*.yml connecteurs.yaml images/sovra-core/app/connectors/catalog/*.yaml
-	python3 -m pyflakes lib/render.py lib/cdc.py lib/upgrade.py lib/k8s.py lib/k8s_recette.py lib/ops.py lib/gpu_recette.py lib/sobriete.py lib/sobriete_recette.py lib/groupe_annuaire.py lib/securite_memoire.py lib/mise_en_service.py lib/pack_modele.py tests/annuaire/serveur_ldap.py tests/*.py images/sovra-core/app/*.py images/sovra-core/app/connectors/*.py images/sovra-core/app/augur/*.py
+	python3 -m pyflakes lib/render.py lib/cdc.py lib/upgrade.py lib/k8s.py lib/k8s_recette.py lib/ops.py lib/gpu_recette.py lib/sobriete.py lib/sobriete_recette.py lib/groupe_annuaire.py lib/securite_memoire.py lib/mise_en_service.py lib/marque.py lib/pack_modele.py tests/annuaire/serveur_ldap.py tests/*.py images/sovra-core/app/*.py images/sovra-core/app/connectors/*.py images/sovra-core/app/augur/*.py
 
 plan-cpu:        ## Simule un déploiement sur serveur CPU
 	@mkdir -p generated && SOVRA_HW_FAKE=cpu bash lib/hwdetect.sh > generated/hardware.json && python3 lib/render.py

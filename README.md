@@ -9,7 +9,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 [![CI](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml)
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
-![Version](https://img.shields.io/badge/version-3.24.0-C9A227)
+![Version](https://img.shields.io/badge/version-3.25.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise-0B1F3A)
 
 [Démarrage rapide](#démarrage-rapide) · [Captures](#la-console) · [Architecture](docs/architecture.md) · [Installation](docs/installation.md) · [Exploitation](docs/exploitation.md) · [Sécurité](docs/securite.md) · [Versions](CHANGELOG.md)
@@ -30,6 +30,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 | **Adaptée au terrain** | Packs réglementaires UMOA et CEMAC, connecteurs en lecture seule aux core banking du marché (Amplitude, Carthago, Finacle…), mobile money, SWIFT, bureaux de crédit. |
 | **Sobre** | Dimensionnement automatique : du serveur CPU de 16 Go au serveur multi-GPU ; SOVRA mesure ce qu'elle consomme et n'affiche que ce qu'elle a mesuré. |
 | **Multi-filiales** | Une plateforme commune pour un groupe présent dans plusieurs pays : cloisonnement par filiale et par régulateur, chiffrement par filiale, fédération d'instances nationales. |
+| **Marque blanche** | Une section de configuration habille la console, la connexion SSO, le chat, la commande `sovra` **et le serveur** : accueil, bannières, invite du shell, menu GRUB, écran de démarrage. Retour exact à l'état d'origine en une commande. |
 | **Industrialisée** | Installation et mise en service en une commande, procès-verbal de mise en service, sauvegardes programmées, mises à jour avec retour arrière, Kubernetes, recette automatique. |
 
 ## Démarrage rapide
@@ -92,6 +93,25 @@ git clone https://github.com/optimiumnexusllc/SOVRA.git && cd SOVRA
 
 > Captures réalisées en mode démonstration, avec des données fictives.
 
+## Marque blanche
+
+Toute la plateforme et le serveur prennent le nom, les couleurs et les logos de la banque. Exemple avec une banque fictive :
+
+<table>
+<tr>
+<td width="50%"><img src="docs/captures/marque-console.png" alt="Console aux couleurs de la banque"><br>Console, connexion et chat aux couleurs de la banque.</td>
+<td width="50%"><img src="docs/captures/marque-apercu.png" alt="Aperçu de la marque"><br>Aperçu généré par <code>sovra marque apercu</code> : console, SSO, GRUB, écran de démarrage, accueil et invite du shell.</td>
+</tr>
+</table>
+
+```bash
+sudo ./install.sh --marque livraison/marque.yaml --domain ia.banque.local --yes   # à l'installation
+sovra marque importer livraison/marque.yaml && sovra apply                     # ou plus tard
+sudo sovra marque appliquer | restaurer                                        # serveur : accueil, shell, GRUB, Plymouth
+```
+
+→ [docs/marque-blanche.md](docs/marque-blanche.md)
+
 ## Architecture
 
 ```mermaid
@@ -135,6 +155,7 @@ sovra backup | restore <dossier>   # sauvegardes vérifiées par SHA-256
 sovra upgrade | rollback           # mise à jour avec point de retour
 sovra codex ingest procedures/*.pdf --espace conformite
 sudo sovra securite memoire        # qui peut lire la mémoire du serveur ?
+sudo sovra marque appliquer        # serveur aux couleurs de la banque (restaurer : retour à l'origine)
 ```
 
 → [docs/exploitation.md](docs/exploitation.md)
@@ -154,6 +175,7 @@ Chaque modification passe par GitHub Actions : contrôles statiques, plus de 450
 | [Installation](docs/installation.md) | Prérequis, installation en une ligne, options, mise en service, site isolé |
 | [Architecture](docs/architecture.md) | Les 9 couches, composants et licences, dimensionnement CPU / GPU |
 | [Exploitation](docs/exploitation.md) | Commande `sovra`, sauvegardes, mises à jour, industrialisation, développement |
+| [Marque blanche](docs/marque-blanche.md) | Habillage de la console, de la connexion et du serveur (accueil, shell, GRUB, démarrage) |
 | [Sécurité](docs/securite.md) | Mesures intégrées, vérifications, points à recetter |
 | [Journal des versions](CHANGELOG.md) | Toutes les évolutions, avec ce qui a été testé et ce qui reste à vérifier |
 
