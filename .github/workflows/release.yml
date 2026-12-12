@@ -38,8 +38,15 @@ jobs:
           if [ "${{ github.ref_type }}" = tag ] && [ "${{ github.ref_name }}" != "$TAG" ]; then
             echo "VERSION ($(cat VERSION)) ≠ étiquette (${{ github.ref_name }})"; exit 1
           fi
+          OBSOLETE=""
+          if [ "${{ github.event_name }}" = push ] && [ "${{ github.ref_type }}" = branch ]; then
+            # exécution en retard (file d'attente) : main porte déjà une autre version → on ne publie pas celle-ci
+            git fetch -q --depth 1 origin main && [ "$(git show FETCH_HEAD:VERSION)" != "$(cat VERSION)" ] && OBSOLETE=1
+          fi
           if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             echo "publier=false" >> "$GITHUB_OUTPUT"; echo "$TAG déjà publiée : rien à faire."
+          elif [ -n "$OBSOLETE" ]; then
+            echo "publier=false" >> "$GITHUB_OUTPUT"; echo "$TAG remplacée sur main par une version plus récente : non publiée."
           else
             echo "publier=true" >> "$GITHUB_OUTPUT"
           fi
@@ -67,6 +74,10 @@ jobs:
           ```bash
           curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/main/bootstrap.sh | sudo bash -s -- --domain ia.banque.local --yes
           ```
+          **Mise à jour d'un serveur installé** (point de restauration, santé, retour arrière automatique, recette) :
+          ```bash
+          sudo sovra mise-a-jour
+          ```
           NOTES
       - uses: actions/attest-build-provenance@v2
         with: { subject-path: "dist/sovra-*.tar.gz" }
@@ -74,8 +85,12 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           TAG="${{ needs.decision.outputs.tag }}"
+          # « dernière publication » seulement si c'est la plus haute version (exécutions dans le désordre)
+          PLUS_HAUTE="$( { gh api "repos/${{ github.repository }}/releases" --paginate --jq '.[].tag_name'; echo "$TAG"; } \
+            | sed 's/^v//' | sort -V | tail -1)"
+          DERNIERE=--latest; [ "$PLUS_HAUTE" = "${TAG#v}" ] || DERNIERE=--latest=false
           gh release create "$TAG" dist/sovra-*.tar.gz dist/SHA256SUMS --target "$(git rev-parse HEAD)" \
-            --title "SOVRA ${TAG#v}" --notes-file /tmp/notes.md --latest
+            --title "SOVRA ${TAG#v}" --notes-file /tmp/notes.md "$DERNIERE"
 
   image:
     name: Image SOVRA Core (GHCR)
