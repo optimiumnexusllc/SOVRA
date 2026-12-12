@@ -38,6 +38,8 @@ def mot_de_passe_conforme(n=20):
     tous = "".join(classes)
     car = [rng.choice(c) for c in classes] + [rng.choice(tous) for _ in range(max(n, 12) - len(classes))]
     rng.shuffle(car)
+    while not car[0].isalnum():  # jamais en tête : un « - » initial passe pour une option en ligne de commande
+        rng.shuffle(car)
     return "".join(car)
 
 
@@ -144,12 +146,16 @@ def env_quote(v):
 
 
 def apr1(password):
+    # Mot de passe passé sur l'entrée standard : en argument, un mot de passe commençant par « - » était pris pour
+    # une option d'openssl (échec aléatoire du rendu, constaté en intégration continue)
     try:
-        out = subprocess.run(["openssl", "passwd", "-apr1", password],
+        out = subprocess.run(["openssl", "passwd", "-apr1", "-stdin"], input=password + "\n",
                              capture_output=True, text=True, check=True)
         return out.stdout.strip()
-    except Exception:  # pragma: no cover
+    except FileNotFoundError:  # pragma: no cover
         sys.exit("openssl requis pour générer l'authentification basique Traefik.")
+    except subprocess.CalledProcessError as e:  # pragma: no cover
+        sys.exit(f"openssl passwd a échoué : {e.stderr.strip()[:200]}")
 
 
 def pow2_floor(n):

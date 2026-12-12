@@ -16,6 +16,9 @@ Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque
 - **Publication** (`release.yml`) : sur étiquette `vX.Y.Z`, paquet versionné, `SHA256SUMS`, attestation de provenance, notes extraites de ce journal, et image SOVRA Core sur GHCR.
 - **Paquet** : répertoire racine `sovra-X.Y.Z/`, archive reproductible (ordre et propriétaires fixés), clés et fichiers d'initialisation du coffre exclus.
 
+### Première installation complète réussie
+Sur une machine Ubuntu 24.04 vierge (4 cœurs, 16 Go), l'amorçage vérifié a installé la plateforme (profil sobre) et la mise en service a abouti : coffre initialisé et descellé, secrets versés au coffre, annuaire en place, sauvegardes programmées, **8 tests de fumée de bout en bout réussis** (console, API, passerelle, génération par le modèle, embeddings, recherche documentaire sourcée, SSO…), statut « EN SERVICE (avec réserves) » — la réserve étant les parts du coffre à remettre aux dépositaires, comme attendu sans `--depositaires`.
+
 ### Défauts réels trouvés par la première installation complète (recette tout-en-un)
 La recette tout-en-un a, pour la première fois, installé et démarré tous les conteneurs du profil sobre sur une machine vierge. Elle a révélé des défauts que les tests statiques ne pouvaient pas voir :
 - **Coffre** : l'initialisation lisait un champ `keys_b64` que l'API d'OpenBao ne renvoie pas (elle renvoie `keys` et `keys_base64`) ; le coffre restait scellé. Corrigé, et le faux coffre des tests renvoie désormais les vrais champs de l'API.
@@ -23,12 +26,13 @@ La recette tout-en-un a, pour la première fois, installé et démarré tous les
 - **Masquage (Presidio)** : l'image officielle charge un registre de reconnaisseurs anglais par défaut ; avec la configuration bilingue de SOVRA, l'analyseur refusait de démarrer. Le registre est désormais déclaré dans `analyzer.yaml` (reproduit et vérifié avec la vraie bibliothèque, nouveau travail d'intégration continue). La liste des suffixes de domaines est figée dans l'image : plus d'appel à publicsuffix.org en fonctionnement.
 - **Masquage, suite** : certaines versions de l'image officielle lisent en priorité leur propre fichier de registre ; l'image AEGIS fournit désormais le sien (`recognizers.yaml`, `RECOGNIZER_REGISTRY_CONF_FILE`). Comme le masquage est obligatoire avant le modèle, un analyseur arrêté bloquait toute génération (« délai dépassé » côté passerelle) : le diagnostic de `sovra wait` et de la mise en service le dit désormais.
 - **Console après le versement des secrets** : SOVRA Core redémarre pour lire ses secrets dans le coffre ; la recette pouvait le trouver en cours de démarrage (404). `sovra vault connecteurs` attend maintenant qu'il soit prêt.
+- **Rendu** : le mot de passe d'administration était passé en argument à `openssl passwd` ; s'il commençait par « - », openssl le prenait pour une option et le rendu échouait au hasard (défaut ancien, révélé par l'intégration continue). Le mot de passe passe désormais par l'entrée standard.
 - **Embeddings sur CPU** : le préchauffage du service d'embeddings (lots de 16 384 jetons) dépassait la mémoire d'un serveur de 16 Go ; lots plafonnés à 4 096 jetons.
 
 ### Corrections issues des premières exécutions sur GitHub
 - **Recette tout-en-un** : la première exécution a montré que la machine de recette (4 cœurs, 15 Go) ne tient pas le profil réduit d'origine (budget mémoire négatif, refusé par l'installeur, comme prévu). Le profil de recette passe en `sobriete.profil: sobre` avec `qwen3:1.7b`.
 - **Diagnostic MTU de la recette réseau** : quand même les messages de 1 Ko échouent alors que les échanges courts passent, le trou noir n'était pas nommé ; il l'est désormais. Le délai d'un palier est proportionné à sa taille (un lien lent n'est plus pris pour un trou noir).
-- **Tests** : le laboratoire réseau tient compte de la taille de l'ouverture TLS, qui dépend de la version d'OpenSSL (≈ 0,5 Ko avec OpenSSL 3.0, ≈ 1,5 Ko avec 3.5) ; taux de pertes simulé ramené de 15 % à 8 % ; un test GPU AMD supposait un répertoire `generated/` présent.
+- **Tests** : le laboratoire réseau tient compte de la taille de l'ouverture TLS, qui dépend de la version d'OpenSSL (≈ 0,5 Ko avec OpenSSL 3.0, ≈ 1,5 Ko avec 3.5) ; taux de pertes simulé ramené de 15 % à 5 %, le transfert d'1 Mo pouvant légitimement dépasser son délai sous fortes pertes ; un test GPU AMD supposait un répertoire `generated/` présent.
 
 ### Documentation
 - README refondu, captures de la console, documentation découpée dans `docs/` (installation, architecture, exploitation, sécurité), journal des versions dans ce fichier.
