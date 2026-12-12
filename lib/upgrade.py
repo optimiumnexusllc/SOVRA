@@ -36,7 +36,8 @@ HOME = Path(os.environ.get("SOVRA_HOME", Path(__file__).resolve().parents[1]))
 POINTS = Path(os.environ.get("SOVRA_POINTS", "/var/backups/sovra/points"))
 # Ce qui appartient à la BANQUE : jamais remplacé par une mise à jour, sauvegardé dans chaque point.
 CONFIG = ["sovra.yaml", ".env", "connecteurs.yaml", "connecteurs.secrets.env", "decisions.yaml", "evaluation.yaml",
-          "recherche.yaml", "donnees.yaml", "generated/certs", "generated/secrets"]
+          "recherche.yaml", "donnees.yaml", "generated/certs", "generated/secrets",
+          "marque", "packs-banque"]  # logos importés par « sovra marque importer », packs réglementaires de la banque
 DONNEES = ["data"]  # jamais touché par une mise à jour ni par un retour arrière (hors --avec-donnees : base seule)
 CODE_EXCLU = {"data", "generated", "dist", "node_modules", ".git", "__pycache__", ".pytest_cache"}
 
@@ -350,7 +351,7 @@ class Upgrader:
         res = "reussi" if ok else "echec"
         self._history({"retour_vers": meta["de"], "point": meta["id"], "resultat": f"retour_{res}",
                        "avec_donnees": with_data, "motif": reason})
-        self.log(f"Retour arrière {res} : SOVRA {meta['de']}" + ("" if ok else " ne répond pas — voir sovra logs sovra-core"))
+        self.log(f"Retour arrière {'réussi' if ok else 'en échec'} : SOVRA {meta['de']}" + ("" if ok else " ne répond pas — voir sovra logs sovra-core"))
         return {"resultat": res, "version": meta["de"]}
 
 

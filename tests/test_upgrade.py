@@ -81,6 +81,10 @@ def home(tmp_path):
     (h / "data/audit-sceaux/sceaux.jsonl").write_text('{"seq": 1}\n')
     (h / "generated/certs").mkdir(parents=True)
     (h / "generated/certs/ca.crt").write_text("CA")
+    (h / "marque").mkdir()
+    (h / "marque/logo.svg").write_text("<svg/>")  # logo importé par « sovra marque importer »
+    (h / "packs-banque").mkdir()
+    (h / "packs-banque/maroc.yaml").write_text("zone: maroc\n")
     return h
 
 
@@ -99,6 +103,8 @@ def test_successful_upgrade_keeps_bank_configuration_and_data(home, tmp_path):
     assert "modèle livré 3.8.0" in (home / "sovra.yaml.nouveau").read_text()  # …le nouveau modèle est fourni à côté
     assert (home / "connecteurs.secrets.env").read_text() == "CARTHAGO_DB_PASSWORD=secret\n"
     assert (home / "data/audit-sceaux/sceaux.jsonl").exists() and (home / "generated/certs/ca.crt").exists()
+    # marque et packs de la banque conservés (constaté en recette réelle : logo perdu → apply refusé → retour auto)
+    assert (home / "marque/logo.svg").read_text() == "<svg/>" and (home / "packs-banque/maroc.yaml").exists()
     p = u.list_points()[0]
     assert p["de"] == "3.7.0" and p["vers"] == "3.8.0" and p["base"] and ("dump",) in ops.calls
     assert p["images"]["sovra/core:3.7.0"].startswith("sovra-retour/sovra_core:")

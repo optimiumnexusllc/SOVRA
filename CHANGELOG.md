@@ -2,6 +2,11 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.27.1 — mise à jour : la marque et les packs de la banque sont conservés
+
+### Corrigé (constaté par la recette tout-en-un réelle de la 3.27.0)
+- **Une mise à jour supprimait la marque de la banque** : les logos importés (`marque/`) et les packs réglementaires de la banque (`packs-banque/`) n'étaient pas comptés comme configuration de la banque. Le code livré les remplaçait donc ; `sovra apply` refusait ensuite la marque (logo introuvable) et la mise à jour revenait automatiquement en arrière. Ces deux dossiers sont désormais conservés par chaque mise à jour et sauvegardés dans chaque point de restauration (test ajouté). Le retour arrière automatique a fonctionné comme prévu pendant cet incident.
+
 ## 3.27.0 — une seule commande pour installer, mettre à jour et mettre en service (publication, git ou copie locale)
 
 ### Cycle de vie tout-en-un
