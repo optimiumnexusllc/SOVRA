@@ -9,7 +9,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 [![CI](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml)
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
-![Version](https://img.shields.io/badge/version-3.26.1-C9A227)
+![Version](https://img.shields.io/badge/version-3.27.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise-0B1F3A)
 
 [Démarrage rapide](#démarrage-rapide) · [Captures](#la-console) · [Architecture](docs/architecture.md) · [Installation](docs/installation.md) · [Exploitation](docs/exploitation.md) · [Sécurité](docs/securite.md) · [Versions](CHANGELOG.md)
@@ -35,14 +35,31 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 ## Démarrage rapide
 
-**Installation complète sur un serveur** (Ubuntu, Debian, RHEL/Rocky/Alma) — l'empreinte du paquet est vérifiée avant toute installation :
+**Une seule commande pour tout le cycle de vie** (Ubuntu, Debian, RHEL/Rocky/Alma). Elle installe un serveur vierge et met à jour un serveur déjà installé :
 
 ```bash
+# Dernière publication, empreinte SHA-256 vérifiée avant toute installation
 curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/main/bootstrap.sh \
   | sudo bash -s -- --domain ia.banque.local --yes
+
+# … ou par clonage git (dernière étiquette ; --url pour un miroir interne, --ref pour une version)
+curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/main/bootstrap.sh \
+  | sudo bash -s -- --source git --domain ia.banque.local --yes
+
+# … ou depuis une copie du dépôt
+git clone https://github.com/optimiumnexusllc/SOVRA.git && cd SOVRA
+sudo ./bootstrap.sh --domain ia.banque.local --yes
 ```
 
-L'installeur détecte le matériel, installe Docker, génère la configuration, les secrets et l'autorité de certification interne, déploie la plateforme puis la **met en service** : coffre à secrets, annuaire, durcissement du serveur, sauvegardes quotidiennes, tests de bout en bout, et **procès-verbal** listant les actions qui reviennent à une personne (remise des parts du coffre, DNS, certificats des postes…).
+L'installation détecte le matériel, installe Docker, puis génère la configuration, les secrets et l'autorité de certification interne. Elle déploie ensuite la plateforme et la **met en service** : coffre à secrets, annuaire, durcissement du serveur, sauvegardes quotidiennes, tests de bout en bout. Un **procès-verbal** liste enfin les actions qui reviennent à une personne (remise des parts du coffre, DNS, certificats des postes…).
+
+**Mettre à jour**. La commande suit toujours le même déroulé : point de restauration, contrôle de santé, retour arrière automatique en cas d'échec, puis recette et procès-verbal.
+
+```bash
+sovra mise-a-jour --verifier          # une version plus récente existe-t-elle ?
+sudo sovra mise-a-jour                # ou : git pull && sudo ./bootstrap.sh
+sudo sovra rollback                   # retour à la version d'avant
+```
 
 **Découvrir la console en une minute** (Docker seul, données fictives) :
 
@@ -53,7 +70,7 @@ git clone https://github.com/optimiumnexusllc/SOVRA.git && cd SOVRA
 
 **Simuler sans rien installer** : `./install.sh --plan-only` (plan pour ce serveur), `make plan-gpu` (2 × H100), `make plan-cpu`.
 
-→ Guide complet : [docs/installation.md](docs/installation.md) (options, site isolé, Ansible, Kubernetes).
+→ Guide complet : [docs/installation.md](docs/installation.md) (sources, options, mise à jour programmée, site isolé, Ansible, Kubernetes).
 
 ## La console
 
@@ -156,7 +173,8 @@ sovra apply                        # applique sovra.yaml (idempotent)
 sudo sovra mise-en-service         # rejoue la mise en service, nouveau procès-verbal
 sovra test && sovra doctor         # tests de bout en bout, diagnostic
 sovra backup | restore <dossier>   # sauvegardes vérifiées par SHA-256
-sovra upgrade | rollback           # mise à jour avec point de retour
+sudo sovra mise-a-jour             # mise à jour (point de retour, santé, retour auto, recette)
+sudo sovra rollback | points       # retour arrière, historique
 sovra codex ingest procedures/*.pdf --espace conformite
 sudo sovra securite memoire        # qui peut lire la mémoire du serveur ?
 sudo sovra marque appliquer        # serveur aux couleurs de la banque (restaurer : retour à l'origine)

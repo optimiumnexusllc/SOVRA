@@ -177,7 +177,7 @@ if [[ -n "$BUNDLE" ]]; then
   tar -C "$PREFIX" -xf "$TMPB/sovra-src.tar" --skip-old-files; rm -rf "$TMPB"
 elif [[ "$SRC" != "$(readlink -f "$PREFIX")" ]]; then
   # Mise à jour du code sans écraser la configuration locale ni les secrets
-  tar -C "$SRC" --exclude='./generated' --exclude='./.env' --exclude='./sovra.yaml' --exclude='./connecteurs.yaml' \
+  tar -C "$SRC" --exclude='./.git' --exclude='./generated' --exclude='./.env' --exclude='./sovra.yaml' --exclude='./connecteurs.yaml' \
       --exclude='./connecteurs.secrets.env' -cf - . | tar -C "$PREFIX" -xf -
   [[ -f "$PREFIX/sovra.yaml" ]] || cp "$SRC/sovra.yaml" "$PREFIX/sovra.yaml"
   [[ -f "$PREFIX/connecteurs.yaml" ]] || cp "$SRC/connecteurs.yaml" "$PREFIX/connecteurs.yaml"

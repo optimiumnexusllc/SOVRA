@@ -1,5 +1,6 @@
 # SOVRA — recette « tout-en-un » RÉELLE : installation complète sur une machine Ubuntu vierge, mise en service,
-# tests de bout en bout et captures de la console déployée. Profil sobre (deploy/ci/profil_ci.py) adapté à la
+# tests de bout en bout, captures de la console déployée, puis mise à jour réelle depuis git (point de restauration,
+# contrôle de santé, recette) et retour arrière réel. Profil sobre (deploy/ci/profil_ci.py) adapté à la
 # machine de recette (4 cœurs, 16 Go) : socle, moteur LLM sur CPU (qwen3:1.7b), mémoire documentaire, sécurité.
 name: Recette tout-en-un
 
@@ -73,6 +74,30 @@ jobs:
         run: |
           pip install -q playwright && python -m playwright install --with-deps chromium >/dev/null
           python deploy/ci/captures.py https://sovra.ci.local captures
+
+      - name: Mise à jour réelle depuis git (version suivante), recette, puis retour arrière
+        run: |
+          set -x
+          V=$(cat VERSION); N="${V%.*}.$(( ${V##*.} + 1 ))"
+          # dépôt git de la « version suivante » : même code, VERSION incrémentée, étiquette v<N>
+          rm -rf /tmp/depot && git clone -q "file://$PWD" /tmp/depot
+          echo "$N" > /tmp/depot/VERSION
+          git -C /tmp/depot -c user.email=ci@sovra.local -c user.name=CI commit -qam "SOVRA $N (essai)"
+          git -C /tmp/depot tag "v$N"
+          sudo git config --global --add safe.directory '*'
+          sudo sovra mise-a-jour --verifier --source git --url file:///tmp/depot | tee /tmp/verif.txt
+          grep -q "$V → $N" /tmp/verif.txt
+          sudo SOVRA_ATTENTE_MIN=20 sovra mise-a-jour --source git --url file:///tmp/depot --sans-marque
+          test "$(sovra version)" = "SOVRA $N"
+          curl -fsk https://sovra.ci.local/api/health | python3 -c "import json,sys; h=json.load(sys.stdin); assert h['version']=='$N', h"
+          sudo grep -q "^source=git" /opt/sovra/.provenance
+          sudo sovra points | tee /tmp/points.txt; grep -q "$V → $N" /tmp/points.txt
+          sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md >> "$GITHUB_STEP_SUMMARY" || true
+          # même version : rien à faire ; puis retour arrière réel vers la version d'origine
+          sudo sovra mise-a-jour --source git --url file:///tmp/depot | grep -q "déjà installé"
+          sudo sovra rollback
+          test "$(sovra version)" = "SOVRA $V"
+          curl -fsk https://sovra.ci.local/api/health | python3 -c "import json,sys; h=json.load(sys.stdin); assert h['version']=='$V', h"
 
       - name: État et journaux en cas d'échec
         if: failure()

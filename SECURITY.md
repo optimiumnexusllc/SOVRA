@@ -12,7 +12,7 @@ Nous accusons réception sous 3 jours ouvrés, et nous vous tenons informé jusq
 
 | Version | Correctifs de sécurité |
 |---|---|
-| 3.26.x (dernière) | oui |
+| 3.27.x (dernière) | oui |
 | antérieures | mise à jour vers la dernière version (`sovra upgrade`, retour arrière possible) |
 
 ## Bonnes pratiques de déploiement
