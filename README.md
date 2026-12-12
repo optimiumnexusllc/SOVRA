@@ -11,7 +11,6 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 ![Version](https://img.shields.io/badge/version-3.24.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise-0B1F3A)
-![Licence](https://img.shields.io/badge/licence-propri%C3%A9taire-555)
 
 [Démarrage rapide](#démarrage-rapide) · [Captures](#la-console) · [Architecture](docs/architecture.md) · [Installation](docs/installation.md) · [Exploitation](docs/exploitation.md) · [Sécurité](docs/securite.md) · [Versions](CHANGELOG.md)
 
@@ -158,6 +157,6 @@ Chaque modification passe par GitHub Actions : contrôles statiques, plus de 450
 | [Sécurité](docs/securite.md) | Mesures intégrées, vérifications, points à recetter |
 | [Journal des versions](CHANGELOG.md) | Toutes les évolutions, avec ce qui a été testé et ce qui reste à vérifier |
 
-## Licence
+## Composants tiers
 
-© 2026 Optimium Nexus LLC. Tous droits réservés. Logiciel propriétaire : voir [LICENSE](LICENSE). Les composants tiers restent sous leurs licences respectives : voir [NOTICE.md](NOTICE.md).
+© 2026 Optimium Nexus LLC. Les composants open source utilisés par SOVRA restent sous leurs licences respectives : voir [NOTICE.md](NOTICE.md).

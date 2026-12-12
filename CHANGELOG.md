@@ -35,7 +35,7 @@ La recette tout-en-un a, pour la première fois, installé et démarré tous les
 - **Tests** : le laboratoire réseau tient compte de la taille de l'ouverture TLS, qui dépend de la version d'OpenSSL (≈ 0,5 Ko avec OpenSSL 3.0, ≈ 1,5 Ko avec 3.5) ; taux de pertes simulé ramené de 15 % à 5 %, le transfert d'1 Mo pouvant légitimement dépasser son délai sous fortes pertes ; un test GPU AMD supposait un répertoire `generated/` présent.
 
 ### Documentation
-- README refondu, captures de la console, documentation découpée dans `docs/` (installation, architecture, exploitation, sécurité), journal des versions dans ce fichier.
+- README refondu, captures de la console, documentation découpée dans `docs/` (installation, architecture, exploitation, sécurité), journal des versions dans ce fichier, composants tiers et leurs licences (NOTICE), politique de sécurité.
 
 ### Ce qui reste, en toute franchise
 - La recette tout-en-un automatique tourne sur un profil sobre (CPU, `qwen3:1.7b`, sans données en flux, ML, workflows, observabilité, reclassement ni Docling) : les couches lourdes, les modèles de production et le GPU se recettent sur le matériel cible avec `sovra mise-en-service`.
