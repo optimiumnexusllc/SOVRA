@@ -24,6 +24,8 @@ ${C_GOLD}Cycle de vie${C_0}
   logs [service] [-f]     Journaux
   wait [minutes]          Attend que CORTEX réponde (chargement du modèle)
   test                    Tests de fumée de bout en bout
+  mise-a-jour [--version X.Y.Z | --source git [--ref R]]  Télécharge (SHA-256) ou clone, met à jour, recette + PV
+  mise-a-jour --verifier | --programmer quotidien|hebdomadaire|aucun [--appliquer-auto]
   upgrade <paquet.tar.gz> Mise à jour : point de restauration, contrôle de santé, retour arrière automatique
   rollback [point] [--avec-donnees]  Revient à la version d'avant (code, configuration, images ; base en option)
   points                  Points de restauration et historique des mises à jour
@@ -727,6 +729,10 @@ main() {
     logs)       dc logs --tail 200 "$@" ;;
     wait)       cmd_wait "$@" ;;
     test)       cmd_test ;;
+    mise-a-jour|maj)  # copie temporaire : la mise à jour remplace bootstrap.sh pendant qu'il s'exécute
+                local amorce; amorce="$(mktemp /tmp/sovra-amorce.XXXXXX)"
+                cp "$SOVRA_HOME/bootstrap.sh" "$amorce"
+                exec bash "$amorce" --prefix "$SOVRA_HOME" --mettre-a-jour "$@" ;;
     upgrade)    need_root; python3 "$SOVRA_HOME/lib/upgrade.py" upgrade "$@" ;;
     rollback)   need_root; python3 "$SOVRA_HOME/lib/upgrade.py" rollback "$@" ;;
     points)     python3 "$SOVRA_HOME/lib/upgrade.py" points ;;

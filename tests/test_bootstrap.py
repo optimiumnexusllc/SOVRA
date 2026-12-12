@@ -26,13 +26,13 @@ def _lancer(d, *args):
 
 def test_paquet_verifie_extrait_et_installe(tmp_path):
     p = _paquet(tmp_path)
-    r = _lancer(tmp_path, "--paquet", str(p), "--domain", "ia.banque.local", "--yes")
+    r = _lancer(tmp_path, "--paquet", str(p), "--prefix", str(tmp_path / "opt"), "--domain", "ia.banque.local", "--yes")
     if os.geteuid() != 0:
         assert r.returncode == 1 and "sudo" in r.stderr
         return
     assert r.returncode == 0, r.stderr
     assert (tmp_path / "src/9.9.9/install.sh").exists()
-    assert (tmp_path / "trace").read_text().strip() == "INSTALL --domain ia.banque.local --yes"  # options transmises
+    assert (tmp_path / "trace").read_text().strip() == f"INSTALL --prefix {tmp_path / 'opt'} --domain ia.banque.local --yes"  # options transmises
 
 
 def test_paquet_altere_refuse(tmp_path):

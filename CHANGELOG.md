@@ -2,6 +2,46 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.27.0 — une seule commande pour installer, mettre à jour et mettre en service (publication, git ou copie locale)
+
+### Cycle de vie tout-en-un
+- **`bootstrap.sh` couvre tout le cycle de vie** et détecte seul ce qu'il faut faire :
+  - serveur vierge : installation complète et mise en service ;
+  - version plus ancienne installée : mise à jour ;
+  - même version : rien à faire ;
+  - version plus récente installée : refus (le retour en arrière passe par `sovra rollback`).
+- **Trois sources** :
+  - `publication` (paquet GitHub vérifié par SHA-256, inchangé) ;
+  - `git` : `git clone` de la dernière étiquette `v*` trouvée par `git ls-remote`, ou de `--ref` (étiquette, branche ou commit), éventuellement depuis un miroir interne avec `--url` ;
+  - `locale` : la copie du dépôt depuis laquelle on lance `./bootstrap.sh`, donc `git clone … && sudo ./bootstrap.sh`, puis `git pull && sudo ./bootstrap.sh`.
+- **Provenance** : chaque code obtenu porte un fichier `.provenance` (paquet et empreinte, ou dépôt, référence et commit), recopié dans l'installation. Les mises à jour suivantes reprennent la même source par défaut.
+- **Mise à jour enchaînée**, sans jamais réinstaller par-dessus :
+  - `sovra upgrade` (point de restauration du code, de la configuration, des images et de la base ; contrôle de santé ; retour arrière automatique) ;
+  - puis une **recette** (`mise-en-service --etapes disponibilite,marque,sauvegardes,recette,diagnostic`) qui produit un nouveau procès-verbal.
+  - Les options propres à l'installation passées lors d'une mise à jour sont signalées comme ignorées.
+- **`sovra mise-a-jour`** : `--verifier` (sans root ; état écrit dans `data/mise-a-jour-disponible.json`), `--version`, `--source git [--ref] [--url]`, `--delai`, `--sans-retour-auto`, `--sans-base`, `--sans-recette`. La commande s'exécute depuis une copie temporaire de l'amorçage, que la mise à jour peut remplacer sans risque.
+- **Mise à jour programmée** : `sovra mise-a-jour --programmer quotidien|hebdomadaire|aucun` installe la minuterie systemd `sovra-mise-a-jour`. Elle vérifie seulement, sauf si l'application automatique est demandée explicitement (`--appliquer-auto`, avec retour arrière automatique).
+- Outils manquants (`curl`, `git`…) installés depuis les dépôts du système selon la source.
+- L'amorçage est entièrement enveloppé dans une fonction : un `curl | bash` interrompu n'exécute rien de partiel.
+- L'installeur ne copie plus le répertoire `.git` d'une copie du dépôt dans `/opt/sovra`.
+
+### Ansible
+- Le playbook pose `bootstrap.sh` sur chaque serveur : un serveur déjà installé est **mis à jour** avec point de restauration, au lieu d'une recopie du code. Nouvelles variables `sovra_source` (`paquet`, `publication`, `git`), `sovra_git_url` et `sovra_git_ref`. La configuration par environnement d'un serveur installé est appliquée par la mise à jour ou par `sovra apply`.
+
+### Vérifié
+- 12 nouveaux tests sur de vrais dépôts git locaux :
+  - choix de la plus haute étiquette, référence précise ;
+  - installation, mise à jour détectée (paquet construit sans `.git`, recette enchaînée) ;
+  - échec rendu sans recette, même version, version antérieure refusée ;
+  - copie locale suivie d'un `git pull` ;
+  - vérification, programmation, commande `sovra mise-a-jour`.
+- Contre GitHub depuis l'environnement de développement : `--verifier` (publications et `git ls-remote`) et clonage réel de `v3.26.1`, commit enregistré.
+- Recette tout-en-un en intégration continue enrichie : après l'installation réelle, **mise à jour réelle** depuis un dépôt git vers la version suivante (vérification, point de restauration, contrôle de santé, recette, version annoncée par l'API), puis **retour arrière réel** vers la version d'origine.
+
+### Ce qui reste, en toute franchise
+- La source git repose sur l'intégrité du transport (HTTPS ou miroir interne) et sur l'étiquette clonée. Il n'existe pas d'empreinte publiée par commit : pour la production, la source `publication` (SHA-256 et attestation de provenance) reste la référence.
+- Le playbook Ansible est contrôlé syntaxiquement ; il n'a pas été joué sur un inventaire réel dans cet environnement.
+
 ## 3.26.1 — écran de démarrage Plymouth activé sous Ubuntu, rendus réels publiés
 
 ### Corrigé

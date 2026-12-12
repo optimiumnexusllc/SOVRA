@@ -15,29 +15,51 @@
     - name: Répertoire de livraison
       ansible.builtin.file: { path: /tmp/sovra-release, state: directory, mode: "0700" }
 
-    - name: Copier le paquet source
-      ansible.builtin.unarchive:
-        src: "{{ sovra_package }}"
-        dest: /tmp/sovra-release
+    - name: Amorçage tout-en-un (installation ou mise à jour détectée sur la cible)
+      ansible.builtin.copy: { src: "{{ playbook_dir }}/../bootstrap.sh", dest: /tmp/sovra-release/bootstrap.sh, mode: "0700" }
+
+    - name: Paquet et empreintes (source « paquet »)
+      ansible.builtin.copy: { src: "{{ item }}", dest: /tmp/sovra-release/, mode: "0600" }
+      loop: ["{{ sovra_package }}", "{{ sovra_package | dirname }}/SHA256SUMS"]
+      when: sovra_source == "paquet"
 
     - name: Copier le paquet hors-ligne
       ansible.builtin.copy: { src: "{{ sovra_offline_bundle }}", dest: /tmp/sovra-offline.tar, mode: "0600" }
       when: sovra_offline_bundle | length > 0
 
-    - name: Configuration spécifique à l'environnement
-      ansible.builtin.template: { src: "{{ sovra_config_template }}", dest: /tmp/sovra-release/sovra.yaml, mode: "0640" }
-      when: sovra_config_template | length > 0
+    - name: Version installée
+      ansible.builtin.stat: { path: "{{ sovra_prefix }}/VERSION" }
+      register: sovra_installee
 
-    - name: Installation / mise à jour SOVRA
+    - name: Configuration de l'environnement (installation neuve)
+      ansible.builtin.template: { src: "{{ sovra_config_template }}", dest: /tmp/sovra-release/sovra.yaml, mode: "0640" }
+      when: sovra_config_template | length > 0 and not sovra_installee.stat.exists
+
+    - name: Configuration de l'environnement — serveur installé, appliquée par la mise à jour ou par sovra apply
+      ansible.builtin.template: { src: "{{ sovra_config_template }}", dest: "{{ sovra_prefix }}/sovra.yaml", mode: "0640" }
+      register: sovra_config
+      when: sovra_config_template | length > 0 and sovra_installee.stat.exists
+
+    - name: Installation, ou mise à jour (point de restauration, santé, retour arrière automatique, recette)
       ansible.builtin.command:
         argv: >-
-          {{ ['/tmp/sovra-release/install.sh', '--yes', '--prefix', sovra_prefix,
+          {{ ['bash', '/tmp/sovra-release/bootstrap.sh', '--yes', '--prefix', sovra_prefix,
               '--domain', sovra_domain, '--accelerator', sovra_accelerator]
+             + (['--paquet', '/tmp/sovra-release/' + (sovra_package | basename)] if sovra_source == 'paquet' else [])
+             + (['--source', 'publication', '--version', sovra_version] if sovra_source == 'publication' else [])
+             + (['--source', 'git', '--url', sovra_git_url, '--ref', sovra_git_ref | default('v' + sovra_version, true)]
+                if sovra_source == 'git' else [])
              + (['--offline-bundle', '/tmp/sovra-offline.tar'] if sovra_offline_bundle | length > 0 else [])
-             + (['--config', '/tmp/sovra-release/sovra.yaml'] if sovra_config_template | length > 0 else [])
+             + (['--config', '/tmp/sovra-release/sovra.yaml']
+                if sovra_config_template | length > 0 and not sovra_installee.stat.exists else [])
              + (['--marque', '/tmp/sovra-marque/' + (sovra_marque_fichier | basename)] if sovra_marque_fichier | length > 0 else [])
              + ([] if sovra_durcir_memoire | bool else ['--sans-durcissement']) }}
       register: install
+      changed_when: "'déjà installé' not in install.stdout"
+
+    - name: Configuration modifiée sans changement de version
+      ansible.builtin.command: /usr/local/bin/sovra apply
+      when: sovra_config is changed and 'déjà installé' in install.stdout
       changed_when: true
 
     - name: Durcissement de l'accès à la mémoire (ptrace, kexec, BPF, vidages) — irréversible jusqu'au redémarrage

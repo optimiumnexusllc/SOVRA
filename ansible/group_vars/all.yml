@@ -1,6 +1,10 @@
 # Version et paquet à déployer
-sovra_version: "3.26.1"
+sovra_version: "3.27.0"
+# Source : paquet (construit par « make package », SHA256SUMS à côté), publication (GitHub) ou git (clone)
+sovra_source: paquet
 sovra_package: "../dist/sovra-{{ sovra_version }}.tar.gz"
+sovra_git_url: https://github.com/optimiumnexusllc/SOVRA.git   # ou miroir interne de la banque
+sovra_git_ref: ""                 # défaut : v<sovra_version>
 sovra_offline_bundle: ""          # ex. /srv/paquets/sovra-1.0.0-offline.tar (sites isolés)
 sovra_config_template: ""         # ex. files/sovra-prod.yaml (sinon sovra.yaml par défaut)
 sovra_prefix: /opt/sovra
