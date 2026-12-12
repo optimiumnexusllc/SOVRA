@@ -23,6 +23,9 @@ Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque
 - `install.sh --marque FICHIER` importe la marque (logos copiés) ; la mise en service l'applique au serveur (nouvelle étape `marque`, désactivable avec `--sans-marque`) ; variable Ansible `sovra_marque_fichier`.
 - La recette tout-en-un installe désormais avec une marque d'exemple (banque fictive) et vérifie sur la machine réelle : console, page de connexion Keycloak, fichiers du serveur, puis retour à l'état d'origine.
 
+### Correction trouvée par la recette tout-en-un
+- **Démarrage de SOVRA Core** : ses deux processus migraient le schéma de la base en même temps et pouvaient se bloquer mutuellement (« deadlock detected ») ; le conteneur redémarrait et la console répondait 404 pendant ce temps. Les migrations passent désormais l'une après l'autre (verrou consultatif PostgreSQL). Défaut ancien et intermittent, aussi présent en Kubernetes avec plusieurs réplicas.
+
 ### Ce qui reste, en toute franchise
 - L'affichage réel de GRUB et de Plymouth au démarrage n'a pas été constaté (machine de recette sans écran) : seuls les fichiers et la régénération de la configuration sont vérifiés.
 - Kubernetes : le thème de connexion demande une image Keycloak qui l'embarque.

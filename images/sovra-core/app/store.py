@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 
 from . import settings
 
+VERROU_SCHEMA = 0x534F565241  # « SOVRA » : verrou consultatif des migrations du schéma
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS core_documents (
   id TEXT PRIMARY KEY, collection TEXT NOT NULL, espace TEXT NOT NULL, titre TEXT, source TEXT,
@@ -781,8 +783,14 @@ class PgStore:
                 if attempt == 29:
                     raise
                 await asyncio.sleep(2)
+        # Plusieurs processus de SOVRA Core démarrent ensemble (--workers 2, réplicas Kubernetes) : sans verrou, leurs
+        # migrations du schéma se bloquaient mutuellement (« deadlock detected », démarrage avorté — constaté lors de
+        # la recette tout-en-un 3.25). Un verrou consultatif les fait passer l'une après l'autre ; la seconde ne
+        # trouve plus rien à faire (IF NOT EXISTS).
         async with self.pool.acquire() as c:
-            await c.execute(SCHEMA)
+            async with c.transaction():
+                await c.execute("SELECT pg_advisory_xact_lock($1)", VERROU_SCHEMA)
+                await c.execute(SCHEMA)
 
     async def add_document(self, d):
         await self.pool.execute(
