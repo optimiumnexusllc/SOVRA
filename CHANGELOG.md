@@ -16,6 +16,13 @@ Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque
 - **Publication** (`release.yml`) : sur étiquette `vX.Y.Z`, paquet versionné, `SHA256SUMS`, attestation de provenance, notes extraites de ce journal, et image SOVRA Core sur GHCR.
 - **Paquet** : répertoire racine `sovra-X.Y.Z/`, archive reproductible (ordre et propriétaires fixés), clés et fichiers d'initialisation du coffre exclus.
 
+### Défauts réels trouvés par la première installation complète (recette tout-en-un)
+La recette tout-en-un a, pour la première fois, installé et démarré tous les conteneurs du profil sobre sur une machine vierge. Elle a révélé quatre défauts que les tests statiques ne pouvaient pas voir :
+- **Coffre** : l'initialisation lisait un champ `keys_b64` que l'API d'OpenBao ne renvoie pas (elle renvoie `keys` et `keys_base64`) ; le coffre restait scellé. Corrigé, et le faux coffre des tests renvoie désormais les vrais champs de l'API.
+- **Keycloak** : le mot de passe d'administration généré ne respectait pas toujours la politique du royaume (caractère spécial exigé) ; l'import du royaume échouait et Keycloak redémarrait en boucle. Le générateur garantit la politique, et `sovra apply` signale un mot de passe existant non conforme.
+- **Masquage (Presidio)** : l'image officielle charge un registre de reconnaisseurs anglais par défaut ; avec la configuration bilingue de SOVRA, l'analyseur refusait de démarrer. Le registre est désormais déclaré dans `analyzer.yaml` (reproduit et vérifié avec la vraie bibliothèque, nouveau travail d'intégration continue). La liste des suffixes de domaines est figée dans l'image : plus d'appel à publicsuffix.org en fonctionnement.
+- **Embeddings sur CPU** : le préchauffage du service d'embeddings (lots de 16 384 jetons) dépassait la mémoire d'un serveur de 16 Go ; lots plafonnés à 4 096 jetons.
+
 ### Corrections issues des premières exécutions sur GitHub
 - **Recette tout-en-un** : la première exécution a montré que la machine de recette (4 cœurs, 15 Go) ne tient pas le profil réduit d'origine (budget mémoire négatif, refusé par l'installeur, comme prévu). Le profil de recette passe en `sobriete.profil: sobre` avec `qwen3:1.7b`.
 - **Diagnostic MTU de la recette réseau** : quand même les messages de 1 Ko échouent alors que les échanges courts passent, le trou noir n'était pas nommé ; il l'est désormais. Le délai d'un palier est proportionné à sa taille (un lien lent n'est plus pris pour un trou noir).
@@ -26,6 +33,7 @@ Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque
 
 ### Ce qui reste, en toute franchise
 - La recette tout-en-un automatique tourne sur un profil sobre (CPU, `qwen3:1.7b`, sans données en flux, ML, workflows, observabilité, reclassement ni Docling) : les couches lourdes, les modèles de production et le GPU se recettent sur le matériel cible avec `sovra mise-en-service`.
+- Les images Presidio officielles sont encore référencées en `latest` dans `versions.env` : à figer sur une version vérifiée (`sovra images check`).
 - Sur la plateforme déployée, la console exige l'authentification : la recette automatique capture la page de connexion et la documentation de l'API, pas les écrans métier.
 
 ## 3.23 — index brouillé et mesuré, mémoire durcie, coffre en grappe, vrai réseau du noyau, limites réelles d'AD

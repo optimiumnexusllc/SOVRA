@@ -1,2 +1,20 @@
+# Moteur d'analyse AEGIS : anglais + français. La section « recognizer_registry » est indispensable : sans elle,
+# l'image officielle charge son registre par défaut (anglais seul) et refuse de démarrer (« supported languages
+# have to be consistent ») — constaté lors de la recette tout-en-un 3.24.
 supported_languages: [en, fr]
 default_score_threshold: 0.4
+
+recognizer_registry:
+  global_regex_flags: 26
+  recognizers:
+    # Reconnaisseurs indépendants de la langue : déclarés pour les deux langues
+    - { name: CreditCardRecognizer, type: predefined, supported_languages: [en, fr] }
+    - { name: IbanRecognizer, type: predefined, supported_languages: [en, fr] }
+    - { name: EmailRecognizer, type: predefined, supported_languages: [en, fr] }
+    - { name: PhoneRecognizer, type: predefined, supported_languages: [en, fr] }
+    - { name: IpRecognizer, type: predefined, supported_languages: [en, fr] }
+    - { name: UrlRecognizer, type: predefined, supported_languages: [en, fr] }
+    - { name: CryptoRecognizer, type: predefined, supported_languages: [en, fr] }
+    - { name: DateRecognizer, type: predefined, supported_languages: [en, fr] }
+    # Entités nommées (personnes, lieux, organisations) par le modèle spaCy de chaque langue
+    - { name: SpacyRecognizer, type: predefined, supported_languages: [en, fr] }

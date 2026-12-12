@@ -21,4 +21,5 @@ c.setdefault("atrium", {})["librechat"] = False
 c.setdefault("sobriete", {})["profil"] = "sobre"
 c["sobriete"]["modele_rapide"] = False
 c["cortex"]["chat_model"] = "qwen3:1.7b"  # le plus petit modèle du catalogue : la recette vérifie l'enchaînement
+c["cortex"]["embedding_model"] = "intfloat/multilingual-e5-small"  # 118 M paramètres au lieu de 568 M (bge-m3)
 yaml.safe_dump(c, sys.stdout, allow_unicode=True, sort_keys=False)

@@ -59,6 +59,21 @@ jobs:
         working-directory: images/sovra-core
         run: sudo -E /tmp/v/bin/python -m pytest -q -rs tests/test_reseau_noyau.py
 
+  aegis-presidio:
+    name: Masquage des données personnelles (Presidio FR, garde-fou LiteLLM réel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Dépendances (modèles spaCy « sm » à la place des « lg » de l'image)
+        run: |
+          pip install -q pytest pyyaml presidio-analyzer presidio-anonymizer litellm fastapi uvicorn \
+            https://github.com/explosion/spacy-models/releases/download/fr_core_news_sm-3.8.0/fr_core_news_sm-3.8.0-py3-none-any.whl \
+            https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+      - run: python -m pytest -q images/aegis-presidio/tests
+
   rendu:
     name: Rendu CPU/GPU et validation Compose
     runs-on: ubuntu-24.04

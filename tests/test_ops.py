@@ -30,7 +30,9 @@ class FakeBao:
                 return 200, {"initialized": self.initialized}
             self.initialized = True
             assert body == {"secret_shares": 5, "secret_threshold": 3}
-            return 200, {"keys_b64": [f"k{i}" for i in range(5)], "root_token": "root-tok"}
+            # réponse réelle de l'API (OpenBao / Vault) : « keys » en hexadécimal, « keys_base64 »
+            return 200, {"keys": [f"{i:02x}" for i in range(5)], "keys_base64": [f"k{i}" for i in range(5)],
+                         "root_token": "root-tok"}
         if path == "/v1/sys/unseal":
             self.unseal_count += 1
             self.sealed = self.unseal_count < 3
