@@ -9,7 +9,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 [![CI](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml)
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
-![Version](https://img.shields.io/badge/version-3.26.0-C9A227)
+![Version](https://img.shields.io/badge/version-3.26.1-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise-0B1F3A)
 
 [Démarrage rapide](#démarrage-rapide) · [Captures](#la-console) · [Architecture](docs/architecture.md) · [Installation](docs/installation.md) · [Exploitation](docs/exploitation.md) · [Sécurité](docs/securite.md) · [Versions](CHANGELOG.md)
@@ -101,6 +101,10 @@ Toute la plateforme et le serveur prennent le nom, les couleurs et les logos de 
 <tr>
 <td width="50%"><img src="docs/captures/marque-console.png" alt="Console aux couleurs de la banque"><br>Console, connexion et chat aux couleurs de la banque.</td>
 <td width="50%"><img src="docs/captures/marque-apercu.png" alt="Aperçu de la marque"><br>Aperçu généré par <code>sovra marque apercu</code> : console, SSO, GRUB, écran de démarrage, accueil et invite du shell.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/captures/marque-grub-reel.jpg" alt="Menu GRUB réel à la marque"><br>Menu de démarrage GRUB <b>réel</b>, dessiné à chaque modification en intégration continue.</td>
+<td width="50%"><img src="docs/captures/marque-plymouth-reel.jpg" alt="Écran de démarrage Plymouth réel"><br>Écran de démarrage Plymouth <b>réel</b>, capturé pendant la progression.</td>
 </tr>
 </table>
 
