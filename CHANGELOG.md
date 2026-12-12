@@ -2,6 +2,25 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.26.0 — démarrage à la marque vérifié à l'écran, thème de connexion sur Kubernetes, publication automatique
+
+### Démarrage : rendu réel, vérifié à chaque modification
+- Nouveau travail d'intégration continue : la marque d'exemple est appliquée à une vraie machine Ubuntu (`update-grub` réel), puis le démarrage est **réellement dessiné**, sans écran physique :
+  - **GRUB** : thème et entrées de menu générées gravés dans une image amorçable (`grub-mkrescue`), affichés par le vrai GRUB dans une machine virtuelle QEMU dont l'écran est capturé ;
+  - **Plymouth** : thème affiché par le démon de démarrage sur un écran X virtuel (moteur de rendu x11 de Plymouth), écran capturé pendant la progression.
+- Chaque capture doit montrer la couleur de la marque ; la marque est ensuite retirée et le retour à l'état d'origine (y compris `grub.cfg` régénéré) est contrôlé.
+- Le même contrôle se rejoue sur une machine de test de la banque : `deploy/ci/rendu_demarrage.sh`.
+
+### Kubernetes : thème de connexion sans image dédiée
+- Le thème de la marque est monté dans Keycloak depuis un ConfigMap (`aegis-keycloak-theme`, textes et images), via `spec.unsupported.podTemplate` de l'opérateur ; le royaume active le thème. Validé contre la définition officielle de la ressource Keycloak (58/58 ressources valides) ; taille plafonnée à 900 Ko.
+
+### Publication automatique
+- Le workflow « Publication » se déclenche aussi quand `VERSION` change sur `main` : il crée lui-même l'étiquette `v<VERSION>` sur le commit publié, la publication GitHub (paquet, `SHA256SUMS`, attestation de provenance, notes tirées de ce journal) et l'image SOVRA Core sur GHCR. Une version déjà publiée n'est jamais écrasée. L'installation en une ligne du README fonctionne dès la première publication.
+
+### Ce qui reste, en toute franchise
+- Le rendu est vérifié en machine virtuelle : sur un serveur physique, la résolution et le pilote graphique peuvent changer la mise en page, et une console série revient au menu texte.
+- `unsupported.podTemplate` est une fonction de l'opérateur Keycloak qu'il déclare non garantie : à revérifier à chaque mise à jour de l'opérateur.
+
 ## 3.25.0 — marque blanche complète : plateforme et serveur, du menu de démarrage à l'invite du shell
 
 ### Une section, toute la plateforme

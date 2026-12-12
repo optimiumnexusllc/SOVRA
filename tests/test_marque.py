@@ -227,3 +227,16 @@ def test_import_d_une_marque_dans_sovra_yaml(tmp_path):
         raise AssertionError("marque invalide acceptée")
     except ValueError as e:
         assert "couleurs.accent" in str(e)
+
+
+def test_kubernetes_theme_de_connexion_monte_depuis_un_configmap(tmp_path):
+    """Kubernetes : le thème de la marque est servi par Keycloak sans image dédiée (ConfigMap monté)."""
+    import k8s
+    c = cfg(**copy.deepcopy(EXEMPLE["marque"]))
+    marque.generer(c, tmp_path)
+    cm, items = k8s.theme_keycloak("sovra", tmp_path / "keycloak/sovra-marque")
+    chemins = {i["path"] for i in items}
+    assert {"login/theme.properties", "login/resources/css/marque.css", "login/resources/img/logo.svg"} <= chemins
+    assert all(i["key"] in {**cm["data"], **cm.get("binaryData", {})} for i in items)
+    assert "#18B69B" in cm["data"]["login.resources.css.marque.css"]
+    assert k8s.theme_keycloak("sovra", tmp_path / "absent") is None

@@ -10,9 +10,11 @@ Ingress TLS, NetworkPolicy, PodDisruptionBudget, HorizontalPodAutoscaler, répar
 Prérequis du cluster : opérateurs CloudNativePG et Keycloak, contrôleur Ingress, NVIDIA GPU Operator.
 Autres couches (LEDGER, PRISM, MANDATE, AUGUR, OpenBao, LibreChat) : deploy/k8s/helmfile.yaml.
 """
+import base64
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -141,6 +143,31 @@ def hpa(name, ns, lo, hi, cpu=70):
 
 def configmap(name, ns, data):
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta(name, ns), "data": data}
+
+
+def theme_keycloak(ns, racine=None):
+    """Thème de connexion de la marque (generated/marque/keycloak/sovra-marque) → ConfigMap + liste « items »
+    qui recrée l'arborescence du thème dans le conteneur Keycloak. Textes dans « data », images dans « binaryData »."""
+    racine = Path(racine or GEN / "marque/keycloak/sovra-marque")
+    if not racine.is_dir():
+        return None
+    data, binaires, items = {}, {}, []
+    for f in sorted(p for p in racine.rglob("*") if p.is_file()):
+        rel = f.relative_to(racine).as_posix()
+        cle = re.sub(r"[^-._a-zA-Z0-9]", "_", rel.replace("/", "."))
+        if f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".ico"):
+            binaires[cle] = base64.b64encode(f.read_bytes()).decode()
+        else:
+            data[cle] = f.read_text()
+        items.append({"key": cle, "path": rel})
+    taille = sum(len(v) for v in data.values()) + sum(len(v) for v in binaires.values())
+    if taille > 900_000:
+        raise SystemExit(f"Thème de connexion de {taille // 1024} Ko : 900 Ko au plus dans un ConfigMap Kubernetes "
+                         "(réduire marque.logos.fond_connexion)")
+    cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta("aegis-keycloak-theme", ns), "data": data}
+    if binaires:
+        cm["binaryData"] = binaires
+    return cm, items
 
 
 def build(cfg, env):
@@ -373,12 +400,21 @@ def build(cfg, env):
                   "db": {"vendor": "postgres", "host": pg_host, "database": "keycloak",
                          "usernameSecret": {"name": "aegis-keycloak-db", "key": "username"},
                          "passwordSecret": {"name": "aegis-keycloak-db", "key": "password"}}}}]
+    theme = theme_keycloak(ns)
+    if theme:  # marque blanche : thème de connexion monté depuis un ConfigMap (aucune image Keycloak à construire)
+        cm, items = theme
+        docs["50-keycloak"].insert(0, cm)
+        docs["50-keycloak"][1]["spec"]["unsupported"] = {"podTemplate": {"spec": {
+            "containers": [{"volumeMounts": [{"name": "theme-marque", "mountPath": "/opt/keycloak/themes/sovra-marque",
+                                              "readOnly": True}]}],
+            "volumes": [{"name": "theme-marque", "configMap": {"name": "aegis-keycloak-theme", "items": items}}]}}}
     if realm_file.exists():
+        realm = json.loads(realm_file.read_text())
+        if not theme:
+            realm.pop("loginTheme", None)
         docs["50-keycloak"].append({"apiVersion": "k8s.keycloak.org/v2alpha1", "kind": "KeycloakRealmImport",
                                     "metadata": meta("sovra-realm", ns),
-                                    "spec": {"keycloakCRName": "aegis-keycloak", "realm": {
-                                        k: v for k, v in json.loads(realm_file.read_text()).items()
-                                        if k != "loginTheme"}}})  # thème de marque : image Keycloak dédiée en Kubernetes
+                                    "spec": {"keycloakCRName": "aegis-keycloak", "realm": realm}})
 
     # 55 — AEGIS : coffre OpenBao en haute disponibilité (stockage Raft intégré)
     vb = k.get("coffre") or {}
