@@ -240,7 +240,7 @@ cmd_wait() {
     if [[ "$code" == "200" ]]; then ok "CORTEX répond : la plateforme est opérationnelle."; return 0; fi
     printf '.'; sleep 10
   done
-  echo; die "CORTEX ne répond pas encore. Diagnostic : sovra logs cortex-vllm (ou cortex-ollama-pull)"
+  echo; die "CORTEX ne répond pas encore. Diagnostic : sovra logs cortex-gateway, puis cortex-vllm (ou cortex-ollama-pull) ; le masquage étant obligatoire, un analyseur aegis-presidio-analyzer arrêté bloque aussi toute génération"
 }
 
 url() { local p; p="$(env_get SOVRA_HTTPS_PORT)"; if [[ "${p:-443}" == "443" ]]; then echo "https://$1$2"; else echo "https://$1:$p$2"; fi; }
@@ -588,7 +588,7 @@ cmd_vault() {
     init)        shift; python3 "$SOVRA_HOME/lib/ops.py" vault-init "$@" ;;
     remise)      shift; python3 "$SOVRA_HOME/lib/ops.py" vault-remise "$@" ;;
     unseal)      python3 "$SOVRA_HOME/lib/ops.py" vault-unseal ;;
-    connecteurs) python3 "$SOVRA_HOME/lib/ops.py" vault-connecteurs && dc up -d sovra-core >/dev/null && \
+    connecteurs) python3 "$SOVRA_HOME/lib/ops.py" vault-connecteurs && dc up -d --wait --wait-timeout 300 sovra-core >/dev/null && \
                    ok "SOVRA Core relancé : secrets lus depuis le coffre." ;;
     filiales)    shift; python3 "$SOVRA_HOME/lib/ops.py" vault-filiales "$@" ;;
     status)      https_local "vault.$(env_get SOVRA_DOMAIN)" "$(url "vault.$(env_get SOVRA_DOMAIN)" /v1/sys/seal-status)"; echo ;;

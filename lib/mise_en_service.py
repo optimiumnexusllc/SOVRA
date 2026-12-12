@@ -114,7 +114,9 @@ class MiseEnService:
             return "ignore", "couche CORTEX désactivée"
         code, out = sovra("wait", str(self.o["attente"]), timeout=self.o["attente"] * 60 + 120)
         return ("ok", "le moteur LLM répond") if not code else \
-               ("ko", "le moteur LLM ne répond pas : sovra logs cortex-vllm (ou cortex-ollama-pull)\n" + _resume(out))
+               ("ko", "le moteur LLM ne répond pas : sovra logs cortex-gateway"
+                      + (" et aegis-presidio-analyzer (masquage obligatoire avant le modèle)" if "aegis" in self.couches else "")
+                      + "\n" + _resume(out))
 
     def _etat_coffre(self):
         code, out = sovra("vault", "status", timeout=60)
@@ -343,7 +345,7 @@ WantedBy=timers.target
 
 
 def main(argv):
-    o = {"attente": 45, "depositaires": None, "sans_durcissement": False, "sans_sauvegardes": False, "etapes": None}
+    o = {"attente": int(os.environ.get("SOVRA_ATTENTE_MIN", "45")), "depositaires": None, "sans_durcissement": False, "sans_sauvegardes": False, "etapes": None}
     i = 1
     while i < len(argv):
         a = argv[i]

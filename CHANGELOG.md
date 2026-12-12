@@ -17,10 +17,12 @@ Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque
 - **Paquet** : répertoire racine `sovra-X.Y.Z/`, archive reproductible (ordre et propriétaires fixés), clés et fichiers d'initialisation du coffre exclus.
 
 ### Défauts réels trouvés par la première installation complète (recette tout-en-un)
-La recette tout-en-un a, pour la première fois, installé et démarré tous les conteneurs du profil sobre sur une machine vierge. Elle a révélé quatre défauts que les tests statiques ne pouvaient pas voir :
+La recette tout-en-un a, pour la première fois, installé et démarré tous les conteneurs du profil sobre sur une machine vierge. Elle a révélé des défauts que les tests statiques ne pouvaient pas voir :
 - **Coffre** : l'initialisation lisait un champ `keys_b64` que l'API d'OpenBao ne renvoie pas (elle renvoie `keys` et `keys_base64`) ; le coffre restait scellé. Corrigé, et le faux coffre des tests renvoie désormais les vrais champs de l'API.
 - **Keycloak** : le mot de passe d'administration généré ne respectait pas toujours la politique du royaume (caractère spécial exigé) ; l'import du royaume échouait et Keycloak redémarrait en boucle. Le générateur garantit la politique, et `sovra apply` signale un mot de passe existant non conforme.
 - **Masquage (Presidio)** : l'image officielle charge un registre de reconnaisseurs anglais par défaut ; avec la configuration bilingue de SOVRA, l'analyseur refusait de démarrer. Le registre est désormais déclaré dans `analyzer.yaml` (reproduit et vérifié avec la vraie bibliothèque, nouveau travail d'intégration continue). La liste des suffixes de domaines est figée dans l'image : plus d'appel à publicsuffix.org en fonctionnement.
+- **Masquage, suite** : certaines versions de l'image officielle lisent en priorité leur propre fichier de registre ; l'image AEGIS fournit désormais le sien (`recognizers.yaml`, `RECOGNIZER_REGISTRY_CONF_FILE`). Comme le masquage est obligatoire avant le modèle, un analyseur arrêté bloquait toute génération (« délai dépassé » côté passerelle) : le diagnostic de `sovra wait` et de la mise en service le dit désormais.
+- **Console après le versement des secrets** : SOVRA Core redémarre pour lire ses secrets dans le coffre ; la recette pouvait le trouver en cours de démarrage (404). `sovra vault connecteurs` attend maintenant qu'il soit prêt.
 - **Embeddings sur CPU** : le préchauffage du service d'embeddings (lots de 16 384 jetons) dépassait la mémoire d'un serveur de 16 Go ; lots plafonnés à 4 096 jetons.
 
 ### Corrections issues des premières exécutions sur GitHub
