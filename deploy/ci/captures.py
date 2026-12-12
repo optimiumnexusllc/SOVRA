@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Captures d'écran de la console SOVRA (documentation, recette).
+
+  python3 deploy/ci/captures.py http://127.0.0.1:8080 docs/captures          # console en mode démonstration
+  python3 deploy/ci/captures.py https://sovra.ci.local captures              # plateforme déployée
+
+Sur une plateforme déployée, la console demande l'authentification : la page de connexion et la documentation
+de l'API sont capturées. Navigateur : Chromium de Playwright, ou CHROME=/chemin/vers/chrome."""
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+ROUTES = ["accueil", "assistant", "agents", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
+          "connecteurs", "qualite", "conformite", "supervision", "sobriete", "groupe", "plateforme"]
+
+
+async def main(base, sortie):
+    from playwright.async_api import async_playwright
+    sortie.mkdir(parents=True, exist_ok=True)
+    async with async_playwright() as p:
+        kw = {"args": ["--no-sandbox"]}
+        if os.environ.get("CHROME"):
+            kw["executable_path"] = os.environ["CHROME"]
+        b = await p.chromium.launch(**kw)
+        pg = await b.new_page(viewport={"width": 1600, "height": 1000}, ignore_https_errors=True)
+        await pg.goto(base.rstrip("/") + "/")
+        await pg.wait_for_load_state("networkidle")
+        if "#" not in pg.url and await pg.locator("nav").count() == 0:  # plateforme déployée : authentification
+            await pg.screenshot(path=str(sortie / "connexion.png"))
+            await pg.goto(base.rstrip("/") + "/api/docs")
+            await pg.wait_for_load_state("networkidle")
+            await pg.screenshot(path=str(sortie / "api-docs.png"))
+            print("  ✔ connexion.png, api-docs.png")
+            await b.close()
+            return
+        for r in ROUTES:
+            await pg.goto(f"{base.rstrip('/')}/#{r}")
+            await pg.wait_for_load_state("networkidle")
+            await pg.wait_for_timeout(1200)
+            await pg.screenshot(path=str(sortie / f"{r}.png"))
+        await pg.goto(f"{base.rstrip('/')}/#assistant")
+        await pg.wait_for_load_state("networkidle")
+        await pg.get_by_text("Simule un prêt").first.click()
+        await pg.wait_for_timeout(12000)
+        await pg.screenshot(path=str(sortie / "assistant-conversation.png"))
+        await pg.goto(f"{base.rstrip('/')}/#accueil")
+        await pg.wait_for_load_state("networkidle")
+        await pg.keyboard.press("Control+k")
+        await pg.wait_for_timeout(800)
+        await pg.screenshot(path=str(sortie / "palette.png"))
+        await pg.keyboard.press("Escape")
+        await pg.evaluate("document.documentElement.classList.remove('dark')")
+        await pg.wait_for_timeout(500)
+        await pg.screenshot(path=str(sortie / "accueil-clair.png"))
+        print(f"  ✔ {len(ROUTES) + 3} captures dans {sortie}")
+        await b.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080",
+                     Path(sys.argv[2] if len(sys.argv) > 2 else "docs/captures")))

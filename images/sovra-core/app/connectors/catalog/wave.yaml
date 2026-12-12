@@ -1,0 +1,50 @@
+# ═══ Kit NEXUS : Wave (API Business, Balance & Reconciliation) ═══
+# Chemins et champs PUBLIÉS par Wave (docs.wave.com) : kit complet, seule la clé d'API est à fournir.
+# api.wave.com est une adresse Internet : la sortie doit être validée à quatre yeux (souveraineté), ou
+# passer par la passerelle de sortie de la banque (url_base interne).
+nom: Wave
+editeur: Wave Mobile Money
+ressource: mobile_money
+description: "Solde et transactions du compte Wave Business de la banque (Sénégal, Côte d'Ivoire…)."
+mode_conseille: rest
+roles: [conseiller, conformite]
+resilience: {delai_max_s: 15, tentatives: 2, debit_max_par_minute: 120}
+kit:
+  version: "2026.12"
+  sources: ["docs.wave.com — Balance & Reconciliation API : GET /v1/balance, GET /v1/transactions (date, after)"]
+  essai: {date: "{hier}"}
+modes:
+  rest:
+    connexion:
+      url_base: https://api.wave.com
+      authentification: {type: bearer, jeton: "${env:WAVE_API_KEY}"}
+    operations:
+      solde:
+        capacite: wallet.statut
+        description: Solde du compte Wave Business
+        fiabilite: documentee
+        requete_http: {methode: GET, chemin: /v1/balance}
+        correspondance: {solde: amount, devise: currency, operateur: {valeur: Wave}}
+      transactions:
+        capacite: wallet.transactions
+        description: Transactions d'une journée (rapprochement)
+        fiabilite: documentee
+        parametres: [{nom: date, obligatoire: true}]
+        requete_http: {methode: GET, chemin: /v1/transactions, parametres: {date: "{date}"}}
+        reponse: {racine: items, pagination: {curseur: page_info.end_cursor, suite: page_info.has_next_page, parametre: after, max_pages: 50}}
+        correspondance: {reference: transaction_id, date: timestamp, montant: amount, frais: fee, devise: currency,
+                         type: transaction_type, msisdn: counterparty_mobile, contrepartie: counterparty_name,
+                         reference_client: client_reference, statut: {valeur: SUCCESSFUL}, operateur: {valeur: Wave}}
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/wave}
+    operations:
+      releve:
+        capacite: wallet.transactions
+        description: Export des transactions Wave (CSV) déposé sur le partage de la banque
+        fiabilite: a_verifier
+        apprendre_correspondance: true
+        motif: "*{date_compacte}*.csv"
+        max_lignes: 50000
+        format: {type: csv, separateur: ",", entete: true}
+        parametres: [{nom: date, obligatoire: true}]
+        correspondance: {reference: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER}

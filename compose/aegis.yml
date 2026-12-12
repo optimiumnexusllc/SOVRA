@@ -1,0 +1,76 @@
+# ═══ L6 · AEGIS — Identité, secrets, protection des données ═════════════════
+# SSO unique (fédérable à l'Active Directory), RBAC par métier, coffre à secrets,
+# détection et masquage des données personnelles avant tout traitement LLM.
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+volumes:
+  aegis-vault: {}
+
+services:
+  aegis-keycloak:
+    <<: *sovra
+    image: ${IMG_KEYCLOAK}
+    depends_on:
+      bastion-postgres: { condition: service_healthy }
+    command: ["start", "--import-realm"]
+    environment:
+      TZ: ${SOVRA_TZ}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://bastion-postgres:5432/keycloak
+      KC_DB_USERNAME: sovra
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      KC_HOSTNAME: https://auth.${SOVRA_DOMAIN}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+    volumes:
+      - ./generated/secrets/sovra-realm.json:/opt/keycloak/data/import/sovra-realm.json:ro
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.auth.rule: Host(`auth.${SOVRA_DOMAIN}`)
+      traefik.http.routers.auth.entrypoints: websecure
+      traefik.http.services.auth.loadbalancer.server.port: "8080"
+
+  # Coffre à secrets (fork libre de HashiCorp Vault, licence MPL 2.0)
+  aegis-vault:
+    <<: *sovra
+    image: ${IMG_OPENBAO}
+    command: ["server"]
+    cap_add: [IPC_LOCK]
+    environment:
+      TZ: ${SOVRA_TZ}
+      BAO_ADDR: http://127.0.0.1:8200
+    volumes:
+      - ./templates/aegis/openbao:/openbao/config:ro
+      - aegis-vault:/openbao/file
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.vault.rule: Host(`vault.${SOVRA_DOMAIN}`)
+      traefik.http.routers.vault.entrypoints: websecure
+      traefik.http.services.vault.loadbalancer.server.port: "8200"
+
+  # Détection / anonymisation des données personnelles (IBAN, cartes, noms…)
+  aegis-presidio-analyzer:
+    <<: *sovra
+    image: ${IMG_AEGIS_PRESIDIO}
+    build:
+      context: ./images/aegis-presidio
+      args:
+        BASE_IMAGE: ${IMG_PRESIDIO_ANALYZER}
+    environment:
+      TZ: ${SOVRA_TZ}
+      PORT: "3000"
+
+  aegis-presidio-anonymizer:
+    <<: *sovra
+    image: ${IMG_PRESIDIO_ANONYMIZER}
+    environment:
+      TZ: ${SOVRA_TZ}
+      PORT: "3000"

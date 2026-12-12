@@ -1,0 +1,340 @@
+# Pack réglementaire UMOA (BCEAO — Commission Bancaire de l'UMOA)
+# Les résumés sont rédigés par SOVRA à partir des textes publics : ce sont des aides au travail, PAS des avis
+# juridiques. Seul le texte officiel fait foi. Chaque référence porte un statut :
+#   en_vigueur      vérifiée dans une source officielle ou concordante à la date de veille ;
+#   a_confirmer     existence signalée, mais texte, portée ou mise à jour à contrôler par la conformité ;
+#   abroge          conservée pour l'historique (remplacée par le texte indiqué).
+id: umoa
+nom: "Pack réglementaire UMOA"
+zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
+autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
+version: "2026.12.2"
+veille_le: "2026-12-02"
+devise: XOF
+avertissement: >-
+  Fiches de synthèse établies à partir des textes publics à la date de veille. Elles ne remplacent ni les textes
+  officiels ni l'avis de la fonction conformité. Les références « à confirmer » doivent être vérifiées avant usage.
+
+references:
+  - {code: LURB, titre: "Loi uniforme portant réglementation bancaire (version adoptée le 16 juin 2023, applicable après transposition dans chaque État)", date: "2023-06-16", autorite: "Conseil des Ministres de l'UMOA / États", domaine: cadre, statut: en_vigueur,
+     note: "Applicable dans un État une fois transposée : voir la fiche des transpositions nationales ; à défaut, l'ancienne loi bancaire nationale reste le texte applicable."}
+  - {code: CONV-CB, titre: "Convention régissant la Commission Bancaire de l'UMOA et son Annexe (Décision n°010 du 29/09/2017/CM/UMOA)", autorite: "Conseil des Ministres de l'UMOA", domaine: cadre, statut: en_vigueur}
+  - {code: CIRC-01-2017, titre: "Circulaire n°01-2017/CB/C relative à la gouvernance des établissements de crédit et des compagnies financières", date: "2017-09-27", autorite: "Commission Bancaire", domaine: gouvernance, statut: en_vigueur,
+     note: "Listée parmi les circulaires en vigueur sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-02-2017, titre: "Circulaire n°02-2017/CB/C relative aux conditions d'exercice des fonctions d'administrateurs et de dirigeants", date: "2017-09-27", autorite: "Commission Bancaire", domaine: gouvernance, statut: en_vigueur, note: "Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-03-2017, titre: "Circulaire n°03-2017/CB/C relative au contrôle interne", date: "2017-09-27", autorite: "Commission Bancaire", domaine: controle_interne, statut: en_vigueur, note: "Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-04-2017, titre: "Circulaire n°04-2017/CB/C relative à la gestion des risques", date: "2017-09-27", autorite: "Commission Bancaire", domaine: risques, statut: en_vigueur, note: "Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-05-2017, titre: "Circulaire n°05-2017/CB/C relative à la gestion de la conformité aux normes en vigueur", date: "2017-09-27", autorite: "Commission Bancaire", domaine: conformite, statut: en_vigueur, note: "En vigueur depuis le 2 juillet 2018 ; listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-011-04-2026, titre: "Circulaire n°011-04-2026 portant sur la gestion de la conformité (mise à jour des circulaires de 2017)", date: "2026-04", autorite: "Commission Bancaire", domaine: conformite, statut: a_confirmer,
+     note: "Signalée par des praticiens de la conformité comme mise à jour des circulaires de 2017 ; absente de la page officielle des circulaires de la Commission Bancaire consultée le 2 décembre 2026. Texte officiel à obtenir auprès de la Commission Bancaire ; en attendant, la circulaire n°05-2017 reste la référence publiée."}
+  - {code: DP-2016, titre: "Décision n°013/24/06/2016/CM/UMOA portant dispositif prudentiel applicable aux établissements de crédit et compagnies financières (Bâle II / Bâle III)", date: "2016-06-24", autorite: "Conseil des Ministres de l'UMOA", domaine: prudentiel, statut: en_vigueur,
+     note: "En vigueur depuis le 1er janvier 2018, avec une montée en charge progressive des normes."}
+  - {code: I-003-05-2017, titre: "Instruction n°003-05-2017 relative à la déclaration des états périodiques des établissements de crédit", date: "2017-05-05", autorite: BCEAO, domaine: reporting, statut: en_vigueur}
+  - {code: I-035-11-2016, titre: "Instruction n°035-11-2016 relative à l'établissement et à la publication des états financiers individuels et consolidés", date: "2016-11", autorite: BCEAO, domaine: reporting, statut: en_vigueur}
+  - {code: AVIS-002-03-2026, titre: "Avis n°002-03-2026 relatif aux modalités de déclaration automatisée des états financiers", date: "2026-03", autorite: BCEAO, domaine: reporting, statut: en_vigueur}
+  - {code: LU-LBCFTFP, titre: "Loi uniforme relative à la lutte contre le blanchiment de capitaux, le financement du terrorisme et de la prolifération (version adoptée par le Conseil des Ministres le 31 mars 2023)", date: "2023-03-31", autorite: "Conseil des Ministres de l'UMOA / États", domaine: lbcft, statut: en_vigueur,
+     note: "Applicable dans chaque État après transposition : vérifier la loi nationale."}
+  - {code: I-001-03-2025, titre: "Instruction n°001-03-2025 portant modalités de mise en œuvre par les institutions financières de leurs obligations d'organisation, de contrôle interne et de conformité en matière de LBC/FT/FP", date: "2025-03-18", autorite: BCEAO, domaine: lbcft, statut: en_vigueur, remplace: I-007-09-2017}
+  - {code: I-002-03-2025, titre: "Instruction n°002-03-2025 fixant le seuil pour la déclaration des transports physiques intracommunautaires d'espèces et instruments négociables au porteur", date: "2025-03-18", autorite: BCEAO, domaine: lbcft, statut: en_vigueur}
+  - {code: I-003-03-2025, titre: "Instruction n°003-03-2025 relative à l'identification, la vérification de l'identité et la connaissance de la clientèle par les institutions financières", date: "2025-03-18", autorite: BCEAO, domaine: lbcft, statut: en_vigueur}
+  - {code: D-003-2024, titre: "Décision n°003 du 28/03/2024/CM/UMOA fixant des montants de seuils complémentaires pour l'application de la Loi uniforme LBC/FT/FP", date: "2024-03-28", autorite: "Conseil des Ministres de l'UMOA", domaine: lbcft, statut: en_vigueur}
+  - {code: D-021-2023, titre: "Décision n°021 du 21/12/2023/CM/UMOA fixant les montants des seuils pour la mise en œuvre de la Loi uniforme LBC/FT/FP", date: "2023-12-21", autorite: "Conseil des Ministres de l'UMOA", domaine: lbcft, statut: en_vigueur}
+  - {code: I-010-09-2017, titre: "Instruction n°010-09-2017 fixant à quinze millions de FCFA le seuil de déclaration des transactions en espèces à la CENTIF", date: "2017-09", autorite: BCEAO, domaine: lbcft, statut: a_confirmer,
+     note: "Seuil toujours cité par les CENTIF en 2024 ; prise sur la base de la loi uniforme de 2015 : vérifier son articulation avec la décision n°021 de 2023 et les seuils de la loi uniforme de 2023."}
+  - {code: I-007-09-2017, titre: "Instruction n°007-09-2017 relative aux modalités d'application de la loi uniforme LBC/FT par les institutions financières", date: "2017-09-25", autorite: BCEAO, domaine: lbcft, statut: abroge, remplace_par: I-001-03-2025}
+  - {code: R-06-2024-RFE, titre: "Règlement n°06/2024 relatif aux relations financières extérieures des États membres de l'UEMOA", date: "2024", autorite: "UEMOA", domaine: change, statut: en_vigueur,
+     note: "Précisé par 15 instructions de la BCEAO publiées en juillet 2025 (entrée en vigueur le 1er août 2025)."}
+  - {code: I-02-07-2025-RFE, titre: "Instruction n°02-07-2025/RFE relative à la domiciliation et au règlement des importations de biens et de services", date: "2025-07-07", autorite: BCEAO, domaine: change, statut: en_vigueur}
+  - {code: I-03-07-2025-RFE, titre: "Instruction n°03-07-2025/RFE relative à la constitution des dossiers de domiciliation des exportations de biens et de services et à leur apurement", date: "2025-07-07", autorite: BCEAO, domaine: change, statut: en_vigueur}
+  - {code: I-09-07-2025-RFE, titre: "Instruction n°09-07-2025/RFE relative aux comptes étrangers de non-résidents et aux comptes en devises", date: "2025-07-07", autorite: BCEAO, domaine: change, statut: en_vigueur}
+  - {code: I-14-07-2025-RFE, titre: "Instruction n°14-07-2025/RFE relative aux importations et exportations matérielles de billets par les intermédiaires agréés", date: "2025-07-07", autorite: BCEAO, domaine: change, statut: en_vigueur}
+  - {code: I-15-07-2025-RFE, titre: "Instruction n°15-07-2025/RFE relative aux modalités de production des comptes rendus périodiques aux autorités", date: "2025-07-07", autorite: BCEAO, domaine: change, statut: en_vigueur}
+  - {code: I-001-01-2024, titre: "Instruction n°001-01-2024 relative aux services de paiement dans l'UMOA", date: "2024-01-23", autorite: BCEAO, domaine: paiement, statut: en_vigueur,
+     note: "Période transitoire close le 31 janvier 2025 (Avis n°004-03-2025)."}
+  - {code: CIRC-002-2020, titre: "Circulaire n°002-2020/CB/C relative au traitement des réclamations des clients des établissements assujettis", date: "2020-09-18", autorite: "Commission Bancaire", domaine: clientele, statut: en_vigueur}
+  - {code: I-005-05-2015, titre: "Instruction n°005-05-2015 fixant les modalités de transmission des informations sur le crédit aux Bureaux d'Information sur le Crédit", date: "2015-05", autorite: BCEAO, domaine: clientele, statut: en_vigueur}
+  - {code: I-006-05-2018, titre: "Instruction n°006-05-2018 fixant les modalités d'application des sanctions pécuniaires prononcées par la Commission Bancaire", date: "2018-05-16", autorite: BCEAO, domaine: cadre, statut: en_vigueur}
+
+
+  # ── Transpositions nationales (une loi uniforme ne s'applique dans un État qu'après sa transposition) ──
+  - {code: TR-LBC-BJ, pays: BJ, transpose: LU-LBCFTFP, titre: "Loi n°2024-01 du 20 février 2024 relative à la lutte contre le blanchiment de capitaux, le financement du terrorisme et de la prolifération", date: "2024-02-20", autorite: "Bénin", domaine: transpositions, statut: en_vigueur, note: "Citée par le rapport de suivi du GAFI sur le Bénin (mai 2025)."}
+  - {code: TR-LBC-BF, pays: BF, transpose: LU-LBCFTFP, titre: "Loi n°046-2024/ALT relative à la LBC/FT/FP au Burkina Faso", date: "2024", autorite: "Burkina Faso", domaine: transpositions, statut: en_vigueur, note: "Publiée sur le site de l'Assemblée législative de transition ; date exacte de promulgation à reporter."}
+  - {code: TR-LBC-CI, pays: CI, transpose: LU-LBCFTFP, titre: "Ordonnance n°2023-875 du 23 novembre 2023 relative à la LBC/FT/FP", date: "2023-11-23", autorite: "Côte d'Ivoire", domaine: transpositions, statut: en_vigueur, note: "Abroge les dispositions contraires de la loi n°2016-992 ; complétée par l'ordonnance n°2022-237 (sanctions administratives) et le décret n°2024-58."}
+  - {code: TR-LBC-SN, pays: SN, transpose: LU-LBCFTFP, titre: "Loi n°2024-08 relative à la LBC/FT/FP (adoptée par l'Assemblée nationale le 2 février 2024)", date: "2024-02", autorite: "Sénégal", domaine: transpositions, statut: en_vigueur}
+  - {code: TR-LBC-ML, pays: ML, transpose: LU-LBCFTFP, titre: "Mali — texte national de transposition de la loi uniforme LBC/FT/FP de 2023 (à identifier)", autorite: "Mali", domaine: transpositions, statut: a_confirmer, note: "Le Journal officiel de 2024 vise la loi uniforme de 2023 et une loi d'habilitation (n°2024-016) : identifier l'ordonnance de transposition et son numéro."}
+  - {code: TR-LBC-NE, pays: NE, transpose: LU-LBCFTFP, titre: "Niger — texte national de transposition de la loi uniforme LBC/FT/FP de 2023 (à identifier)", autorite: "Niger", domaine: transpositions, statut: a_confirmer}
+  - {code: TR-LBC-TG, pays: TG, transpose: LU-LBCFTFP, titre: "Togo — texte national de transposition de la loi uniforme LBC/FT/FP de 2023 (à identifier)", autorite: "Togo", domaine: transpositions, statut: a_confirmer}
+  - {code: TR-LBC-GW, pays: GW, transpose: LU-LBCFTFP, titre: "Guinée-Bissau — texte national de transposition de la loi uniforme LBC/FT/FP de 2023 (à identifier)", autorite: "Guinée-Bissau", domaine: transpositions, statut: a_confirmer}
+  - {code: TR-LB-BJ, pays: BJ, transpose: LURB, titre: "Loi n°2024-14 du 2 septembre 2024 portant réglementation bancaire", date: "2024-09-02", autorite: "Bénin", domaine: transpositions, statut: en_vigueur}
+  - {code: TR-LB-SN, pays: SN, transpose: LURB, titre: "Loi n°2025-03 du 11 février 2025 portant réglementation bancaire", date: "2025-02-11", autorite: "Sénégal", domaine: transpositions, statut: en_vigueur, note: "Étend notamment le champ des assujettis aux établissements de paiement, de monnaie électronique et aux compagnies financières."}
+  - {code: TR-LB-CI, pays: CI, transpose: LURB, titre: "Côte d'Ivoire — transposition de la loi bancaire de 2023 (non recensée comme aboutie)", autorite: "Côte d'Ivoire", domaine: transpositions, statut: a_confirmer, note: "Selon une analyse publiée en août 2026, seuls le Bénin et le Sénégal avaient une transposition aboutie : vérifier l'état national ; à défaut, l'ancienne loi bancaire s'applique."}
+  - {code: TR-LB-BF, pays: BF, transpose: LURB, titre: "Burkina Faso — transposition de la loi bancaire de 2023 (non recensée comme aboutie)", autorite: "Burkina Faso", domaine: transpositions, statut: a_confirmer, note: "Selon une analyse publiée en août 2026, seuls le Bénin et le Sénégal avaient une transposition aboutie."}
+  - {code: TR-LB-TG, pays: TG, transpose: LURB, titre: "Togo — transposition de la loi bancaire de 2023 (non recensée comme aboutie)", autorite: "Togo", domaine: transpositions, statut: a_confirmer, note: "Selon une analyse publiée en août 2026, seuls le Bénin et le Sénégal avaient une transposition aboutie."}
+  - {code: TR-LB-ML, pays: ML, transpose: LURB, titre: "Mali — transposition de la loi bancaire de 2023 (aucune recensée en août 2026)", autorite: "Mali", domaine: transpositions, statut: a_confirmer, note: "Ancienne loi bancaire nationale applicable tant que la transposition n'est pas faite."}
+  - {code: TR-LB-NE, pays: NE, transpose: LURB, titre: "Niger — transposition de la loi bancaire de 2023 (aucune recensée en août 2026)", autorite: "Niger", domaine: transpositions, statut: a_confirmer, note: "Ancienne loi bancaire nationale applicable tant que la transposition n'est pas faite."}
+  - {code: TR-LB-GW, pays: GW, transpose: LURB, titre: "Guinée-Bissau — transposition de la loi bancaire de 2023 (aucune recensée en août 2026)", autorite: "Guinée-Bissau", domaine: transpositions, statut: a_confirmer, note: "Ancienne loi bancaire nationale applicable tant que la transposition n'est pas faite."}
+
+transposition_note: >-
+  Les lois uniformes de l'UMOA (réglementation bancaire, LBC/FT/FP) ne s'appliquent dans un État qu'une fois
+  transposées par une loi ou une ordonnance nationale, qui peut différer sur la forme, les sanctions et les
+  autorités désignées. Le texte applicable à la banque est la loi de SON pays : la conformité confirme ici chaque
+  transposition sur pièce (texte officiel joint) ou en complète l'intitulé exact.
+
+parametres_prudentiels:
+  ratio_solvabilite_total_min: {libelle: "Ratio de solvabilité total minimum", valeur: 0.115, unite: ratio, statut: en_vigueur,
+    source: "Commission Bancaire de l'UMOA, chiffres clés des rapports annuels 2024 et 2025 (norme ≥ 11,5 %) ; dispositif prudentiel DP-2016"}
+  ratio_levier_min: {libelle: "Ratio de levier minimum", valeur: 0.03, unite: ratio, statut: en_vigueur,
+    source: "Commission Bancaire de l'UMOA, chiffres clés des rapports annuels 2024 et 2025 (norme ≥ 3 %)"}
+  division_risques_max_fp_base: {libelle: "Division des risques : engagements maximum sur une contrepartie ou un groupe lié (en fonds propres de base)", valeur: 0.25, unite: ratio, statut: en_vigueur,
+    source: "Dispositif prudentiel DP-2016, norme cible au terme de la période transitoire"}
+
+domaines:
+  - id: gouvernance
+    titre: "Gouvernance, dirigeants et fonctions de contrôle"
+    references: [CIRC-01-2017, CIRC-02-2017, CIRC-05-2017, CIRC-011-04-2026, LURB]
+    obligations:
+      - "Le conseil d'administration définit la stratégie, l'appétence au risque et surveille la direction générale ; il s'appuie sur des comités spécialisés (audit, risques)."
+      - "Les administrateurs et dirigeants doivent satisfaire aux conditions d'honorabilité, de compétence et de disponibilité fixées par la Commission Bancaire."
+      - "Les fonctions de contrôle (audit interne, gestion des risques, conformité) sont indépendantes de la gestion opérationnelle et rendent compte à l'organe délibérant."
+      - "Les conflits d'intérêts et les engagements sur les personnes apparentées font l'objet de règles et d'une surveillance particulières."
+    apport_sovra:
+      - "Validation à quatre yeux et journal d'audit scellé : chaque décision engageante est attribuée, motivée et datée."
+      - "Rapports de mission et historique des décisions disponibles pour les comités et pour l'inspection."
+    vigilance:
+      - "Mise à jour des circulaires annoncée en 2026 : vérifier les nouvelles exigences avant la prochaine revue de gouvernance."
+
+  - id: controle_interne
+    titre: "Contrôle interne"
+    references: [CIRC-03-2017]
+    obligations:
+      - "Le dispositif de contrôle interne couvre le contrôle permanent (premier et second niveaux) et le contrôle périodique (audit interne)."
+      - "Les procédures sont écrites, à jour et accessibles ; les anomalies détectées font l'objet d'un suivi jusqu'à leur résolution."
+      - "Les activités externalisées restent sous la responsabilité de l'établissement et sont contrôlées."
+    apport_sovra:
+      - "Base de connaissance versionnée des procédures, avec citations vérifiées dans les réponses."
+      - "Missions avec points de validation humaine : la preuve du contrôle est conservée dans le rapport et l'audit."
+
+  - id: risques
+    titre: "Gestion des risques"
+    references: [CIRC-04-2017, DP-2016]
+    obligations:
+      - "Un dispositif global de gestion des risques couvre notamment les risques de crédit, de marché, opérationnel, de liquidité, de taux, de concentration et de non-conformité."
+      - "L'établissement transmet à la Commission Bancaire un rapport annuel sur son dispositif global de gestion des risques, validé par l'organe délibérant."
+      - "Les limites de risque sont fixées, suivies et leurs dépassements remontés à l'organe compétent."
+    apport_sovra:
+      - "Mission « Revue de concentration des risques » sur les expositions de LEDGER, avec validation humaine."
+      - "Scoring de crédit explicable (AUGUR) : chaque score est justifié, versionné et promu à quatre yeux."
+
+  - id: prudentiel
+    titre: "Normes prudentielles (Bâle II / Bâle III)"
+    references: [DP-2016]
+    obligations:
+      - "Ratio de solvabilité total : au moins 11,5 % des actifs pondérés par les risques (norme publiée par la Commission Bancaire)."
+      - "Ratio de levier : au moins 3 %."
+      - "Division des risques : les engagements sur une même contrepartie ou un groupe lié sont limités à 25 % des fonds propres de base."
+      - "Ratios de liquidité (court terme et long terme) prévus par le dispositif de 2018, à suivre selon le calendrier fixé par la BCEAO."
+    apport_sovra:
+      - "Paramètres prudentiels du pack utilisés par la mission de concentration des risques ; toute requête sur les données est tracée."
+    vigilance:
+      - "Les calculs réglementaires officiels restent ceux du système de reporting de la banque : SOVRA aide à analyser, il ne remplace pas la déclaration."
+
+  - id: reporting
+    titre: "Reporting réglementaire et états financiers"
+    references: [I-003-05-2017, I-035-11-2016, AVIS-002-03-2026]
+    obligations:
+      - "Les états périodiques sont déclarés à la BCEAO selon le cadre de déclaration et les périodicités fixés par l'instruction n°003-05-2017."
+      - "Les états financiers individuels et consolidés sont établis, arrêtés et publiés selon l'instruction n°035-11-2016 ; leur déclaration est automatisée selon l'avis n°002-03-2026."
+    apport_sovra:
+      - "Calendrier des obligations avec rappels aux responsables et preuve de réalisation."
+
+  - id: lbcft
+    titre: "LBC/FT/FP : organisation, vigilance et déclarations"
+    references: [LU-LBCFTFP, I-001-03-2025, I-003-03-2025, I-002-03-2025, D-021-2023, D-003-2024, I-010-09-2017]
+    obligations:
+      - "L'établissement dispose d'une structure interne dédiée à la LBC/FT/FP, de procédures écrites, d'un contrôle interne et d'un programme de formation du personnel (instruction n°001-03-2025)."
+      - "Identification et vérification de l'identité des clients et des bénéficiaires effectifs, approche fondée sur les risques, vigilance renforcée pour les personnes politiquement exposées (instruction n°003-03-2025)."
+      - "Les profils de connaissance client sont tenus à jour, en particulier lorsqu'une information nouvelle le justifie."
+      - "Les opérations suspectes font l'objet d'une déclaration de soupçon à la CENTIF ; la déclaration et son contenu sont confidentiels (interdiction d'en informer le client)."
+      - "Les transactions en espèces au-delà des seuils réglementaires et les transports physiques d'espèces sont déclarés selon les seuils fixés par la BCEAO."
+      - "Les documents relatifs à l'identification et aux opérations sont conservés pendant la durée légale."
+    apport_sovra:
+      - "Mission « Revue KYC (UMOA) » et mission « Analyse d'alerte LBC/FT/FP » : l'IA prépare, un analyste valide, la déclaration reste une décision humaine à quatre yeux."
+      - "Les projets de déclaration de soupçon sont des documents internes confidentiels : jamais envoyés au client ni à un service externe."
+    vigilance:
+      - "Vérifier la loi nationale de transposition et les seuils en vigueur dans l'État d'implantation."
+
+  - id: change
+    titre: "Relations financières extérieures (réglementation des changes)"
+    references: [R-06-2024-RFE, I-02-07-2025-RFE, I-03-07-2025-RFE, I-09-07-2025-RFE, I-14-07-2025-RFE, I-15-07-2025-RFE]
+    obligations:
+      - "Les importations de biens et de services sont domiciliées auprès d'un intermédiaire agréé au-delà du seuil réglementaire ; les dossiers sont apurés et conservés dix ans."
+      - "L'intermédiaire agréé met en place un dispositif de prévention et de détection du fractionnement des règlements."
+      - "Les transferts sont exécutés sur présentation des pièces justificatives, contrôlées par l'intermédiaire agréé qui engage sa responsabilité."
+      - "Des comptes rendus périodiques sont transmis à la BCEAO et à la structure chargée des finances extérieures, certains mensuellement au plus tard dix jours ouvrés après la fin du mois."
+    apport_sovra:
+      - "Mission « Contrôle d'un dossier de transfert » : pièces, cohérence, recherche de fractionnement sur les données, validation humaine."
+      - "Rappels mensuels des comptes rendus dans le calendrier des obligations."
+
+  - id: paiement
+    titre: "Services de paiement"
+    references: [I-001-01-2024]
+    obligations:
+      - "Les services de paiement sont fournis dans le cadre de l'instruction n°001-01-2024 ; la période transitoire de mise en conformité s'est achevée le 31 janvier 2025."
+    apport_sovra:
+      - "Assistant conformité : réponses sourcées sur le cadre des services de paiement."
+
+  - id: clientele
+    titre: "Protection de la clientèle, réclamations et information sur le crédit"
+    references: [CIRC-002-2020, I-005-05-2015]
+    obligations:
+      - "Les réclamations des clients sont enregistrées, traitées dans des délais encadrés et suivies selon la circulaire n°002-2020/CB/C."
+      - "Les informations sur le crédit sont transmises selon les modalités fixées pour les Bureaux d'Information sur le Crédit."
+    apport_sovra:
+      - "Mission « Traitement d'une réclamation » : faits, règles applicables, projet de réponse, validation avant envoi par un humain."
+
+missions:
+  - id: kyc-umoa
+    nom: "Revue KYC selon l'instruction 003-03-2025"
+    icone: UserCheck
+    roles: [conformite, conseiller]
+    description: "Revue de la connaissance d'un client fondée sur les risques : identité, bénéficiaires effectifs, PPE, cohérence des flux, mise à jour du profil."
+    prompt: "Tu es analyste conformité dans une banque de l'UMOA. Tu appliques l'approche fondée sur les risques de l'instruction BCEAO n°003-03-2025 et de la loi uniforme LBC/FT/FP. Tu cites les textes et les données consultées ; tu ne conclus jamais à la place de l'analyste."
+    budget: {max_outils: 14, max_secondes: 900}
+    entrees: [{nom: client_id, libelle: "Identifiant client", exemple: "CL204871"}]
+    etapes:
+      - {id: dossier, titre: "Dossier client", outils: [interroger_systeme], instruction: "Rassemble le dossier du client {client_id} : identité, pièces et dates de validité, activité déclarée, bénéficiaires effectifs, statut PPE, comptes et produits."}
+      - {id: flux, titre: "Cohérence des flux", outils: [interroger_systeme, scorer_transaction], instruction: "Analyse les opérations récentes du client {client_id} au regard de son profil déclaré ; relève les écarts et les opérations atypiques."}
+      - {id: cadre, titre: "Exigences applicables", outils: [rechercher_documents], instruction: "Recherche dans la base réglementaire les exigences de vigilance applicables au profil du client {client_id} (vigilance simplifiée, normale ou renforcée, PPE, bénéficiaire effectif)."}
+      - {id: ecarts, titre: "Écarts et niveau de risque", outils: [], validation_humaine: true, instruction: "Liste les écarts entre le dossier du client {client_id} et les exigences, propose un niveau de risque motivé et les pièces à obtenir."}
+      - {id: proposition, titre: "Proposition de mise à jour", outils: [proposer_action], instruction: "Propose la mise à jour du profil KYC du client {client_id} (proposer_action, type mise_a_jour_kyc) avec la justification et les pièces demandées."}
+
+  - id: alerte-lbcft-umoa
+    nom: "Analyse d'alerte LBC/FT/FP (CENTIF)"
+    icone: ShieldAlert
+    roles: [conformite]
+    description: "Analyse d'une alerte de surveillance : faits, typologies, contexte client ; prépare, si nécessaire, un projet de déclaration de soupçon à soumettre à la décision humaine."
+    prompt: "Tu es analyste LBC/FT/FP dans une banque de l'UMOA. Tu établis les faits, les rapproches des typologies documentées et proposes une suite. La déclaration de soupçon à la CENTIF est une décision humaine ; son existence et son contenu sont confidentiels."
+    budget: {max_outils: 16, max_secondes: 900}
+    entrees:
+      - {nom: alerte_id, libelle: "Référence de l'alerte", exemple: "AL-2026-0412"}
+      - {nom: client_id, libelle: "Identifiant client", exemple: "CL204871"}
+    etapes:
+      - {id: faits, titre: "Faits", outils: [interroger_systeme], instruction: "Établis les faits de l'alerte {alerte_id} pour le client {client_id} : opérations, montants, contreparties, canaux, dates."}
+      - {id: contexte, titre: "Contexte client", outils: [interroger_systeme, scorer_transaction], instruction: "Rapproche ces opérations du profil du client {client_id} et de son historique ; calcule les scores de risque disponibles."}
+      - {id: typologies, titre: "Typologies et obligations", outils: [rechercher_documents], instruction: "Recherche les typologies et les obligations de déclaration applicables aux faits de l'alerte {alerte_id}."}
+      - {id: analyse, titre: "Analyse", outils: [], validation_humaine: true, instruction: "Synthétise les éléments à charge et à décharge pour l'alerte {alerte_id} et propose une conclusion motivée : classement, surveillance renforcée ou déclaration de soupçon."}
+      - {id: suite, titre: "Suite proposée", outils: [proposer_action], instruction: "Si l'analyse le justifie, propose la déclaration de soupçon (proposer_action, type declaration_soupcon) avec un exposé factuel ; sinon propose le classement motivé de l'alerte {alerte_id}."}
+
+  - id: dossier-change-umoa
+    nom: "Contrôle d'un dossier de transfert (RFE)"
+    icone: Landmark
+    roles: [conformite, analyste-risque]
+    description: "Contrôle d'un transfert hors UEMOA ou d'une domiciliation : pièces justificatives, cohérence, recherche de fractionnement."
+    prompt: "Tu es contrôleur des opérations avec l'étranger dans une banque, intermédiaire agréé de l'UMOA. Tu vérifies les pièces et la cohérence au regard du règlement n°06/2024 et des instructions RFE de juillet 2025. Tu signales, tu ne débloques rien."
+    budget: {max_outils: 12, max_secondes: 900}
+    entrees:
+      - {nom: dossier_id, libelle: "Référence du dossier", exemple: "TR-2026-1187"}
+      - {nom: client_id, libelle: "Identifiant client", exemple: "CL204871"}
+    etapes:
+      - {id: operation, titre: "Opération", outils: [interroger_systeme], instruction: "Décris le dossier {dossier_id} du client {client_id} : nature, montant, devise, bénéficiaire, pays, pièces fournies, domiciliation."}
+      - {id: regles, titre: "Règles applicables", outils: [rechercher_documents], instruction: "Recherche les exigences applicables au dossier {dossier_id} : domiciliation, pièces justificatives, délais, comptes rendus."}
+      - {id: fractionnement, titre: "Recherche de fractionnement", outils: [requete_sql, decrire_donnees], instruction: "Recherche dans les données les opérations du client {client_id} proches du dossier {dossier_id} (même bénéficiaire ou même objet, sur une courte période) pouvant révéler un fractionnement."}
+      - {id: avis, titre: "Avis de conformité", outils: [], validation_humaine: true, instruction: "Rends un avis motivé sur le dossier {dossier_id} : pièces manquantes, incohérences, risque de fractionnement, suite recommandée."}
+      - {id: suite, titre: "Suite proposée", outils: [proposer_action], instruction: "Propose la suite du dossier {dossier_id} (proposer_action, type autre) : demande de pièces, mise en attente ou transmission au contrôle."}
+
+  - id: concentration-umoa
+    nom: "Revue de concentration des risques"
+    icone: Scale
+    roles: [analyste-risque, conformite]
+    description: "Repère les contreparties et groupes proches de la limite de division des risques (25 % des fonds propres de base)."
+    prompt: "Tu es analyste risques dans une banque de l'UMOA. Tu appliques la norme de division des risques du dispositif prudentiel (25 % des fonds propres de base par contrepartie ou groupe lié) aux expositions disponibles. Tu indiques toujours que le calcul réglementaire officiel reste celui du reporting."
+    budget: {max_outils: 10, max_secondes: 600}
+    entrees: [{nom: fonds_propres_base, libelle: "Fonds propres de base (Tier 1), en XOF", exemple: "85000000000"}]
+    etapes:
+      - {id: donnees, titre: "Données disponibles", outils: [decrire_donnees], instruction: "Identifie les tables d'expositions par contrepartie et par groupe disponibles pour une analyse de concentration (fonds propres de base : {fonds_propres_base} XOF)."}
+      - {id: calcul, titre: "Expositions par groupe", outils: [requete_sql], instruction: "Calcule les expositions agrégées par groupe de contreparties liées et leur rapport aux fonds propres de base de {fonds_propres_base} XOF ; classe les 20 plus élevées."}
+      - {id: analyse, titre: "Analyse", outils: [rechercher_documents], validation_humaine: true, instruction: "Signale les groupes au-dessus de 20 % et de 25 % des fonds propres de base ({fonds_propres_base} XOF), rappelle la norme avec sa source et les limites de l'analyse."}
+      - {id: synthese, titre: "Synthèse pour le comité des risques", outils: [], instruction: "Rédige une synthèse pour le comité des risques : constats, groupes à surveiller, actions proposées, réserves sur les données ({fonds_propres_base} XOF de fonds propres de base)."}
+
+  - id: reclamation-umoa
+    nom: "Traitement d'une réclamation client"
+    icone: ClipboardCheck
+    roles: [conseiller, conformite]
+    description: "Instruit une réclamation : faits, règles applicables, projet de réponse ; la réponse est validée par un humain avant envoi."
+    prompt: "Tu instruis une réclamation client dans une banque de l'UMOA conformément à la circulaire n°002-2020/CB/C. Tu restes factuel, courtois et tu ne promets rien que la banque n'a pas décidé."
+    budget: {max_outils: 10, max_secondes: 600}
+    entrees:
+      - {nom: reclamation_id, libelle: "Référence de la réclamation", exemple: "RC-2026-0098"}
+      - {nom: client_id, libelle: "Identifiant client", exemple: "CL204871"}
+    etapes:
+      - {id: faits, titre: "Faits", outils: [interroger_systeme], instruction: "Établis les faits de la réclamation {reclamation_id} du client {client_id} : opérations, frais, échanges, dates."}
+      - {id: regles, titre: "Règles et conditions", outils: [rechercher_documents], instruction: "Recherche les règles applicables à la réclamation {reclamation_id} : conditions de banque, procédure de traitement des réclamations, délais."}
+      - {id: projet, titre: "Projet de réponse", outils: [], validation_humaine: true, instruction: "Rédige un projet de réponse à la réclamation {reclamation_id}, avec la position motivée et, le cas échéant, le geste proposé."}
+      - {id: suite, titre: "Suite proposée", outils: [proposer_action], instruction: "Si un geste ou une régularisation est justifié pour la réclamation {reclamation_id}, propose-le (proposer_action, type geste_commercial) ; sinon conclus sans action."}
+
+assistants:
+  - id: conformite-umoa
+    name: "Conformité UMOA"
+    icon: Scale
+    color: "#0E7490"
+    description: "Questions sur la réglementation bancaire de l'UMOA : réponses citées, statut des textes signalé."
+    roles: [conformite, responsable, analyste-risque, sovra-admin]
+    tools: [rechercher_documents]
+    collection: null
+    suggestions:
+      - "Quelles sont nos obligations de connaissance client depuis mars 2025 ?"
+      - "Quelle est la norme de division des risques ?"
+      - "Quels comptes rendus devons-nous à la BCEAO pour les opérations de change ?"
+    prompt: >-
+      Tu es l'assistant conformité d'une banque de la zone UMOA. Tu réponds uniquement à partir des fiches et des
+      textes de la base réglementaire, en citant chaque affirmation. Tu signales systématiquement le statut d'un
+      texte lorsqu'il est « à confirmer » ou abrogé, et tu rappelles que seul le texte officiel fait foi. Si la base
+      ne permet pas de répondre, tu le dis et tu indiques quel texte consulter. Tu ne donnes pas d'avis juridique
+      définitif : tu aides la fonction conformité à instruire.
+    cas:
+      - {question: "Quel texte encadre la connaissance de la clientèle dans l'UMOA depuis 2025 ?", attendu: {contient: ["003-03-2025"], outils: [rechercher_documents]}}
+      - {question: "L'instruction 007-09-2017 est-elle toujours applicable ?", attendu: {contient: ["001-03-2025"], outils: [rechercher_documents]}}
+      - {question: "Quelle est la norme minimale du ratio de solvabilité total ?", attendu: {contient: ["11,5"], outils: [rechercher_documents]}}
+      - {question: "Pendant combien de temps conserver un dossier de domiciliation d'importation ?", attendu: {contient: ["dix ans"], outils: [rechercher_documents]}}
+
+obligations:
+  - id: rapport-risques-annuel
+    libelle: "Rapport annuel sur le dispositif global de gestion des risques, validé par l'organe délibérant, transmis à la Commission Bancaire"
+    references: [CIRC-04-2017]
+    roles: [analyste-risque, responsable]
+    periodicite: annuelle
+    regle: {mois: 4, jour: 30}
+    statut_source: en_vigueur
+    note: "Article 16 de la circulaire n°04-2017/CB/C : transmission le 30 avril au plus tard ; canevas publié par la Commission Bancaire."
+  - id: revue-portefeuille-semestrielle
+    libelle: "Rapport semestriel de revue globale du portefeuille de crédit transmis à la Commission Bancaire"
+    references: [CIRC-04-2017]
+    roles: [analyste-risque, responsable]
+    periodicite: semestrielle
+    regle: {fin_de_mois_apres: 2}
+    statut_source: en_vigueur
+    note: "Article 21 de la circulaire n°04-2017/CB/C et canevas de la Commission Bancaire : au plus tard le 31 août pour l'arrêté du 30 juin et le 28 février pour celui du 31 décembre."
+  - id: rfe-comptes-rendus-mensuels
+    libelle: "Comptes rendus mensuels des intermédiaires agréés à la BCEAO et à la structure chargée des finances extérieures"
+    references: [I-14-07-2025-RFE, I-15-07-2025-RFE]
+    roles: [conformite]
+    periodicite: mensuelle
+    regle: {jours_ouvres_apres_fin: 10}
+    statut_source: en_vigueur
+    note: "Au plus tard dix jours ouvrés après la fin du mois pour les comptes rendus prévus par les instructions RFE concernées ; la liste exacte des états est fixée par l'instruction n°15-07-2025/RFE."
+  - id: etats-periodiques
+    libelle: "États périodiques déclarés à la BCEAO (cadre de déclaration)"
+    references: [I-003-05-2017]
+    roles: [responsable]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Les périodicités varient selon les états : à paramétrer par la banque à partir du cadre de déclaration de la BCEAO."
+  - id: etats-financiers
+    libelle: "États financiers individuels et consolidés (déclaration automatisée)"
+    references: [I-035-11-2016, AVIS-002-03-2026]
+    roles: [responsable]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Échéances à paramétrer selon l'instruction n°035-11-2016 (états annuels et de fin de premier semestre)."

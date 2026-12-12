@@ -1,0 +1,61 @@
+# ═══ L2 · AUGUR — IA prédictive explicable ══════════════════════════════════
+# Scoring crédit, détection de fraude, risque : entraînement, suivi d'expériences,
+# registre de modèles versionné et explicabilité (SHAP, Fairlearn).
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+volumes:
+  augur-lab: {}
+
+services:
+  augur-mlflow:
+    <<: *sovra
+    image: ${IMG_AUGUR_MLFLOW}
+    build:
+      context: ./images/augur-mlflow
+    depends_on:
+      bastion-postgres: { condition: service_healthy }
+      bastion-s3-init: { condition: service_completed_successfully }
+    environment:
+      TZ: ${SOVRA_TZ}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      MLFLOW_S3_ENDPOINT_URL: http://bastion-s3:8333
+      BACKEND_URI: postgresql://sovra:${POSTGRES_PASSWORD}@bastion-postgres:5432/mlflow
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.ml.rule: Host(`ml.${SOVRA_DOMAIN}`)
+      traefik.http.routers.ml.entrypoints: websecure
+      traefik.http.routers.ml.middlewares: sovra-admin-auth@file
+      traefik.http.services.ml.loadbalancer.server.port: "5000"
+
+  augur-lab:
+    <<: *sovra
+    image: ${IMG_AUGUR_LAB}
+    build:
+      context: ./images/augur-lab
+      args:
+        BASE_IMAGE: ${IMG_JUPYTER_BASE}
+    depends_on: [augur-mlflow]
+    environment:
+      TZ: ${SOVRA_TZ}
+      JUPYTER_TOKEN: ${JUPYTER_TOKEN}
+      MLFLOW_TRACKING_URI: http://augur-mlflow:5000
+      MLFLOW_S3_ENDPOINT_URL: http://bastion-s3:8333
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      SOVRA_LLM_BASE_URL: http://cortex-gateway:4000/v1
+      SOVRA_LLM_API_KEY: ${LITELLM_KEY_AUGUR}
+      TRINO_HOST: ledger-trino
+      PYTHONPATH: /opt/sovra                     # « python -m augur.train » : mêmes variables que SOVRA Core
+    volumes:
+      - augur-lab:/home/jovyan/work
+      - ./images/sovra-core/app/augur:/opt/sovra/augur:ro
+      - ./deploy/augur/requetes:/opt/sovra/requetes:ro   # requêtes types (crédit 12 mois, fraude confirmée)
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.lab.rule: Host(`lab.${SOVRA_DOMAIN}`)
+      traefik.http.routers.lab.entrypoints: websecure
+      traefik.http.services.lab.loadbalancer.server.port: "8888"

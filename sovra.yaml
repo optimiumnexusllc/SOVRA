@@ -1,0 +1,309 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  SOVRA — L'intelligence souveraine. Dans vos murs.
+#  Fichier de configuration maître (unique source de vérité)
+#
+#  Après toute modification :   sovra apply
+#  (re-génère la configuration et ne redémarre que ce qui a changé)
+# ═══════════════════════════════════════════════════════════════════════════
+
+# ── Identité / marque blanche ──────────────────────────────────────────────
+brand:
+  name: "SOVRA"
+  tagline: "L'intelligence souveraine. Dans vos murs."
+  organization: "Banque Exemple"          # nom affiché dans le portail et le chat
+  primary_color: "#0B1F3A"                # bleu nuit
+  accent_color: "#C9A227"                 # or
+  logo_url: ""                            # URL ou chemin /assets/logo.svg (optionnel)
+
+# ── Plateforme ─────────────────────────────────────────────────────────────
+platform:
+  domain: "sovra.local"                   # sous-domaines : chat., auth., llm., ...
+  admin_email: "admin@sovra.local"
+  timezone: "Europe/Paris"
+  tls:
+    mode: "selfsigned"                    # selfsigned | provided
+    cert_file: ""                         # si provided : certificat wildcard *.domain (PEM)
+    key_file: ""                          # si provided : clé privée (PEM)
+    ca_file: ""                           # si provided : chaîne de l'AC interne de la banque
+  offline: false                          # true = air-gap (aucun accès Internet, cf. sovra bundle)
+  registry_mirror: ""                     # ex. "harbor.banque.local/sovra/" (préfixe d'images)
+  http_port: 80
+  https_port: 443
+
+# ── Matériel : CPU / GPU ───────────────────────────────────────────────────
+hardware:
+  accelerator: "auto"                     # auto | cpu | nvidia | amd (ROCm : pilote amdgpu requis sur l'hôte)
+  gpu_ids: "all"                          # "all" ou liste "0,1"
+  sizing: "auto"                          # auto | s | m | l | xl | xxl  (cf. cortex.catalog)
+
+# ── Sauvegardes programmées (sovra mise-en-service) ────────────────────────
+sauvegardes:
+  repertoire: /var/backups/sovra          # à copier régulièrement HORS du serveur
+  heure: "02:30"
+  gardees: 7                              # nombre de sauvegardes conservées sur place
+
+# ── Les 9 couches fonctionnelles (activables une à une) ────────────────────
+layers:
+  bastion:
+    enabled: true                         # obligatoire (socle)
+    label: "BASTION"
+    mission: "Socle souverain : routage TLS, stockage objet, bases, cache"
+  ledger:
+    enabled: true
+    label: "LEDGER"
+    mission: "Fabrique de données : streaming, CDC core banking, lakehouse SQL"
+  augur:
+    enabled: true
+    label: "AUGUR"
+    mission: "IA prédictive : scoring, fraude, risque, MLOps explicable"
+  cortex:
+    enabled: true
+    label: "CORTEX"
+    mission: "Moteur LLM souverain : inférence CPU/GPU, embeddings, passerelle"
+  codex:
+    enabled: true
+    label: "CODEX"
+    mission: "Mémoire documentaire : extraction, vectorisation, recherche (RAG)"
+  mandate:
+    enabled: true
+    label: "MANDATE"
+    mission: "Agents et workflows métier fiables avec validation humaine"
+  aegis:
+    enabled: true
+    label: "AEGIS"
+    mission: "Identité, secrets, anonymisation des données personnelles, garde-fous"
+  prism:
+    enabled: true
+    label: "PRISM"
+    mission: "Observabilité, traçabilité LLM, audit et métriques"
+  atrium:
+    enabled: true
+    label: "ATRIUM"
+    mission: "Console unifiée, assistants métier et chat collaborateurs"
+
+# ── CORTEX : moteur LLM ────────────────────────────────────────────────────
+cortex:
+  engine: "auto"                          # auto (vllm si GPU, ollama sinon) | vllm | ollama
+  chat_model: "auto"                      # "auto" = choisi selon la taille, ou id explicite
+  max_context: 32768
+  gpu_memory_utilization: 0.90
+  hf_token: ""                            # requis seulement pour les modèles « gated »
+  # Clés de passerelle par application (créées par « sovra keys provision ») : quotas et traçabilité
+  cles_applications:
+    core:    { rpm: 1200, tpm: 4000000, paralleles: 64 }   # console, assistants, évaluation
+    atrium:  { rpm: 600,  tpm: 2000000, paralleles: 32 }   # LibreChat
+    mandate: { rpm: 300,  tpm: 1000000, paralleles: 16 }   # Langflow
+    augur:   { rpm: 120,  tpm: 500000,  paralleles: 8 }    # Jupyter
+  embedding_model: "BAAI/bge-m3"          # multilingue, excellent en français. Le changer déclenche une
+                                          # réindexation automatique (recherche lexicale seule pendant ce temps)
+  # Routage : petit modèle pour les contrôles (injection, citations) et les reformulations. Vide = même modèle
+  # que les réponses. Format : URL OpenAI-compatible INTERNE + nom du modèle servi.
+  modele_rapide: { api_base: "", modele: "" }
+  # Modèle de secours si le moteur principal ne répond plus (autre serveur GPU, ou CPU). Vide = aucun.
+  # Souveraineté : seules des adresses INTERNES sont acceptées (refus des API publiques).
+  secours: { api_base: "", modele: "" }
+  reranker_model: "BAAI/bge-reranker-v2-m3"
+  # Catalogue de dimensionnement automatique (modifiable à volonté).
+  # Choix par défaut : licences Apache 2.0 uniquement.
+  catalog:
+    gpu:                                  # moteur vLLM — seuil = VRAM totale (Go)
+      s:   { min_vram_gb: 0,   model: "Qwen/Qwen3-4B",  extra_args: "--enable-auto-tool-choice --tool-call-parser hermes" }
+      m:   { min_vram_gb: 22,  model: "Qwen/Qwen3-8B",  extra_args: "--enable-auto-tool-choice --tool-call-parser hermes" }
+      l:   { min_vram_gb: 44,  model: "Qwen/Qwen3-14B", extra_args: "--enable-auto-tool-choice --tool-call-parser hermes" }
+      xl:  { min_vram_gb: 78,  model: "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+             extra_args: "--tokenizer-mode mistral --config-format mistral --load-format mistral --tool-call-parser mistral --enable-auto-tool-choice" }
+      xxl: { min_vram_gb: 300, model: "Qwen/Qwen3-235B-A22B-Instruct-2507-FP8",
+             extra_args: "--enable-auto-tool-choice --tool-call-parser hermes" }
+    cpu:                                  # moteur Ollama — seuil = RAM totale (Go)
+      s:   { min_ram_gb: 0,   model: "qwen3:4b" }
+      m:   { min_ram_gb: 30,  model: "qwen3:8b" }
+      l:   { min_ram_gb: 60,  model: "qwen3:14b" }
+      xl:  { min_ram_gb: 120, model: "qwen3:30b-a3b" }   # MoE : rapide sur CPU
+      xxl: { min_ram_gb: 250, model: "qwen3:30b-a3b" }
+
+# ── SOBRIÉTÉ : tourner sur du matériel modeste, CPU compris ───────────────
+# Sur CPU, « sovra plan » calcule un budget mémoire (RAM − réserve système − services actifs) et retient le plus
+# grand modèle qui y TIENT, avec un contexte et un parallélisme adaptés. « sovra sobriete mesurer » remplace les
+# empreintes estimées par des mesures ; « sovra sobriete recette » mesure débit, latence et (si possible) énergie.
+sobriete:
+  profil: auto                            # auto (couches de « layers ») | sobre (socle : bastion, cortex, codex, aegis)
+  priorite: rapidite                      # rapidite (palier prévu pour la RAM) | qualite (plus grand modèle qui tient)
+  cache_kv: q8_0                          # f16 | q8_0 (≈ moitié de la mémoire, Flash Attention) | q4_0
+  modele_rapide: true                     # petit modèle local (qwen3:1.7b) pour contrôles et reformulations, s'il tient
+  reranking: false                        # profil sobre seulement : reclassement des passages (≈ 2,5 Go sur CPU)
+  docling: false                          # profil sobre seulement : Docling (OCR) ; sinon extraction légère
+  cache_reponses: { actif: true, duree_s: 86400, entrees: 2000 }  # réponses documentaires identiques réutilisées
+  prix_kwh_fcfa: null                     # coût de l'électricité, pour chiffrer le coût par réponse (à saisir)
+  # Énergie du serveur ENTIER pour « sovra sobriete recette » : BMC en Redfish (adresse INTERNE, lecture seule),
+  # sinon IPMI/DCMI local, sinon compteurs RAPL du processeur (minorant). Identifiants : ${env:NOM} uniquement.
+  energie:
+    redfish: { url: "", utilisateur: "", mot_de_passe: "", ca: "", verifier_tls: true }
+    ipmi: true
+  # Qualité : modèles candidats évalués sur les questions de la banque (page Sobriété), et score minimal exigé
+  # du modèle en service sur le jeu d'évaluation de la banque. Aucun seuil par défaut : c'est à la banque de le fixer.
+  candidats: []                           # ex. [qwen3:8b] — admis seulement s'ils tiennent à côté du modèle en service
+  qualite_min: null                       # ex. 0.85 (score moyen du jeu d'évaluation, de 0 à 1)
+  ignorer_budget: false                   # true : démarrer malgré un budget mémoire insuffisant (déconseillé)
+
+# ── GROUPE MULTI-FILIALES : une plateforme commune, des filiales cloisonnées ─
+# Chaque filiale a ses documents, connecteurs, demandes à quatre yeux, alertes, dossiers, profil réglementaire et
+# matrice de délégation (dans sa devise). Les documents existent à trois niveaux : filiale, régulateur (commun aux
+# filiales d'une même zone : packs UMOA / CEMAC) et groupe. Périmètre des collaborateurs : groupes de l'annuaire
+# /Filiales/<id>, /Regulateurs/<zone>, /Groupe (créés dans Keycloak). Inactif : une seule banque, rien ne change.
+groupe:
+  actif: false
+  nom: "Groupe Exemple"
+  siege: ci                               # les données d'avant l'activation du groupe appartiennent au siège
+  signatures_groupe: false                # true : les fonctions du groupe signent aussi pour les filiales
+  chiffrement: true                       # traces, conversations et fichiers d'origine chiffrés avec la clé de LEUR
+                                          # filiale (generated/secrets/filiales/<id>.key ; en production : OpenBao)
+  part_modele_max: 0.5                    # part de la capacité du modèle au-delà de laquelle une filiale cède la
+                                          # place aux autres filiales qui attendent (quota souple, jamais de gaspillage)
+  correspondance_annuaire: {}             # groupes Active Directory → filiale, ex. {GG-SOVRA-CI: ci, GG-SOVRA-UMOA: "@umoa",
+                                          # GG-SOVRA-GROUPE: "*"} — recette : « sovra groupe annuaire »
+  # instance_locale: gh                   # sur une instance NATIONALE seulement : la filiale qu'elle sert
+  filiales:
+    ci: { nom: "Banque Exemple Côte d'Ivoire", pays: CI, zone: umoa, regulateur: "Commission bancaire de l'UMOA", devise: XOF }
+    sn: { nom: "Banque Exemple Sénégal", pays: SN, zone: umoa, regulateur: "Commission bancaire de l'UMOA", devise: XOF }
+    cm: { nom: "Banque Exemple Cameroun", pays: CM, zone: cemac, regulateur: "COBAC", devise: XAF }
+    # Résidence physique : la filiale a sa propre instance SOVRA dans le pays, fédérée (volumes et documents communs) :
+    # gh: { nom: "Banque Exemple Ghana", pays: GH, zone: ghana, regulateur: "Bank of Ghana", devise: GHS,
+    #       residence: pays, instance: "https://sovra-gh.groupe.internal" }   # adresse du réseau privé du groupe
+
+# ── SOVRA CORE : intelligence applicative ─────────────────────────────────
+core:
+  rag_multiquery: true                    # reformulations automatiques des questions (meilleur rappel)
+  conservation:                           # durées de conservation (purge automatique, journalisée)
+    conversations_jours: 90               # historique des assistants, visible du seul collaborateur
+    lacunes_jours: 180                    # questions restées sans document pertinent
+  originaux:                              # fichiers d'origine des documents (rétablissement, réindexation)
+    stockage: base                        # base (PostgreSQL, sauvegardé avec elle) | s3 (stockage objet INTERNE)
+    s3: { endpoint: "", bucket: "codex", region: "us-east-1" }   # vide = SeaweedFS de la plateforme
+  controles_modele:                       # avis du modèle, en plus des règles (ignorés en démonstration)
+    injection: tous                       # documents versés : tous (chaque passage) | zone_grise | aucun
+    citations: citations                  # chaque réponse : le passage cité étaye-t-il sa phrase ? citations | aucun
+
+# ── Notifications hors de la console (courriel, messageries internes) ─────
+# Contenu « minimal » par défaut : la nature de l'évènement + un lien vers la console, aucun détail métier.
+# Secrets (mot de passe SMTP, adresses de webhook) : dans connecteurs.secrets.env, jamais ici.
+notifications:
+  courriel:
+    actif: false
+    serveur: ""                           # serveur SMTP INTERNE de la banque
+    port: 587
+    tls: starttls                         # starttls | ssl | aucun
+    expediteur: "sovra@banque.local"
+    utilisateur: ""                       # vide = relais sans authentification
+    mot_de_passe_env: SMTP_MOT_DE_PASSE   # nom de la variable (connecteurs.secrets.env)
+    contenu: minimal                      # minimal | detaille (titre et message, jamais de données client)
+    si_incertain: renvoyer                # envoi interrompu en pleine transmission : renvoyer (même Message-ID)
+                                          # ou signaler (aucun doublon ; renvoi manuel depuis Supervision)
+  webhooks: []                            # ex. { nom: "Mattermost conformité", url_env: MATTERMOST_CONFORMITE_URL,
+                                          #       format: texte|teams, roles: [conformite], niveaux: [critique, alerte] }
+                                          # Adresse non interne refusée, sauf autoriser_hors_site: true (contenu minimal forcé)
+                                          # si_incertain : signaler (défaut : un webhook n'a pas d'anti-doublon) | renvoyer
+
+# ── Serveurs MCP tiers : outils internes branchés sur les assistants ───────
+# Adresse INTERNE obligatoire. Rien n'est exposé par défaut : seuls les outils listés dans « outils » ET déclarés
+# en lecture seule par le serveur (readOnlyHint) deviennent utilisables, par un assistant qui les sélectionne
+# (Studio : tests puis publication à quatre yeux). Jeton éventuel : dans connecteurs.secrets.env.
+mcp:
+  serveurs: []                            # ex. { id: risques, nom: "Outils risques", url: "http://mcp-risques.banque.local/mcp",
+                                          #       jeton_env: MCP_RISQUES_JETON, roles: [analyste-risque], outils: [exposition_client],
+                                          #       ressources: ["docs://politiques/",   # préfixes d'URI lisibles par les assistants
+                                          #                    { prefixe: "docs://rh/", roles: [sovra-admin] }],  # habilitation
+                                          #       invites: [revue_dossier],            # invites importables au Studio
+                                          #       quota_heure: 60 }                    # appels par personne et par heure
+                                          # Chaque outil (et la lecture des ressources) s'active à quatre yeux dans
+                                          # Connecteurs ; une définition modifiée par le serveur suspend l'outil.
+
+# ── AUGUR : modèles de scoring explicables (fraude, crédit) ───────────────
+augur:
+  registre: ""                            # vide = MLflow d'AUGUR si la couche est active, sinon modèles intégrés
+  rechargement_s: 300                     # vérification périodique du modèle « champion » de chaque type
+
+# ── ATRIUM : interfaces ────────────────────────────────────────────────────
+atrium:
+  librechat: true                         # chat LibreChat en complément de la console (nécessite MongoDB, licence SSPL)
+
+# ── NEXUS : connecteurs aux systèmes de la banque ─────────────────────────
+connecteurs:
+  fichier: connecteurs.yaml               # paramétrage de chaque connecteur (lecture seule)
+  secrets: connecteurs.secrets.env        # secrets (0600) — jamais dans les fichiers YAML
+
+# ── AEGIS : sécurité / conformité ──────────────────────────────────────────
+aegis:
+  pii_guardrail: true                     # masquage auto des données personnelles avant le LLM
+  langue_pii: fr                          # détection des noms en français (image AEGIS Presidio FR)
+  pii_entities: ["IBAN_CODE", "RIB_AFRIQUE", "CREDIT_CARD", "EMAIL_ADDRESS", "PHONE_NUMBER", "PERSON",
+                 "ID_DOCUMENT", "IP_ADDRESS"]
+  realm: "sovra"                          # realm Keycloak (SSO de toute la plateforme)
+  audit:                                  # journal d'audit infalsifiable (chaînage + sceaux signés)
+    repertoire_sceaux: ""                 # copie externe des sceaux ; vide = <SOVRA>/data/audit-sceaux. Conseil : stockage WORM
+    cles_de_confiance: []                 # clés publiques des rotations précédentes (« sovra audit cles »)
+  coffre_hsm:                             # clé racine du coffre OpenBao protégée par un HSM (PKCS#11)
+    actif: false                          # à décider AVANT « sovra vault init » (sinon migration de scellement)
+    image: ""                             # image OpenBao compilée avec PKCS#11, fournie par la banque (à confirmer)
+    bibliotheque_hote: /opt/hsm           # répertoire de la bibliothèque PKCS#11 du fabricant, monté en lecture seule
+    lib: /hsm/libpkcs11.so
+    token_label: sovra
+    key_label: sovra-coffre               # clé AES créée dans le HSM au préalable (OpenBao ne la crée pas)
+    mechanism: "0x1087"                   # CKM_AES_GCM
+    pin_env: BAO_HSM_PIN                  # valeur dans connecteurs.secrets.env, jamais ici
+  ldap:                                   # fédération Active Directory (lecture seule) par Keycloak
+    actif: false
+    type: ad                              # ad | other (OpenLDAP…)
+    url: "ldaps://ad.banque.local:636"
+    bind_dn: "CN=svc-sovra,OU=Comptes de service,DC=banque,DC=local"
+    bind_mot_de_passe_env: LDAP_BIND_PASSWORD   # valeur dans connecteurs.secrets.env
+    utilisateurs_dn: "OU=Utilisateurs,DC=banque,DC=local"
+    filtre_utilisateurs: "(memberOf=CN=GG-SOVRA-Utilisateurs,OU=Groupes,DC=banque,DC=local)"
+    groupes_dn: "OU=Groupes,DC=banque,DC=local"
+    synchro_periodique_s: 3600
+    correspondance_roles:                 # groupe AD → rôle SOVRA
+      GG-SOVRA-Admins: sovra-admin
+      GG-SOVRA-Conseillers: conseiller
+      GG-SOVRA-Risques: analyste-risque
+      GG-SOVRA-Conformite: conformite
+      GG-SOVRA-Data: data-scientist
+      GG-SOVRA-Responsables: responsable
+      GG-SOVRA-Direction: direction
+
+# ── PRISM : observabilité ──────────────────────────────────────────────────
+prism:
+  metrics_retention: "30d"
+  gpu_metrics: "auto"                     # auto | true | false (exporteur DCGM)
+  # Objectifs de service sur 30 jours (cibles surchargeables) : reponses_abouties 0.99, latence_reponses 0.95
+  # (seuil_ms 15000), reponses_verifiees 0.80, connecteurs 0.99, decisions_delais 0.95, ingestion 0.98.
+  objectifs: {}                           # ex. { latence_reponses: { cible: 0.97, seuil_ms: 10000 } }
+
+# ── Ressources : plafonds par service (vide = pas de limite) ───────────────
+resources:
+  cortex-vllm:      { memory: "",    cpus: "" }
+  cortex-ollama:    { memory: "",    cpus: "" }
+  ledger-trino:     { memory: "8g",  cpus: "4" }
+  ledger-kafka:     { memory: "4g",  cpus: "2" }
+  codex-docling:    { memory: "8g",  cpus: "4" }
+  prism-clickhouse: { memory: "4g",  cpus: "2" }
+  augur-lab:        { memory: "16g", cpus: "8" }
+
+# ── Kubernetes : déploiement haute disponibilité (« sovra k8s ») ───────────
+# Prérequis du cluster : opérateurs CloudNativePG et Keycloak, contrôleur Ingress, NVIDIA GPU Operator.
+# Pour le modèle GPU : fixez hardware.accelerator: nvidia et hardware.sizing selon UN nœud GPU,
+# puis « sovra plan » avant « sovra k8s ».
+kubernetes:
+  namespace: sovra
+  ingress_class: nginx
+  ingress_namespace: ingress-nginx
+  tls_secret: sovra-tls                   # certificat *.domaine (DSI ou cert-manager)
+  stockage_classe: ""                     # vide = classe par défaut du cluster
+  prometheus_url: "http://prism-prometheus:9090"
+  core:       { replicas: 3, max_replicas: 10 }
+  passerelle: { replicas: 2 }
+  cortex:     { replicas: 2, gpu_par_replica: 1, selecteur_noeud: {} }   # vide : nœuds GPU NVIDIA ou AMD selon le matériel
+  qdrant:     { replicas: 3, replication: 2, volume: 50Gi }
+  postgres:   { instances: 3, volume: 100Gi }
+  keycloak:   { instances: 2 }
+  coffre:     { replicas: 3, volume: 10Gi }          # OpenBao HA, stockage Raft intégré
+  kafka:      { replicas: 3, volume: 100Gi, version: "3.9.0", metadata_version: "3.9-IV0" }   # Strimzi KRaft
+  augur:      { actif: true, volume: 20Gi }         # registre MLflow ; SOVRA Core s'y branche automatiquement

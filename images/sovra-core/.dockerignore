@@ -1,0 +1,4 @@
+web/node_modules
+static
+tests
+**/__pycache__

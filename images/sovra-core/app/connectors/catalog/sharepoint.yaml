@@ -1,0 +1,25 @@
+# ═══ Profil NEXUS : Microsoft SharePoint (Graph API) ═══
+# Application Entra ID (client_credentials) avec droit de lecture sur le site (Sites.Selected recommandé).
+nom: SharePoint
+editeur: Microsoft
+ressource: ged
+description: "Bibliothèque documentaire SharePoint : inventaire des documents à intégrer à la base de connaissance."
+mode_conseille: rest
+roles: [sovra-user]
+resilience: {delai_max_s: 20, tentatives: 2, debit_max_par_minute: 120}
+modes:
+  rest:
+    connexion:
+      url_base: https://graph.microsoft.com/v1.0
+      authentification:
+        type: jeton
+        url_jeton: "https://login.microsoftonline.com/A_RENSEIGNER/oauth2/v2.0/token"   # identifiant du locataire
+        corps: {client_id: "${env:SP_CLIENT_ID}", client_secret: "${env:SP_CLIENT_SECRET}",
+                scope: "https://graph.microsoft.com/.default", grant_type: client_credentials}
+    operations:
+      documents:
+        capacite: documents.lister
+        description: Documents à la racine de la bibliothèque du site
+        requete_http: {methode: GET, chemin: "/sites/A_RENSEIGNER/drive/root/children"}
+        reponse: {racine: value}
+        correspondance: {document_id: id, titre: name, modifie_le: lastModifiedDateTime, taille: size, url: webUrl}

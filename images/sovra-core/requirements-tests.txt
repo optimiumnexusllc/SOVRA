@@ -1,0 +1,4 @@
+# Dépendances des tests seulement (non installées dans l’image)
+mcp>=2.3,<3   # serveur MCP de référence pour tester le client MCP (tests/test_mcp_client.py)
+fakeredis>=2.20   # Valkey simulé (file et cache partagés, tests/test_sobriete.py)
+lupa>=2.0        # scripts Lua de fakeredis

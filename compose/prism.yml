@@ -1,0 +1,158 @@
+# ═══ L7 · PRISM — Observabilité, traçabilité et audit ═══════════════════════
+# Chaque requête LLM est tracée (qui, quoi, quel modèle, coût, latence, score) :
+# piste d'audit exigée par l'AI Act, DORA et les contrôles internes.
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+x-langfuse-env: &langfuse-env
+  TZ: ${SOVRA_TZ}
+  DATABASE_URL: postgresql://sovra:${POSTGRES_PASSWORD}@bastion-postgres:5432/langfuse
+  SALT: ${LANGFUSE_SALT}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY}
+  TELEMETRY_ENABLED: "false"
+  NEXTAUTH_URL: https://trace.${SOVRA_DOMAIN}
+  NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET}
+  CLICKHOUSE_MIGRATION_URL: clickhouse://prism-clickhouse:9000
+  CLICKHOUSE_URL: http://prism-clickhouse:8123
+  CLICKHOUSE_USER: sovra
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: bastion-valkey
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${VALKEY_PASSWORD}
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://bastion-s3:8333
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  NODE_EXTRA_CA_CERTS: /certs/ca.crt
+
+volumes:
+  prism-clickhouse: {}
+  prism-clickhouse-logs: {}
+  prism-prometheus: {}
+  prism-grafana: {}
+
+services:
+  prism-clickhouse:
+    <<: *sovra
+    image: ${IMG_CLICKHOUSE}
+    environment:
+      TZ: ${SOVRA_TZ}
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: sovra
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    volumes:
+      - prism-clickhouse:/var/lib/clickhouse
+      - prism-clickhouse-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  prism-langfuse:
+    <<: *sovra
+    image: ${IMG_LANGFUSE}
+    depends_on:
+      bastion-postgres: { condition: service_healthy }
+      prism-clickhouse: { condition: service_healthy }
+      bastion-s3-init: { condition: service_completed_successfully }
+    environment:
+      <<: *langfuse-env
+      LANGFUSE_INIT_ORG_ID: sovra
+      LANGFUSE_INIT_ORG_NAME: ${SOVRA_ORG}
+      LANGFUSE_INIT_PROJECT_ID: sovra-platform
+      LANGFUSE_INIT_PROJECT_NAME: "${SOVRA_BRAND} - Plateforme"
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      LANGFUSE_INIT_USER_EMAIL: ${SOVRA_ADMIN_EMAIL}
+      LANGFUSE_INIT_USER_NAME: sovra.admin
+      LANGFUSE_INIT_USER_PASSWORD: ${SOVRA_ADMIN_PASSWORD}
+      AUTH_DISABLE_SIGNUP: "true"
+    volumes:
+      - ./generated/certs/ca.crt:/certs/ca.crt:ro
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.trace.rule: Host(`trace.${SOVRA_DOMAIN}`)
+      traefik.http.routers.trace.entrypoints: websecure
+      traefik.http.services.trace.loadbalancer.server.port: "3000"
+
+  prism-langfuse-worker:
+    <<: *sovra
+    image: ${IMG_LANGFUSE_WORKER}
+    depends_on: [prism-langfuse]
+    environment:
+      <<: *langfuse-env
+    volumes:
+      - ./generated/certs/ca.crt:/certs/ca.crt:ro
+
+  prism-prometheus:
+    <<: *sovra
+    image: ${IMG_PROMETHEUS}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PRISM_RETENTION}
+      - --web.enable-lifecycle
+    volumes:
+      - ./generated/prism/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./generated/prism/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prism-prometheus:/prometheus
+
+  prism-grafana:
+    <<: *sovra
+    image: ${IMG_GRAFANA}
+    depends_on: [prism-prometheus]
+    environment:
+      TZ: ${SOVRA_TZ}
+      GF_SECURITY_ADMIN_USER: sovra
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: https://metrics.${SOVRA_DOMAIN}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_BRANDING_APP_TITLE: ${SOVRA_BRAND}
+    volumes:
+      - ./generated/prism/grafana-datasources.yml:/etc/grafana/provisioning/datasources/sovra.yml:ro
+      - ./templates/prism/dashboards.yml:/etc/grafana/provisioning/dashboards/sovra.yml:ro
+      - ./templates/prism/dashboards:/var/lib/grafana/dashboards/sovra:ro
+      - prism-grafana:/var/lib/grafana
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.metrics.rule: Host(`metrics.${SOVRA_DOMAIN}`)
+      traefik.http.routers.metrics.entrypoints: websecure
+      traefik.http.services.metrics.loadbalancer.server.port: "3000"
+
+  prism-node-exporter:
+    <<: *sovra
+    image: ${IMG_NODE_EXPORTER}
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - /:/host:ro,rslave
+
+  prism-cadvisor:
+    <<: *sovra
+    image: ${IMG_CADVISOR}
+    privileged: true
+    devices: ["/dev/kmsg"]
+    command: ["--docker_only=true", "--housekeeping_interval=15s"]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+
+  prism-dcgm:
+    <<: *sovra
+    profiles: ["prism-gpu"]
+    image: ${IMG_DCGM_EXPORTER}
+    cap_add: [SYS_ADMIN]

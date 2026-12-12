@@ -1,0 +1,209 @@
+{
+ "format": "sovra-linear/1",
+ "type": "fraude",
+ "nom": "sovra-fraude",
+ "version": "20261128-172131",
+ "version_variables": 1,
+ "devise": "EUR",
+ "intercept": -9.39638491,
+ "coefficients": {
+  "log_montant": -0.05857662,
+  "ecart_habitude": 2.20528624,
+  "nuit": 1.35716448,
+  "pays_etranger": 1.80319537,
+  "nuit_et_etranger": 0.28890438,
+  "log_nb_tx_24h": 2.27357014,
+  "compte_recent": 3.7348081,
+  "log_anciennete_compte": -0.00898527,
+  "canal_distance": 1.13980311,
+  "canal_mobile": 0.26751983,
+  "canal_dab": 0.44679842,
+  "nouveau_beneficiaire": 1.74357771
+ },
+ "moyennes": {
+  "log_montant": 4.24011149,
+  "ecart_habitude": 0.01887269,
+  "nuit": 0.06142857,
+  "pays_etranger": 0.05488095,
+  "nuit_et_etranger": 0.0047619,
+  "log_nb_tx_24h": 1.05222591,
+  "compte_recent": 0.00752381,
+  "log_anciennete_compte": 6.84545901,
+  "canal_distance": 0.20395238,
+  "canal_mobile": 0.29811905,
+  "canal_dab": 0.15047619,
+  "nouveau_beneficiaire": 0.0967381
+ },
+ "seuils": [
+  {
+   "jusqua": 0.028917,
+   "niveau": "faible",
+   "decision": "Accepter"
+  },
+  {
+   "jusqua": 0.303394,
+   "niveau": "modéré",
+   "decision": "Authentification forte (SCA)"
+  },
+  {
+   "jusqua": 0.993847,
+   "niveau": "élevé",
+   "decision": "Suspendre et contacter le client"
+  },
+  {
+   "jusqua": 1.0,
+   "niveau": "critique",
+   "decision": "Bloquer et transmettre à la LCB-FT"
+  }
+ ],
+ "echelle": null,
+ "reference": {
+  "bornes": [
+   0.00014931,
+   0.00033023,
+   0.00056521,
+   0.00090017,
+   0.00138093,
+   0.00215874,
+   0.00343567,
+   0.00593485,
+   0.0137632
+  ],
+  "proportions": [
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1
+  ]
+ },
+ "metriques": {
+  "auc": 0.9341,
+  "gini": 0.8683,
+  "ks": 0.8071,
+  "brier": 0.00488,
+  "pr_auc": 0.7925,
+  "taux_evenement": 0.01356,
+  "n_test": 18000
+ },
+ "calibration": [
+  {
+   "predit": 0.0001,
+   "observe": 0.0022,
+   "n": 1800
+  },
+  {
+   "predit": 0.0002,
+   "observe": 0.0017,
+   "n": 1800
+  },
+  {
+   "predit": 0.0004,
+   "observe": 0.0011,
+   "n": 1800
+  },
+  {
+   "predit": 0.0007,
+   "observe": 0.0011,
+   "n": 1800
+  },
+  {
+   "predit": 0.0011,
+   "observe": 0.0017,
+   "n": 1800
+  },
+  {
+   "predit": 0.0017,
+   "observe": 0.0017,
+   "n": 1800
+  },
+  {
+   "predit": 0.0027,
+   "observe": 0.0022,
+   "n": 1800
+  },
+  {
+   "predit": 0.0045,
+   "observe": 0.0022,
+   "n": 1800
+  },
+  {
+   "predit": 0.0088,
+   "observe": 0.0039,
+   "n": 1800
+  },
+  {
+   "predit": 0.1184,
+   "observe": 0.1178,
+   "n": 1800
+  }
+ ],
+ "performance_seuils": [
+  {
+   "niveau": "faible",
+   "part_operations": 0.95,
+   "taux_evenement": 0.0022,
+   "rappel_au_dela": 1.0
+  },
+  {
+   "niveau": "modéré",
+   "part_operations": 0.04,
+   "taux_evenement": 0.0556,
+   "rappel_au_dela": 0.8443
+  },
+  {
+   "niveau": "élevé",
+   "part_operations": 0.008,
+   "taux_evenement": 0.9028,
+   "rappel_au_dela": 0.6803
+  },
+  {
+   "niveau": "critique",
+   "part_operations": 0.002,
+   "taux_evenement": 1.0,
+   "rappel_au_dela": 0.1475
+  }
+ ],
+ "equite": null,
+ "entrainement": {
+  "donnees": "données synthétiques SOVRA",
+  "synthetique": true,
+  "lignes": 60000,
+  "lignes_rejetees": 0,
+  "test": 0.3,
+  "validation": "hors période : 30 % des observations les plus récentes",
+  "periodes": {
+   "apprentissage": [
+    "2023-11-30",
+    "2025-04-25"
+   ],
+   "test": [
+    "2025-04-25",
+    "2025-11-28"
+   ]
+  },
+  "graine": 42,
+  "algorithme": "régression logistique L2 (scikit-learn)",
+  "date": "2026-11-28T17:21:31.929192+00:00"
+ },
+ "qualite_donnees": {
+  "alertes": [],
+  "stats": {
+   "lignes": 60000,
+   "evenements": 821,
+   "taux_evenement": 0.01368,
+   "valeurs_manquantes": {},
+   "lignes_rejetees": 0,
+   "doublons": 0,
+   "periode": {
+    "debut": "2023-11-30",
+    "fin": "2025-11-28"
+   }
+  }
+ }
+}

@@ -1,0 +1,43 @@
+# SOVRA — déploiement industrialisé multi-environnements
+#   ansible-playbook -i ansible/inventory.ini ansible/site.yml --limit sovra_hors_prod
+- name: Déployer SOVRA
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Répertoire de livraison
+      ansible.builtin.file: { path: /tmp/sovra-release, state: directory, mode: "0700" }
+
+    - name: Copier le paquet source
+      ansible.builtin.unarchive:
+        src: "{{ sovra_package }}"
+        dest: /tmp/sovra-release
+
+    - name: Copier le paquet hors-ligne
+      ansible.builtin.copy: { src: "{{ sovra_offline_bundle }}", dest: /tmp/sovra-offline.tar, mode: "0600" }
+      when: sovra_offline_bundle | length > 0
+
+    - name: Configuration spécifique à l'environnement
+      ansible.builtin.template: { src: "{{ sovra_config_template }}", dest: /tmp/sovra-release/sovra.yaml, mode: "0640" }
+      when: sovra_config_template | length > 0
+
+    - name: Installation / mise à jour SOVRA
+      ansible.builtin.command:
+        argv: >-
+          {{ ['/tmp/sovra-release/install.sh', '--yes', '--prefix', sovra_prefix,
+              '--domain', sovra_domain, '--accelerator', sovra_accelerator]
+             + (['--offline-bundle', '/tmp/sovra-offline.tar'] if sovra_offline_bundle | length > 0 else [])
+             + (['--config', '/tmp/sovra-release/sovra.yaml'] if sovra_config_template | length > 0 else []) }}
+      register: install
+      changed_when: true
+
+    - name: Durcissement de l'accès à la mémoire (ptrace, kexec, BPF, vidages) — irréversible jusqu'au redémarrage
+      ansible.builtin.command: /usr/local/bin/sovra securite memoire --appliquer
+      register: memoire
+      changed_when: "'appliqué' in memoire.stdout"
+      failed_when: false
+      when: sovra_durcir_memoire | default(true) | bool
+
+    - name: Tests de fumée
+      ansible.builtin.command: /usr/local/bin/sovra test
+      changed_when: false

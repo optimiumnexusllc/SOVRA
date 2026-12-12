@@ -1,0 +1,96 @@
+"""SOVRA Core · AEGIS — authentification (OIDC Keycloak, session locale, clé de service, démo)."""
+import base64
+import hashlib
+import hmac
+import json
+import time
+
+from fastapi import Depends, Header, HTTPException
+
+from . import groupe, settings
+
+ALL_ROLES = ["sovra-admin", "sovra-user", "conseiller", "analyste-risque", "conformite", "data-scientist",
+             "responsable", "direction"]  # responsable / direction : paliers et escalade du circuit de décision
+_jwks = None
+
+
+def _jwk_client():
+    global _jwks
+    if _jwks is None:
+        import jwt
+        _jwks = jwt.PyJWKClient(f"{settings.OIDC_INTERNAL_BASE}/protocol/openid-connect/certs",
+                                cache_keys=True, lifespan=600)
+    return _jwks
+
+
+def _b64(b):
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+def issue_local_token(name="sovra.admin", hours=10):
+    payload = {"sub": name, "name": name, "roles": ALL_ROLES, "filiales": ["*"], "exp": int(time.time()) + hours * 3600}
+    body = _b64(json.dumps(payload).encode())
+    sig = _b64(hmac.new(settings.SESSION_SECRET.encode(), body.encode(), hashlib.sha256).digest())
+    return f"{body}.{sig}"
+
+
+def _verify_local(tok):
+    try:
+        body, sig = tok.split(".")
+        exp_sig = _b64(hmac.new(settings.SESSION_SECRET.encode(), body.encode(), hashlib.sha256).digest())
+        if not hmac.compare_digest(sig, exp_sig):
+            return None
+        p = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return p if p["exp"] > time.time() else None
+    except Exception:
+        return None
+
+
+def _verify_oidc(tok):
+    import jwt
+    try:
+        key = _jwk_client().get_signing_key_from_jwt(tok).key
+        p = jwt.decode(tok, key, algorithms=["RS256"], issuer=settings.OIDC_ISSUER,
+                       options={"verify_aud": False})
+    except Exception:
+        return None
+    roles = (p.get("realm_access") or {}).get("roles", [])
+    # groupe multi-filiales : périmètre lu dans les groupes de l'annuaire (/Filiales/ci, /Regulateurs/umoa, /Groupe)
+    # ou dans une revendication « filiales » posée par un mappeur d'attribut
+    fil = p.get("filiales")
+    fil = [fil] if isinstance(fil, str) else list(fil or [])
+    return {"sub": p.get("preferred_username") or p.get("sub"), "name": p.get("name") or p.get("preferred_username"),
+            "email": p.get("email"), "roles": [r for r in roles if r in ALL_ROLES] or ["sovra-user"],
+            "filiales": fil + groupe.jetons_depuis_groupes(p.get("groups")),
+            "groupes_annuaire": list(p.get("groups") or [])}
+
+
+async def current_user(authorization: str = Header(None), x_sovra_filiale: str = Header(None)):
+    if settings.AUTH_MODE == "demo":
+        u = {"sub": "demo", "name": "Camille Martin", "email": "camille.martin@banque-exemple.fr",
+             "roles": ALL_ROLES, "demo": True}
+        from . import diffusion, notifications
+        if notifications.STORE is not None:
+            await diffusion.remember(notifications.STORE, u)
+        return groupe.resoudre(u, x_sovra_filiale)
+    tok = (authorization or "").removeprefix("Bearer ").strip()
+    if not tok:
+        raise HTTPException(401, "Authentification requise")
+    if settings.CORE_API_KEY and hmac.compare_digest(tok, settings.CORE_API_KEY):
+        return groupe.resoudre({"sub": "service", "name": "Service interne", "roles": ALL_ROLES, "service": True},
+                               x_sovra_filiale)
+    user = _verify_oidc(tok) if settings.AUTH_MODE == "oidc" else _verify_local(tok)
+    if not user:
+        raise HTTPException(401, "Session invalide ou expirée")
+    from . import diffusion, notifications
+    if notifications.STORE is not None:
+        await diffusion.remember(notifications.STORE, user)  # annuaire des destinataires (au plus 1 fois/heure)
+    return groupe.resoudre(user, x_sovra_filiale)
+
+
+def require(*roles):
+    async def dep(user=Depends(current_user)):
+        if "sovra-admin" in user["roles"] or set(roles) & set(user["roles"]):
+            return user
+        raise HTTPException(403, "Habilitation insuffisante")
+    return dep

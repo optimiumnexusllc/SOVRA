@@ -1,0 +1,22 @@
+# SOVRA Core — API IA (RAG hybride, agents, décisions, scoring, supervision) + console web
+# ── Étape 1 : console web (React / Vite / Tailwind) ───────────────────────────
+FROM node:22-alpine AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
+# ── Étape 2 : service Python ─────────────────────────────────────────────────
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STATIC_DIR=/srv/static
+COPY requirements.txt /tmp/
+RUN pip install --no-cache-dir -r /tmp/requirements.txt && useradd -u 1001 -m sovra
+WORKDIR /srv
+COPY app/ app/
+COPY --from=web /static/ static/
+USER sovra
+EXPOSE 8080
+HEALTHCHECK --interval=20s --timeout=5s --start-period=30s \
+  CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8080/api/health')"
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "2", "--proxy-headers", "--forwarded-allow-ips", "*"]

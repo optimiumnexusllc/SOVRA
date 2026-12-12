@@ -1,0 +1,89 @@
+# ═══ Kit NEXUS : Temenos Transact (T24) ═══
+# Ressource : core banking. LECTURE seule.
+# Les enregistrements Transact sont stockés en XML : la lecture SQL directe est déconseillée. Le kit utilise
+# les API Transact (domaines Party et Holdings, chemins publiés sur le portail développeur Temenos),
+# exposées par IRIS ou par l'ODS (Operational Data Store) qui sépare les lectures du cœur.
+# Les champs renvoyés dépendent de la version et des personnalisations (le modèle client compte plus de
+# 200 champs) : la correspondance s'APPREND sur une réponse réelle (« sovra connectors reconnaitre t24 »),
+# puis la banque la valide à quatre yeux.
+nom: Temenos Transact (T24)
+editeur: Temenos
+ressource: core_banking
+description: "Core banking Temenos (API Transact / IRIS, ou ODS)."
+mode_conseille: rest
+roles: [conseiller, analyste-risque, conformite]
+resilience: {delai_max_s: 20, tentatives: 2, attente_s: 0.5, disjoncteur: {echecs: 5, pause_s: 60}, debit_max_par_minute: 300}
+kit:
+  version: "2026.12"
+  sources:
+    - "Portail développeur Temenos : /api/v1.0.0/party/customers/{customerId} et /api/v1.0.0/holdings/accounts/{accountId}"
+    - "Temenos ODS : services de lecture exposés par IRIS, séparés du cœur Transact"
+  essai: {client_id: A_RENSEIGNER, compte_id: A_RENSEIGNER}
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER          # IRIS / ODS de la banque, ex. https://transact-api.banque.local
+      delai_http_s: 20
+      tls: {verifier: true, ca_fichier: /certs/ca-banque.pem}
+      authentification:
+        type: jeton
+        url_jeton: A_RENSEIGNER
+        client_id: "${env:T24_API_CLIENT_ID}"
+        client_secret: "${env:T24_API_CLIENT_SECRET}"
+        corps: {grant_type: client_credentials}
+    operations:
+      client:
+        capacite: client.rechercher
+        fiabilite: documentee
+        apprendre_correspondance: true
+        parametres: [{nom: client_id, obligatoire: true}]
+        requete_http: {methode: GET, chemin: "/api/v1.0.0/party/customers/{client_id}"}
+        reponse: {racine: body}
+        correspondance: {client_id: A_RENSEIGNER, nom: A_RENSEIGNER}
+      comptes:
+        capacite: compte.consulter
+        fiabilite: documentee
+        apprendre_correspondance: true
+        parametres: [{nom: compte_id, obligatoire: true}]
+        requete_http: {methode: GET, chemin: "/api/v1.0.0/holdings/accounts/{compte_id}"}
+        reponse: {racine: body}
+        correspondance: {compte_id: A_RENSEIGNER, solde: A_RENSEIGNER, devise: A_RENSEIGNER}
+      historique:
+        capacite: operations.historique
+        fiabilite: a_verifier
+        apprendre_correspondance: true
+        parametres: [{nom: compte_id, obligatoire: true}, {nom: limite, type: entier, defaut: 50}]
+        requete_http: {methode: GET, chemin: "/api/v1.0.0/holdings/accounts/{compte_id}/transactions"}
+        reponse: {racine: body}
+        correspondance: {operation_id: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER}
+  sql:
+    # Uniquement sur une base ODS / Data Hub relationnelle alimentée par Temenos (pas sur les tables F_ XML).
+    connexion:
+      dialecte: A_RENSEIGNER
+      hote: A_RENSEIGNER
+      port: A_RENSEIGNER
+      base: A_RENSEIGNER
+      utilisateur: "${env:T24_DB_USER}"
+      mot_de_passe: "${env:T24_DB_PASSWORD}"
+    operations:
+      comptes:
+        capacite: compte.consulter
+        fiabilite: a_verifier
+        parametres: [{nom: compte_id, obligatoire: true}]
+        requete: "SELECT A_RENSEIGNER AS compte_id FROM A_RENSEIGNER WHERE A_RENSEIGNER = :compte_id"
+# Copie continue des changements vers LEDGER (Kafka → lakehouse), via Debezium. Activée par la banque.
+cdc:
+  actif: false
+  connecteur: io.debezium.connector.oracle.OracleConnector
+  configuration:
+    database.hostname: A_RENSEIGNER
+    database.port: "1521"
+    database.user: "${env:T24_CDC_USER}"
+    database.password: "${env:T24_CDC_PASSWORD}"
+    database.dbname: A_RENSEIGNER
+    topic.prefix: t24
+    table.include.list: A_RENSEIGNER
+    snapshot.mode: initial
+    decimal.handling.mode: string        # montants lisibles (sinon octets encodés)
+    schema.history.internal.kafka.bootstrap.servers: ledger-kafka:9092
+    schema.history.internal.kafka.topic: _sovra_schema_t24

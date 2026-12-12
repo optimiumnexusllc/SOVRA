@@ -1,0 +1,52 @@
+# ═══ Profil NEXUS : M-Pesa (Safaricom Daraja) ═══
+# Daraja renvoie la plupart des résultats de consultation (statut, solde) de façon ASYNCHRONE vers une
+# URL de rappel : inadapté à une interrogation directe par un assistant. Mode conseillé : les relevés
+# (exports du portail M-Pesa) déposés dans un répertoire. Le mode rest valide l'authentification.
+nom: M-Pesa
+editeur: Safaricom / Vodacom
+ressource: mobile_money
+description: "Transactions M-Pesa via les relevés du compte organisation (Kenya, Tanzanie, RDC…)."
+mode_conseille: fichiers
+roles: [conseiller, conformite]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/mpesa}
+    operations:
+      releve:
+        capacite: wallet.transactions
+        description: Transactions d'une journée (relevé M-Pesa)
+        fiabilite: a_verifier
+        apprendre_correspondance: true
+        motif: "*{date_compacte}*.csv"
+        max_lignes: 50000
+        format: {type: csv, separateur: ",", entete: true}
+        parametres: [{nom: date, obligatoire: true}]
+        correspondance: {reference: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER, statut: A_RENSEIGNER}
+      transactions:
+        capacite: wallet.transaction
+        motif: A_RENSEIGNER
+        format: {type: csv, separateur: ",", entete: true, lignes_ignorees: A_RENSEIGNER}
+        parametres: [{nom: reference}, {nom: msisdn}]
+        filtres: {reference: reference, msisdn: {parametre: msisdn, operateur: contient}}
+        correspondance: {reference: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER, statut: A_RENSEIGNER,
+                         contrepartie: A_RENSEIGNER}
+  rest:
+    connexion:
+      url_base: https://sandbox.safaricom.co.ke          # production : https://api.safaricom.co.ke
+      chemin_test: null
+      authentification:
+        type: jeton
+        methode: GET
+        url_jeton: /oauth/v1/generate
+        parametres: {grant_type: client_credentials}
+        client_id: "${env:MPESA_CONSUMER_KEY}"
+        client_secret: "${env:MPESA_CONSUMER_SECRET}"
+    operations:
+      statut_stk:
+        capacite: wallet.transaction
+        description: Statut d'une demande STK Push (nécessite le mot de passe horodaté Daraja)
+        parametres: [{nom: reference, obligatoire: true}]
+        requete_http: {methode: POST, chemin: /mpesa/stkpushquery/v1/query,
+                       corps_json: {BusinessShortCode: A_RENSEIGNER, Password: A_RENSEIGNER, Timestamp: A_RENSEIGNER,
+                                    CheckoutRequestID: "{reference}"}}
+        correspondance: {reference: CheckoutRequestID, statut: ResultDesc}

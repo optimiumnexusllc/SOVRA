@@ -1,0 +1,77 @@
+# SOVRA — recette « tout-en-un » RÉELLE : installation complète sur une machine Ubuntu vierge, mise en service,
+# tests de bout en bout et captures de la console déployée. Profil réduit (deploy/ci/profil_ci.py) : socle,
+# moteur LLM sur CPU (qwen3:4b), mémoire documentaire, sécurité, console.
+name: Recette tout-en-un
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"        # chaque lundi : les images et modèles amont évoluent
+  push:
+    branches: [main]
+    paths: [install.sh, bootstrap.sh, bin/sovra, lib/**, compose/**, templates/**, versions.env, images/**, deploy/ci/**]
+
+concurrency:
+  group: aio
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tout-en-un:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Place disque (images et modèle)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af >/dev/null
+          df -h / | tail -1
+
+      - name: Paquet et amorçage vérifié (comme en production)
+        run: |
+          make package
+          sudo SOVRA_SRC=/opt/sovra-src bash bootstrap.sh --paquet dist/sovra-$(cat VERSION).tar.gz --telecharger-seulement
+          python3 deploy/ci/profil_ci.py > /tmp/sovra-ci.yaml
+
+      - name: Installation tout-en-un + mise en service
+        run: |
+          echo "127.0.0.1 sovra.ci.local chat.sovra.ci.local auth.sovra.ci.local llm.sovra.ci.local vault.sovra.ci.local docs.sovra.ci.local vector.sovra.ci.local" | sudo tee -a /etc/hosts
+          sudo SOVRA_SRC=/opt/sovra-src bash bootstrap.sh --paquet dist/sovra-$(cat VERSION).tar.gz \
+            --config /tmp/sovra-ci.yaml --domain sovra.ci.local --accelerator cpu --skip-docker-install --yes \
+            --sans-durcissement
+
+      - name: Procès-verbal de mise en service
+        if: always()
+        run: |
+          sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md || true
+          sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Captures de la console déployée
+        if: success()
+        run: |
+          pip install -q playwright && python -m playwright install --with-deps chromium >/dev/null
+          python deploy/ci/captures.py https://sovra.ci.local captures
+
+      - name: État et journaux en cas d'échec
+        if: failure()
+        run: |
+          sudo sovra status || true
+          cd /opt/sovra && sudo docker compose --env-file .env ps -a || true
+          for s in $(sudo docker ps -a --format '{{.Names}}'); do echo "::group::$s"; sudo docker logs --tail 80 "$s" 2>&1; echo "::endgroup::"; done
+
+      - name: Pièces de recette
+        if: always()
+        run: |
+          mkdir -p recette && sudo cp -r /opt/sovra/generated/mise-en-service recette/ 2>/dev/null || true
+          sudo cp /var/log/sovra-install.log recette/ 2>/dev/null || true
+          sudo chown -R "$USER" recette && cp -r captures recette/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recette-tout-en-un
+          path: recette/
+          retention-days: 30

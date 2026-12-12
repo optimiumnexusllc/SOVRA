@@ -1,0 +1,20 @@
+# ═══ Profil NEXUS : partage réseau (GED fichiers) ═══
+# Répertoire Windows/Samba ou NFS monté en lecture seule sur le serveur SOVRA (chemin_hote).
+nom: Partage réseau
+editeur: Serveur de fichiers de la banque
+ressource: ged
+description: "Procédures, notes et politiques déposées sur un partage : inventaire pour la base de connaissance."
+mode_conseille: fichiers
+roles: [sovra-user]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/partage_reseau, recursif: true}
+    operations:
+      documents:
+        capacite: documents.lister
+        motif: "*.pdf"
+        format: {type: liste}
+        fichiers_max: 500
+        parametres: [{nom: motif}]
+        filtres: {fichier: {parametre: motif, operateur: contient}}
+        correspondance: {document_id: chemin, titre: fichier, chemin: chemin, modifie_le: modifie_le, taille: taille}

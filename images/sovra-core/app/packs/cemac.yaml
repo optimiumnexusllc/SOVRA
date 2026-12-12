@@ -1,0 +1,260 @@
+# Pack réglementaire CEMAC (BEAC — Commission Bancaire de l'Afrique Centrale)
+# Mêmes règles que le pack UMOA : synthèses rédigées par SOVRA, aides au travail et non avis juridiques ;
+# statut de chaque référence : en_vigueur | a_confirmer | abroge.
+id: cemac
+nom: "Pack réglementaire CEMAC"
+zone: "Communauté Économique et Monétaire de l'Afrique Centrale (Cameroun, Centrafrique, Congo, Gabon, Guinée équatoriale, Tchad)"
+autorites: ["BEAC", "COBAC", "ANIF (dans chaque État)", "GABAC", "CNEF (dans chaque État)"]
+version: "2026.12.2"
+veille_le: "2026-12-02"
+devise: XAF
+avertissement: >-
+  Fiches de synthèse établies à partir des textes publics à la date de veille. Elles ne remplacent ni les textes
+  officiels ni l'avis de la fonction conformité. Les références « à confirmer » doivent être vérifiées avant usage.
+
+references:
+  - {code: R-02-15-COBAC, titre: "Règlement n°02/15/CEMAC/UMAC/COBAC modifiant et complétant certaines conditions relatives à l'exercice de la profession bancaire", date: "2015-03-27", autorite: "UMAC / COBAC", domaine: cadre, statut: en_vigueur}
+  - {code: R-02-14-COBAC, titre: "Règlement n°02/14/CEMAC/UMAC/COBAC/CM relatif au traitement des établissements de crédit en difficulté", date: "2014-04-25", autorite: "UMAC / COBAC", domaine: cadre, statut: en_vigueur}
+  - {code: COBAC-R-2016-01, titre: "Règlement COBAC R-2016/01 relatif aux agréments des établissements de crédit, de leurs dirigeants et de leurs commissaires aux comptes", date: "2016-09-16", autorite: COBAC, domaine: gouvernance, statut: en_vigueur}
+  - {code: R-04-08-COBAC, titre: "Règlement n°04/08/CEMAC/UMAC/COBAC relatif au gouvernement d'entreprise dans les établissements de crédit", date: "2008-10-06", autorite: "UMAC / COBAC", domaine: gouvernance, statut: en_vigueur,
+     note: "Toujours invoqué par le Secrétariat général de la COBAC (article 26, mandats de gestion des dirigeants)."}
+  - {code: COBAC-R-2016-04, titre: "Règlement COBAC R-2016/04 relatif au contrôle interne dans les établissements de crédit et les holdings financières", date: "2016", autorite: COBAC, domaine: controle_interne, statut: en_vigueur,
+     note: "Remplace le règlement R-2001/07 ; encadre aussi le contrôle des activités externalisées."}
+  - {code: COBAC-R-2016-03, titre: "Règlement COBAC R-2016/03 relatif aux fonds propres nets des établissements de crédit", date: "2016", autorite: COBAC, domaine: prudentiel, statut: en_vigueur,
+     note: "Inspiré de Bâle II / Bâle III : éligibilité plus sélective des fonds propres, volants de conservation."}
+  - {code: COBAC-R-2010-01, titre: "Règlement COBAC R-2010/01 relatif à la couverture des risques des établissements de crédit", date: "2010-09-22", autorite: COBAC, domaine: prudentiel, statut: en_vigueur,
+     note: "Ratio de couverture des risques : fonds propres nets au moins égaux à 8 % des risques pondérés (norme rappelée par le FMI et la COBAC pour 2024)."}
+  - {code: COBAC-R-2025-02, titre: "Règlement COBAC R-2025/02 du 10 décembre 2025 portant fixation du capital social minimum des établissements de crédit", date: "2025-12-10", autorite: COBAC, domaine: prudentiel, statut: en_vigueur,
+     note: "Porte le capital social minimum des banques de 10 à 25 milliards de FCFA, entrée en vigueur au 1er janvier 2026 ; vérifier les délais de mise en conformité accordés."}
+  - {code: COBAC-R-2010-02, titre: "Règlement COBAC R-2010/02 relatif à la division des risques, modifié par le règlement COBAC R-2020/01 du 15 avril 2020", date: "2010-09-22", autorite: COBAC, domaine: prudentiel, statut: en_vigueur}
+  - {code: COBAC-R-2018-01, titre: "Règlement COBAC R-2018/01 relatif à la classification, à la comptabilisation et au provisionnement des créances", date: "2018", autorite: COBAC, domaine: risques, statut: en_vigueur}
+  - {code: COBAC-R-2018-03, titre: "Règlement COBAC R-2018/03 relatif à l'identification et à la surveillance des établissements d'importance systémique", date: "2018", autorite: COBAC, domaine: prudentiel, statut: en_vigueur}
+  - {code: R-01-16-LBC, titre: "Règlement n°01/CEMAC/UMAC/CM du 11 avril 2016 portant prévention et répression du blanchiment des capitaux et du financement du terrorisme et de la prolifération en Afrique Centrale", date: "2016-04-11", autorite: "UMAC", domaine: lbcft, statut: en_vigueur}
+  - {code: COBAC-R-2023-01, titre: "Règlement COBAC R-2023/01 relatif aux diligences des établissements assujettis en matière de LBC/FT/FP", date: "2023-12-19", autorite: COBAC, domaine: lbcft, statut: en_vigueur, remplace: COBAC-R-2005-01,
+     note: "En vigueur depuis le 1er juillet 2024 ; étend le champ des assujettis et renforce l'approche par les risques."}
+  - {code: COBAC-R-2005-01, titre: "Règlement COBAC R-2005/01 relatif aux diligences des établissements assujettis en matière de lutte contre le blanchiment", date: "2005-04-01", autorite: COBAC, domaine: lbcft, statut: abroge, remplace_par: COBAC-R-2023-01}
+  - {code: R-02-18-CHANGE, titre: "Règlement n°02/18/CEMAC/UMAC/CM portant réglementation des changes dans la CEMAC", date: "2018-12-21", autorite: "UMAC", domaine: change, statut: en_vigueur,
+     note: "Entré en vigueur le 1er mars 2019 ; remplace le règlement n°02/00. Sanctions administratives aux articles 163 et suivants (ex. transfert exécuté sans toutes les pièces justificatives)."}
+  - {code: LC-005-GR-2025, titre: "Lettre circulaire n°005/GR/2025 de la BEAC relative à l'exécution des transferts sortants hors CEMAC libellés en USD", date: "2025", autorite: BEAC, domaine: change, statut: en_vigueur}
+  - {code: R-03-16-PAIEMENT, titre: "Règlement n°03/16/CEMAC/UMAC/CM relatif aux systèmes, moyens et incidents de paiement", date: "2016-12-21", autorite: "UMAC", domaine: paiement, statut: en_vigueur}
+  - {code: R-04-18-PAIEMENT, titre: "Règlement n°04/18/CEMAC/UMAC/COBAC relatif aux services de paiement dans la CEMAC", date: "2018-12-21", autorite: "UMAC / COBAC", domaine: paiement, statut: en_vigueur}
+  - {code: R-01-20-CONSO, titre: "Règlement n°01/20/CEMAC/UMAC/COBAC relatif à la protection des consommateurs des produits et services bancaires", date: "2020-07-03", autorite: "UMAC / COBAC", domaine: clientele, statut: en_vigueur}
+  - {code: COBAC-R-2020-04, titre: "Règlement COBAC R-2020/04 relatif au service bancaire minimum garanti", date: "2020", autorite: COBAC, domaine: clientele, statut: en_vigueur}
+  - {code: COBAC-R-2020-05, titre: "Règlement COBAC R-2020/05 relatif aux obligations spécifiques de protection des consommateurs dans la fourniture des services de paiement", date: "2020", autorite: COBAC, domaine: clientele, statut: en_vigueur}
+  - {code: COBAC-R-2020-06, titre: "Règlement COBAC R-2020/06 relatif au traitement des réclamations des consommateurs de produits et services bancaires", date: "2020-07-30", autorite: COBAC, domaine: clientele, statut: en_vigueur}
+  - {code: I-004-2021-TEG, titre: "Instruction du Gouverneur de la BEAC n°004/2021 relative aux taux effectifs globaux (détermination et déclaration)", date: "2021", autorite: BEAC, domaine: clientele, statut: en_vigueur}
+  - {code: R-06-25-INDEX, titre: "Règlement n°06/25/CEMAC/UMAC/CM/COBAC du 19 décembre 2025 relatif à la mise à l'index des clients des établissements assujettis à la COBAC en matière de non-remboursement de crédit", date: "2025-12-19", autorite: "Comité Ministériel de l'UMAC / COBAC", domaine: risques, statut: en_vigueur,
+     note: "En vigueur depuis le 1er janvier 2026 ; la mise à l'index est prononcée par le CNEF de l'État d'implantation, sur saisine possible après une échéance impayée de plus de trois mois. Des textes COBAC d'application restent attendus."}
+  - {code: LC-COB-04-2022, titre: "Lettre circulaire LC-COB/04 du 21 janvier 2022 relative au renforcement du dispositif de maîtrise des risques informatiques (sécurité des systèmes d'information et cybersécurité)", date: "2022-01-21", autorite: "Secrétariat Général de la COBAC", domaine: controle_interne, statut: en_vigueur}
+
+transposition_note: >-
+  Les règlements CEMAC et COBAC sont d'application directe dans les six États : ils ne demandent pas de
+  transposition nationale. Restent nationaux : les textes d'organisation de l'ANIF et du CNEF, et certaines
+  lois sur le crédit (ex. Cameroun, loi n°2019/021).
+
+parametres_prudentiels:
+  ratio_couverture_risques_min: {libelle: "Ratio de couverture des risques (fonds propres nets / risques pondérés) minimum", valeur: 0.08, unite: ratio, statut: en_vigueur,
+    source: "Règlement COBAC R-2010/01 ; norme de 8 % rappelée dans les constats 2024 de la COBAC et du FMI"}
+  division_risques_max_fpn: {libelle: "Division des risques : risques sur un même bénéficiaire maximum (en fonds propres nets)", valeur: 0.25, unite: ratio, statut: en_vigueur,
+    source: "Règlement COBAC R-2010/02 modifié par R-2020/01 (article 1er) : 25 % au terme de la réduction progressive depuis 45 %"}
+  limite_globale_grands_risques: {libelle: "Limite globale des grands risques (somme des risques > 15 % des FPN, en multiple des FPN)", valeur: 8, unite: multiple, statut: a_confirmer,
+    source: "Norme historique de l'octuple des fonds propres nets (R-2010/02) : vérifier sa rédaction après le règlement R-2020/01"}
+  capital_social_minimum_banque: {libelle: "Capital social minimum d'une banque", valeur: 25000000000, unite: montant, statut: en_vigueur,
+    source: "Règlement COBAC R-2025/02 du 10 décembre 2025 (entrée en vigueur au 1er janvier 2026)"}
+  coefficient_liquidite_min: {libelle: "Coefficient de liquidité minimum", valeur: null, unite: ratio, statut: a_confirmer,
+    source: "À saisir par la direction des risques d'après le règlement COBAC applicable (non vérifié par SOVRA à la date de veille)"}
+
+domaines:
+  - id: gouvernance
+    titre: "Agréments, gouvernement d'entreprise et dirigeants"
+    references: [COBAC-R-2016-01, R-04-08-COBAC, R-02-15-COBAC]
+    obligations:
+      - "L'établissement, ses dirigeants et ses commissaires aux comptes sont agréés selon le règlement COBAC R-2016/01."
+      - "Le conseil d'administration exerce des diligences spécifiques en matière de gouvernance et de contrôle interne ; les engagements envers les actionnaires, administrateurs et dirigeants sont soumis à son approbation."
+    apport_sovra:
+      - "Validation à quatre yeux et journal d'audit scellé pour toute décision engageante."
+
+  - id: controle_interne
+    titre: "Contrôle interne, externalisation et sécurité des systèmes d'information"
+    references: [COBAC-R-2016-04, LC-COB-04-2022]
+    obligations:
+      - "Le dispositif de contrôle interne comprend le contrôle permanent et l'audit interne, sous la surveillance de l'organe délibérant ; il couvre les activités externalisées."
+      - "Un rapport sur l'exécution du contrôle interne et la surveillance des risques est établi au moins une fois par an."
+      - "La COBAC a demandé aux établissements de faire auditer leur système d'information par des experts indépendants et de renforcer la maîtrise des risques informatiques."
+    apport_sovra:
+      - "Installation sur l'infrastructure de la banque, journal d'audit scellé, contrôle des accès par rôles : éléments de preuve pour l'audit des systèmes d'information."
+
+  - id: prudentiel
+    titre: "Fonds propres et normes prudentielles"
+    references: [COBAC-R-2016-03, COBAC-R-2010-01, COBAC-R-2010-02, COBAC-R-2025-02, COBAC-R-2018-03]
+    obligations:
+      - "Les fonds propres nets sont déterminés selon le règlement COBAC R-2016/03, inspiré de Bâle II et Bâle III, avec des volants de conservation."
+      - "Les risques sont couverts par les fonds propres nets (R-2010/01) et leur concentration est limitée par la division des risques (R-2010/02 modifié par R-2020/01)."
+      - "Les établissements d'importance systémique supportent des exigences supplémentaires (R-2018/03)."
+    apport_sovra:
+      - "Mission de concentration des risques paramétrable : la limite est saisie par la direction des risques à partir du texte en vigueur."
+    vigilance:
+      - "Normes chiffrées non préremplies dans ce pack : elles ont évolué par paliers et doivent être confirmées par la direction des risques."
+
+  - id: risques
+    titre: "Classification et provisionnement des créances"
+    references: [COBAC-R-2018-01, R-06-25-INDEX]
+    obligations:
+      - "Les créances sont classées, comptabilisées et provisionnées selon le règlement COBAC R-2018/01."
+      - "Un nouveau dispositif de mise à l'index des clients défaillants a été adopté en décembre 2025 (modalités à confirmer)."
+    apport_sovra:
+      - "Scoring de crédit explicable et missions d'analyse avec validation humaine."
+
+  - id: lbcft
+    titre: "LBC/FT/FP : diligences et déclarations à l'ANIF"
+    references: [R-01-16-LBC, COBAC-R-2023-01]
+    obligations:
+      - "Le règlement CEMAC du 11 avril 2016 fixe le cadre de prévention et de répression du blanchiment, du financement du terrorisme et de la prolifération ; l'ANIF reçoit les déclarations de soupçon."
+      - "Le règlement COBAC R-2023/01, en vigueur depuis le 1er juillet 2024, impose une approche fondée sur les risques : connaissance, gestion et atténuation des risques, vigilance renforcée lorsque les risques sont plus élevés, sensibilisation permanente du personnel."
+      - "La déclaration de soupçon et son contenu sont confidentiels."
+    apport_sovra:
+      - "Mission « Revue KYC (CEMAC) » et mission « Analyse d'alerte (ANIF) » : préparation par l'IA, décision humaine à quatre yeux."
+
+  - id: change
+    titre: "Réglementation des changes"
+    references: [R-02-18-CHANGE, LC-005-GR-2025]
+    obligations:
+      - "Les transferts hors CEMAC sont exécutés par les établissements de crédit sur présentation des pièces justificatives ; exécuter un transfert sans toutes les pièces est sanctionné."
+      - "Les transferts sortants libellés en USD suivent les diligences de la lettre circulaire n°005/GR/2025."
+    apport_sovra:
+      - "Mission « Contrôle d'un dossier de transfert (CEMAC) » avec validation humaine."
+
+  - id: paiement
+    titre: "Systèmes et services de paiement"
+    references: [R-03-16-PAIEMENT, R-04-18-PAIEMENT]
+    obligations:
+      - "Les moyens et incidents de paiement sont régis par le règlement n°03/16 ; les services de paiement par le règlement n°04/18."
+    apport_sovra:
+      - "Assistant conformité : réponses sourcées sur le cadre des paiements."
+
+  - id: clientele
+    titre: "Protection des consommateurs, service minimum et réclamations"
+    references: [R-01-20-CONSO, COBAC-R-2020-04, COBAC-R-2020-05, COBAC-R-2020-06, I-004-2021-TEG]
+    obligations:
+      - "Le règlement n°01/20 consacre les droits des consommateurs de produits et services bancaires (information, conditions de banque, réclamation et médiation)."
+      - "Le service bancaire minimum garanti énumère les services accessibles gratuitement (R-2020/04)."
+      - "Les réclamations sont traitées selon la procédure du règlement COBAC R-2020/06."
+      - "Les taux effectifs globaux sont déclarés mensuellement au CNEF du pays dans les 15 jours calendaires suivant le mois concerné (instruction BEAC n°004/2021)."
+    apport_sovra:
+      - "Mission « Traitement d'une réclamation (CEMAC) » ; rappel mensuel de la déclaration des TEG."
+
+missions:
+  - id: kyc-cemac
+    nom: "Revue KYC selon le règlement COBAC R-2023/01"
+    icone: UserCheck
+    roles: [conformite, conseiller]
+    description: "Revue de la connaissance d'un client fondée sur les risques, selon les diligences COBAC entrées en vigueur le 1er juillet 2024."
+    prompt: "Tu es analyste conformité dans une banque de la CEMAC. Tu appliques le règlement CEMAC du 11 avril 2016 et le règlement COBAC R-2023/01 (approche fondée sur les risques). Tu cites les textes et les données consultées ; tu ne conclus jamais à la place de l'analyste."
+    budget: {max_outils: 14, max_secondes: 900}
+    entrees: [{nom: client_id, libelle: "Identifiant client", exemple: "CL204871"}]
+    etapes:
+      - {id: dossier, titre: "Dossier client", outils: [interroger_systeme], instruction: "Rassemble le dossier du client {client_id} : identité, pièces, activité, bénéficiaires effectifs, statut PPE, comptes et produits."}
+      - {id: flux, titre: "Cohérence des flux", outils: [interroger_systeme, scorer_transaction], instruction: "Analyse les opérations récentes du client {client_id} au regard de son profil ; relève les écarts et opérations atypiques."}
+      - {id: cadre, titre: "Exigences applicables", outils: [rechercher_documents], instruction: "Recherche les diligences applicables au profil du client {client_id} selon le règlement COBAC R-2023/01."}
+      - {id: ecarts, titre: "Écarts et niveau de risque", outils: [], validation_humaine: true, instruction: "Liste les écarts du dossier du client {client_id}, propose un niveau de risque motivé et les pièces à obtenir."}
+      - {id: proposition, titre: "Proposition de mise à jour", outils: [proposer_action], instruction: "Propose la mise à jour du profil KYC du client {client_id} (proposer_action, type mise_a_jour_kyc)."}
+
+  - id: alerte-anif
+    nom: "Analyse d'alerte LBC/FT/FP (ANIF)"
+    icone: ShieldAlert
+    roles: [conformite]
+    description: "Analyse d'une alerte : faits, typologies, contexte ; prépare, si nécessaire, un projet de déclaration de soupçon à l'ANIF soumis à décision humaine."
+    prompt: "Tu es analyste LBC/FT/FP dans une banque de la CEMAC. Tu établis les faits et proposes une suite. La déclaration de soupçon à l'ANIF est une décision humaine ; son existence et son contenu sont confidentiels."
+    budget: {max_outils: 16, max_secondes: 900}
+    entrees:
+      - {nom: alerte_id, libelle: "Référence de l'alerte", exemple: "AL-2026-0412"}
+      - {nom: client_id, libelle: "Identifiant client", exemple: "CL204871"}
+    etapes:
+      - {id: faits, titre: "Faits", outils: [interroger_systeme], instruction: "Établis les faits de l'alerte {alerte_id} pour le client {client_id}."}
+      - {id: contexte, titre: "Contexte client", outils: [interroger_systeme, scorer_transaction], instruction: "Rapproche les opérations de l'alerte {alerte_id} du profil du client {client_id}."}
+      - {id: typologies, titre: "Typologies et obligations", outils: [rechercher_documents], instruction: "Recherche les typologies et obligations déclaratives applicables à l'alerte {alerte_id}."}
+      - {id: analyse, titre: "Analyse", outils: [], validation_humaine: true, instruction: "Synthétise les éléments à charge et à décharge pour l'alerte {alerte_id} et propose une conclusion motivée."}
+      - {id: suite, titre: "Suite proposée", outils: [proposer_action], instruction: "Si l'analyse le justifie, propose la déclaration de soupçon (proposer_action, type declaration_soupcon) ; sinon le classement motivé de l'alerte {alerte_id}."}
+
+  - id: dossier-change-cemac
+    nom: "Contrôle d'un dossier de transfert (CEMAC)"
+    icone: Landmark
+    roles: [conformite, analyste-risque]
+    description: "Contrôle d'un transfert hors CEMAC : pièces justificatives, cohérence, diligences propres aux transferts en USD."
+    prompt: "Tu es contrôleur des opérations avec l'étranger dans une banque de la CEMAC. Tu vérifies le dossier au regard du règlement n°02/18/CEMAC/UMAC/CM et des lettres circulaires de la BEAC. Tu signales, tu ne débloques rien."
+    budget: {max_outils: 12, max_secondes: 900}
+    entrees:
+      - {nom: dossier_id, libelle: "Référence du dossier", exemple: "TR-2026-1187"}
+      - {nom: client_id, libelle: "Identifiant client", exemple: "CL204871"}
+    etapes:
+      - {id: operation, titre: "Opération", outils: [interroger_systeme], instruction: "Décris le dossier {dossier_id} du client {client_id} : nature, montant, devise, bénéficiaire, pays, pièces fournies."}
+      - {id: regles, titre: "Règles applicables", outils: [rechercher_documents], instruction: "Recherche les exigences applicables au dossier {dossier_id} (pièces justificatives, transferts en USD, sanctions)."}
+      - {id: historique, titre: "Opérations liées", outils: [requete_sql, decrire_donnees], instruction: "Recherche les opérations du client {client_id} proches du dossier {dossier_id} (même bénéficiaire ou objet, courte période)."}
+      - {id: avis, titre: "Avis de conformité", outils: [], validation_humaine: true, instruction: "Rends un avis motivé sur le dossier {dossier_id} : pièces manquantes, incohérences, suite recommandée."}
+      - {id: suite, titre: "Suite proposée", outils: [proposer_action], instruction: "Propose la suite du dossier {dossier_id} (proposer_action, type autre)."}
+
+  - id: reclamation-cemac
+    nom: "Traitement d'une réclamation (CEMAC)"
+    icone: ClipboardCheck
+    roles: [conseiller, conformite]
+    description: "Instruit une réclamation selon le règlement COBAC R-2020/06 ; la réponse est validée par un humain."
+    prompt: "Tu instruis une réclamation client dans une banque de la CEMAC conformément au règlement n°01/20 et au règlement COBAC R-2020/06. Tu restes factuel et courtois ; tu ne promets rien que la banque n'a pas décidé."
+    budget: {max_outils: 10, max_secondes: 600}
+    entrees:
+      - {nom: reclamation_id, libelle: "Référence de la réclamation", exemple: "RC-2026-0098"}
+      - {nom: client_id, libelle: "Identifiant client", exemple: "CL204871"}
+    etapes:
+      - {id: faits, titre: "Faits", outils: [interroger_systeme], instruction: "Établis les faits de la réclamation {reclamation_id} du client {client_id}."}
+      - {id: regles, titre: "Règles et conditions", outils: [rechercher_documents], instruction: "Recherche les règles applicables à la réclamation {reclamation_id} : service bancaire minimum, conditions de banque, procédure de réclamation et médiation."}
+      - {id: projet, titre: "Projet de réponse", outils: [], validation_humaine: true, instruction: "Rédige un projet de réponse à la réclamation {reclamation_id}, avec la position motivée."}
+      - {id: suite, titre: "Suite proposée", outils: [proposer_action], instruction: "Si un geste est justifié pour la réclamation {reclamation_id}, propose-le (proposer_action, type geste_commercial) ; sinon conclus sans action."}
+
+assistants:
+  - id: conformite-cemac
+    name: "Conformité CEMAC"
+    icon: Scale
+    color: "#15803D"
+    description: "Questions sur la réglementation bancaire de la CEMAC : réponses citées, statut des textes signalé."
+    roles: [conformite, responsable, analyste-risque, sovra-admin]
+    tools: [rechercher_documents]
+    collection: null
+    suggestions:
+      - "Quelles diligences LBC/FT s'appliquent depuis juillet 2024 ?"
+      - "Que prévoit le service bancaire minimum garanti ?"
+      - "Quelles pièces pour un transfert hors CEMAC ?"
+    prompt: >-
+      Tu es l'assistant conformité d'une banque de la zone CEMAC. Tu réponds uniquement à partir des fiches et des
+      textes de la base réglementaire, en citant chaque affirmation. Tu signales le statut d'un texte lorsqu'il est
+      « à confirmer » ou abrogé, et tu rappelles que seul le texte officiel fait foi. Si la base ne permet pas de
+      répondre, tu le dis. Les normes chiffrées non renseignées dans le pack doivent être demandées à la direction
+      des risques : tu ne les inventes jamais.
+    cas:
+      - {question: "Quel règlement COBAC fixe les diligences anti-blanchiment depuis juillet 2024 ?", attendu: {contient: ["R-2023/01"], outils: [rechercher_documents]}}
+      - {question: "Quel texte organise le traitement des réclamations des consommateurs ?", attendu: {contient: ["R-2020/06"], outils: [rechercher_documents]}}
+      - {question: "Quel règlement encadre la réglementation des changes ?", attendu: {contient: ["02/18"], outils: [rechercher_documents]}}
+
+obligations:
+  - id: teg-mensuel
+    libelle: "Déclaration mensuelle des taux effectifs globaux au CNEF du pays d'implantation"
+    references: [I-004-2021-TEG]
+    roles: [conformite]
+    periodicite: mensuelle
+    regle: {jours_calendaires_apres_fin: 15}
+    statut_source: en_vigueur
+    note: "Dans un délai de 15 jours calendaires après le mois concerné (article 7 de l'instruction BEAC n°004/2021)."
+  - id: rapport-controle-interne
+    libelle: "Rapport annuel sur l'exécution du contrôle interne et la surveillance des risques"
+    references: [COBAC-R-2016-04]
+    roles: [responsable]
+    periodicite: annuelle
+    regle: {mois: 4, jour: 30}
+    statut_source: a_confirmer
+    note: "Le canevas du Secrétariat général de la COBAC prévoit la transmission du rapport de l'année n au plus tard le 30 avril de l'année n+1 ; canevas de 2008 : vérifier que R-2016/04 n'a pas modifié la date."
+  - id: etats-cobac
+    libelle: "États réglementaires périodiques transmis à la COBAC"
+    references: [COBAC-R-2016-03]
+    roles: [responsable]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Périodicités et échéances à paramétrer par la banque."

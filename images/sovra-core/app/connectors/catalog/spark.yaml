@@ -1,0 +1,37 @@
+# ═══ Profil NEXUS : SPARK (MS Solutions Group) ═══
+# Plateforme de paiement de bout en bout : émission, acquisition, compensation, règlement, fraude.
+nom: SPARK
+editeur: MS Solutions Group
+ressource: monetique
+description: "Plateforme de paiement SPARK : transactions cartes et paiements, compensation, alertes de fraude."
+mode_conseille: rest
+roles: [conformite, analyste-risque, conseiller]
+resilience: {delai_max_s: 20, tentatives: 2, disjoncteur: {echecs: 5, pause_s: 60}, debit_max_par_minute: 300}
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      tls: {verifier: true}
+      authentification:
+        type: A_RENSEIGNER            # selon le contrat MS Solutions : jeton | api_key | basic
+        url_jeton: A_RENSEIGNER
+        client_id: "${env:SPARK_CLIENT_ID}"
+        client_secret: "${env:SPARK_CLIENT_SECRET}"
+    operations:
+      transactions:
+        capacite: carte.transactions
+        parametres: [{nom: carte, obligatoire: true}, {nom: depuis}, {nom: limite, type: entier, defaut: 50}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER, parametres: {A_RENSEIGNER: "{carte}"}}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {transaction_id: A_RENSEIGNER, carte: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER,
+                         devise: A_RENSEIGNER, commercant: A_RENSEIGNER, statut: A_RENSEIGNER}
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/spark}
+    operations:
+      transactions:
+        capacite: carte.transactions
+        motif: A_RENSEIGNER
+        format: {type: A_RENSEIGNER}
+        parametres: [{nom: carte}, {nom: depuis}]
+        filtres: {carte: {parametre: carte, operateur: contient}, date: {parametre: depuis, operateur: depuis}}
+        correspondance: {transaction_id: A_RENSEIGNER, carte: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER}

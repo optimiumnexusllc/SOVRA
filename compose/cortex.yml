@@ -1,0 +1,163 @@
+# ═══ L3 · CORTEX — Moteur LLM souverain (CPU & GPU) ═════════════════════════
+# Un seul point d'accès API compatible OpenAI (cortex-gateway) quel que soit le
+# moteur sous-jacent : vLLM (GPU NVIDIA) ou Ollama (CPU, ou GPU d'appoint).
+# Le choix est fait par 'sovra apply' via les profils compose (cf. sovra.yaml).
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+x-ollama: &ollama
+  <<: *sovra
+  image: ${IMG_OLLAMA}
+  environment:
+    TZ: ${SOVRA_TZ}
+    OLLAMA_KEEP_ALIVE: "-1"
+    # Réglages issus du plan de sobriété (sovra plan) : la mémoire réservée vaut contexte × requêtes parallèles
+    OLLAMA_NUM_PARALLEL: ${CORTEX_OLLAMA_PARALLEL:-4}
+    OLLAMA_MAX_LOADED_MODELS: ${CORTEX_OLLAMA_MAX_MODELS:-2}
+    OLLAMA_CONTEXT_LENGTH: ${CORTEX_MAX_CONTEXT}
+    OLLAMA_FLASH_ATTENTION: "1"
+    OLLAMA_KV_CACHE_TYPE: ${CORTEX_OLLAMA_KV:-f16}     # q8_0 : cache d'attention ≈ moitié de f16
+  volumes:
+    - cortex-ollama:/root/.ollama
+
+x-tei: &tei
+  <<: *sovra
+  environment:
+    TZ: ${SOVRA_TZ}
+    HF_TOKEN: ${HF_TOKEN}
+    HF_HUB_OFFLINE: ${SOVRA_OFFLINE}
+  volumes:
+    - cortex-hf:/data
+
+volumes:
+  cortex-hf: {}
+  cortex-ollama: {}
+
+services:
+  # ── Moteur GPU haute performance ──────────────────────────────────────────
+  cortex-vllm:
+    <<: *sovra
+    profiles: ["cortex-vllm"]
+    image: ${IMG_VLLM}
+    ipc: host
+    environment:
+      TZ: ${SOVRA_TZ}
+      HF_TOKEN: ${HF_TOKEN}
+      HF_HUB_OFFLINE: ${SOVRA_OFFLINE}
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+    command: >
+      --model ${CORTEX_CHAT_MODEL}
+      --served-model-name sovra-chat
+      --max-model-len ${CORTEX_MAX_CONTEXT}
+      --tensor-parallel-size ${CORTEX_TP_SIZE}
+      --gpu-memory-utilization ${CORTEX_GPU_MEM_UTIL}
+      --enable-prefix-caching
+      ${CORTEX_VLLM_EXTRA_ARGS}
+    volumes:
+      - cortex-hf:/root/.cache/huggingface/hub
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 600s
+
+  # ── Moteur CPU (ou GPU modeste) ───────────────────────────────────────────
+  cortex-ollama-cpu:
+    <<: *ollama
+    profiles: ["cortex-ollama-cpu"]
+    networks:
+      sovra: { aliases: [cortex-ollama] }
+
+  cortex-ollama-gpu:
+    <<: *ollama
+    profiles: ["cortex-ollama-gpu"]
+    networks:
+      sovra: { aliases: [cortex-ollama] }
+
+  cortex-ollama-pull:
+    image: ${IMG_OLLAMA}
+    profiles: ["cortex-ollama-cpu", "cortex-ollama-gpu"]
+    restart: "no"
+    networks: [sovra]
+    environment:
+      OLLAMA_HOST: http://cortex-ollama:11434
+      MODEL: ${CORTEX_CHAT_MODEL}
+      RAPIDE: ${CORTEX_RAPIDE_MODEL:-}
+      CANDIDATS: ${CORTEX_CANDIDATS:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 90); do ollama list >/dev/null 2>&1 && break; sleep 2; done
+        for M in $$MODEL $$RAPIDE $$CANDIDATS; do
+          ollama show "$$M" >/dev/null 2>&1 || ollama pull "$$M"
+          echo "CORTEX : modèle $$M prêt"
+        done
+
+  # ── Embeddings & reranking (TEI) ──────────────────────────────────────────
+  cortex-embed-cpu:
+    <<: *tei
+    profiles: ["cortex-embed-cpu"]
+    image: ${IMG_TEI_CPU}
+    command: ["--model-id", "${CORTEX_EMBED_MODEL}", "--max-client-batch-size", "64"]
+    networks:
+      sovra: { aliases: [cortex-embed] }
+
+  cortex-rerank-cpu:
+    <<: *tei
+    profiles: ["cortex-rerank-cpu"]
+    image: ${IMG_TEI_CPU}
+    command: ["--model-id", "${CORTEX_RERANK_MODEL}"]
+    networks:
+      sovra: { aliases: [cortex-rerank] }
+
+  cortex-embed-gpu:
+    <<: *tei
+    profiles: ["cortex-embed-gpu"]
+    image: ${IMG_TEI_GPU}
+    command: ["--model-id", "${CORTEX_EMBED_MODEL}", "--max-client-batch-size", "128"]
+    networks:
+      sovra: { aliases: [cortex-embed] }
+
+  cortex-rerank-gpu:
+    <<: *tei
+    profiles: ["cortex-rerank-gpu"]
+    image: ${IMG_TEI_GPU}
+    command: ["--model-id", "${CORTEX_RERANK_MODEL}"]
+    networks:
+      sovra: { aliases: [cortex-rerank] }
+
+  # ── Passerelle unifiée : quotas, clés, routage, garde-fous, traçabilité ───
+  cortex-gateway:
+    <<: *sovra
+    image: ${IMG_LITELLM}
+    depends_on:
+      bastion-postgres: { condition: service_healthy }
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "4"]
+    environment:
+      TZ: ${SOVRA_TZ}
+      DATABASE_URL: postgresql://sovra:${POSTGRES_PASSWORD}@bastion-postgres:5432/litellm
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+      CORE_API_KEY: ${CORE_API_KEY}
+      UI_USERNAME: sovra
+      UI_PASSWORD: ${SOVRA_ADMIN_PASSWORD}
+      STORE_MODEL_IN_DB: "False"
+      LITELLM_TELEMETRY: "False"
+      LITELLM_LOG: INFO
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      LANGFUSE_HOST: http://prism-langfuse:3000
+      PRESIDIO_ANALYZER_API_BASE: http://aegis-presidio-analyzer:3000
+      PRESIDIO_ANONYMIZER_API_BASE: http://aegis-presidio-anonymizer:3000
+    volumes:
+      - ./generated/cortex/litellm.yaml:/app/config.yaml:ro
+      - ./templates/aegis/presidio-recognizers.json:/app/presidio-recognizers.json:ro
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.llm.rule: Host(`llm.${SOVRA_DOMAIN}`)
+      traefik.http.routers.llm.entrypoints: websecure
+      traefik.http.services.llm.loadbalancer.server.port: "4000"

@@ -1,0 +1,83 @@
+# ═══ SOVRA CORE — cerveau applicatif et console ═════════════════════════════
+# Orchestration IA (CODEX : RAG hybride · MANDATE : assistants à outils et décisions
+# quatre yeux · AUGUR : scoring explicable · PRISM : supervision) + console web.
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+services:
+  sovra-core:
+    <<: *sovra
+    image: ${IMG_SOVRA_CORE}
+    build:
+      context: ./images/sovra-core
+    depends_on:
+      bastion-postgres: { condition: service_healthy }
+    environment:
+      TZ: ${SOVRA_TZ}
+      SOVRA_VERSION: ${SOVRA_VERSION}
+      SOVRA_BRAND: ${SOVRA_BRAND}
+      SOVRA_ORG: ${SOVRA_ORG}
+      SOVRA_DOMAIN: ${SOVRA_DOMAIN}
+      SOVRA_LAYERS: ${SOVRA_LAYERS}
+      DATABASE_URL: postgresql://sovra:${POSTGRES_PASSWORD}@bastion-postgres:5432/sovra
+      LLM_BASE_URL: http://cortex-gateway:4000/v1
+      LLM_API_KEY: ${LITELLM_KEY_CORE}
+      VAULT_ADDR: http://aegis-vault:8200
+      CORE_VAULT_TOKEN: ${CORE_VAULT_TOKEN:-}
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY}
+      AUDIT_TRUSTED_KEYS: ${AUDIT_TRUSTED_KEYS:-}
+      CONVERSATIONS_RETENTION_DAYS: ${CONVERSATIONS_RETENTION_DAYS:-90}
+      GAPS_RETENTION_DAYS: ${GAPS_RETENTION_DAYS:-180}
+      INJECTION_JUDGE: ${INJECTION_JUDGE:-tous}
+      VERIFY_JUDGE: ${VERIFY_JUDGE:-citations}
+      AUDIT_SEAL_FILE: /audit-sceaux/sceaux.jsonl
+      CHAT_MODEL: sovra-chat
+      EMBED_MODEL: ${EMBED_MODEL:-BAAI/bge-m3}
+      SLO_OBJECTIFS: ${SLO_OBJECTIFS:-}
+      NOTIF_CONFIG: ${NOTIF_CONFIG:-}
+      MCP_SERVEURS: ${MCP_SERVEURS:-}
+      ORIGINAUX_STOCKAGE: ${ORIGINAUX_STOCKAGE:-base}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://bastion-s3:8333}
+      S3_BUCKET: ${S3_BUCKET:-codex}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      EMBED_URL: http://cortex-embed:80/v1
+      RERANK_URL: http://cortex-rerank:80
+      QDRANT_URL: http://codex-qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+      DOCLING_URL: http://codex-docling:5001
+      PROMETHEUS_URL: http://prism-prometheus:9090
+      TRINO_URL: http://ledger-trino:8080
+      AUGUR_REGISTRY_URL: ${AUGUR_REGISTRY_URL}
+      AUGUR_REFRESH_S: ${AUGUR_REFRESH_S}
+      AUTH_MODE: ${CORE_AUTH_MODE}
+      OIDC_ISSUER: https://auth.${SOVRA_DOMAIN}/realms/${SOVRA_REALM}
+      OIDC_INTERNAL_BASE: http://aegis-keycloak:8080/realms/${SOVRA_REALM}
+      OIDC_CLIENT_ID: console
+      ANNUAIRE_CLIENT_SECRET: ${OIDC_ANNUAIRE_SECRET:-}
+      CORE_API_KEY: ${CORE_API_KEY}
+      SESSION_SECRET: ${CORE_SESSION_SECRET}
+      SOVRA_ADMIN_PASSWORD: ${SOVRA_ADMIN_PASSWORD}
+      RAG_MULTIQUERY: ${CORE_RAG_MULTIQUERY}
+      CORTEX_CONCURRENCE: ${CORTEX_CONCURRENCE:-8}   # requêtes simultanées au modèle (file à priorités au-delà)
+      CORTEX_RERANK: ${CORTEX_RERANK:-1}
+      CODEX_DOCLING: ${CODEX_DOCLING:-1}
+      SOBRIETE_CACHE: ${SOBRIETE_CACHE:-}
+      CLES_SOURCE: ${CLES_SOURCE:-fichiers}            # clés des filiales : fichiers | openbao (Transit)
+      CLES_EXIGEES: ${CLES_EXIGEES:-0}                 # sans clé : écriture refusée plutôt qu'en clair
+      FEDERATION_CA: /run/secrets/sovra-filiales/federation-ca.crt   # AC du réseau du groupe (instances nationales)
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@bastion-valkey:6379/3   # file et cache communs aux processus
+      PLATFORM_FILE: /config/platform.json
+    volumes:
+      - ./generated/core/platform.json:/config/platform.json:ro
+      - ${AUDIT_SEALS_DIR}:/audit-sceaux               # copie des sceaux du journal d'audit, HORS base
+      - ./generated/secrets/filiales:/run/secrets/sovra-filiales:ro   # une clé par filiale (groupe), jamais en base
+      - ./packs-banque:/config/packs:ro                 # packs réglementaires de la banque (zones hors UMOA/CEMAC)
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.console.rule: Host(`${SOVRA_DOMAIN}`)
+      traefik.http.routers.console.entrypoints: websecure
+      traefik.http.services.console.loadbalancer.server.port: "8080"

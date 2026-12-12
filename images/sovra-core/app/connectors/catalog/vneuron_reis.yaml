@@ -1,0 +1,42 @@
+# ═══ Profil NEXUS : VNEURON Reis RCS (LCB-FT / KYC) ═══
+# Reis Risk & Compliance Suite : KYC, filtrage (sanctions / PPE), surveillance des transactions, cas.
+# SOVRA lit les alertes et peut interroger le filtrage ; la décision reste dans Reis et chez l'analyste.
+nom: VNEURON Reis RCS
+editeur: Vneuron Risk & Compliance
+ressource: lcbft
+description: "Alertes de surveillance des transactions, profils de risque KYC et filtrage sanctions/PPE."
+mode_conseille: rest
+roles: [conformite]
+resilience: {delai_max_s: 20, tentatives: 2, debit_max_par_minute: 120}
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      tls: {verifier: true}
+      authentification: {type: A_RENSEIGNER, cle: "${env:VNEURON_API_KEY}", entete: A_RENSEIGNER}
+    operations:
+      alertes:
+        capacite: lcbft.alertes
+        parametres: [{nom: client_id, obligatoire: true}, {nom: statut}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {alerte_id: A_RENSEIGNER, client_id: A_RENSEIGNER, date: A_RENSEIGNER, type: A_RENSEIGNER,
+                         score: A_RENSEIGNER, statut: A_RENSEIGNER, regle: A_RENSEIGNER}
+      filtrage:
+        capacite: lcbft.filtrage
+        parametres: [{nom: nom, obligatoire: true}]
+        requete_http: {methode: POST, chemin: A_RENSEIGNER, corps_json: {A_RENSEIGNER: "{nom}"}}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {nom: A_RENSEIGNER, liste: A_RENSEIGNER, score: A_RENSEIGNER, reference: A_RENSEIGNER}
+  sql:
+    # Alternative : lecture d'une réplique / vue de reporting de la base Reis.
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:VNEURON_DB_USER}", mot_de_passe: "${env:VNEURON_DB_PASSWORD}"}
+    operations:
+      alertes:
+        capacite: lcbft.alertes
+        parametres: [{nom: client_id, obligatoire: true}, {nom: statut}]
+        requete: >-
+          SELECT A_RENSEIGNER AS alerte_id, A_RENSEIGNER AS client_id, A_RENSEIGNER AS date, A_RENSEIGNER AS type,
+          A_RENSEIGNER AS score, A_RENSEIGNER AS statut FROM A_RENSEIGNER
+          WHERE A_RENSEIGNER = :client_id AND (:statut IS NULL OR A_RENSEIGNER = :statut)

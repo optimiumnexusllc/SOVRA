@@ -1,0 +1,21 @@
+# ═══ Profil NEXUS : reporting réglementaire ═══
+# Inventaire des états produits par la banque (BCEAO, BEAC/COBAC, CBN…) dans le répertoire de dépôt,
+# pour contrôle et suivi par les assistants. Lecture seule ; la télédéclaration reste hors SOVRA.
+nom: Reporting réglementaire
+editeur: Outil de reporting de la banque
+ressource: reporting
+description: "États réglementaires produits (fichiers) : présence, période, horodatage."
+mode_conseille: fichiers
+roles: [conformite, analyste-risque]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/reporting_reglementaire, recursif: true}
+    operations:
+      etats:
+        capacite: reporting.etats
+        motif: "*"
+        format: {type: liste}
+        fichiers_max: 200
+        parametres: [{nom: etat}]
+        filtres: {fichier: {parametre: etat, operateur: contient}}
+        correspondance: {fichier: fichier, date: modifie_le, taille: taille}

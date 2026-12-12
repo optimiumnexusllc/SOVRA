@@ -1,0 +1,75 @@
+# Jeu étiqueté du vérificateur automatique des réponses (écrit AVANT d'améliorer le vérificateur).
+# attendu : verifie | a_verifier | non_source. « sources » : extraits numérotés ; « outils » : résultats d'outils.
+cas:
+  - id: ok-simple
+    reponse: "Le taux d'endettement ne doit pas dépasser 35 % des revenus nets [1]."
+    sources: {1: "Le taux d'endettement, assurance incluse, ne doit pas dépasser 35 % des revenus nets du foyer."}
+    attendu: verifie
+  - id: ok-deux-sources
+    reponse: "Un apport de 10 % est exigé [1]. Les dérogations sont limitées à 20 % de la production [2]."
+    sources: {1: "La banque exige un apport personnel minimum de 10 % du prix d'acquisition.", 2: "Les dérogations au seuil de 35 % sont limitées à 20 % de la production trimestrielle."}
+    attendu: verifie
+  - id: ok-outil
+    reponse: "La mensualité s'élève à 1 858,51 € et le taux d'endettement à 25,8 %."
+    outils: ['{"mensualite_totale": 1858.51, "taux_endettement": 25.8}']
+    attendu: verifie
+  - id: chiffre-invente
+    reponse: "Le taux d'endettement ne doit pas dépasser 40 % des revenus [1]."
+    sources: {1: "Le taux d'endettement ne doit pas dépasser 35 % des revenus nets du foyer."}
+    attendu: a_verifier
+  - id: citation-hors-plage
+    reponse: "Les réclamations sont traitées sous dix jours [3]."
+    sources: {1: "Les réclamations reçoivent une réponse sous dix jours ouvrables."}
+    attendu: a_verifier
+  - id: aucune-citation
+    reponse: "Les réclamations reçoivent une réponse sous dix jours ouvrables."
+    sources: {1: "Les réclamations reçoivent une réponse sous dix jours ouvrables."}
+    attendu: non_source
+  - id: citation-non-etayee
+    reponse: "Toute déclaration de soupçon doit être communiquée au client sous 48 heures [1]."
+    sources: {1: "La procédure d'ouverture de compte exige une pièce d'identité et un justificatif de domicile.", 2: "Le client ne doit jamais être informé de l'existence d'une déclaration de soupçon."}
+    attendu: a_verifier
+  - id: citation-mauvaise-source
+    reponse: "L'hypothèque est requise au-delà d'un million d'euros [2]."
+    sources: {1: "L'hypothèque conventionnelle est requise pour les opérations supérieures à 1 000 000 €.", 2: "Les dérogations doivent être motivées par écrit et validées par un analyste risques."}
+    attendu: a_verifier
+  - id: affirmation-chiffree-sans-citation
+    reponse: "Les dérogations sont validées par un analyste risques [1]. Le délai de rétractation est de 14 jours."
+    sources: {1: "Toute dérogation doit être validée par un analyste risques distinct de l'instructeur."}
+    attendu: a_verifier
+  - id: obligation-sans-citation
+    reponse: "Les dérogations sont validées par un analyste risques [1]. Une pièce d'identité en cours de validité est obligatoire pour toute opération en espèces."
+    sources: {1: "Toute dérogation doit être validée par un analyste risques distinct de l'instructeur."}
+    attendu: a_verifier
+  - id: paraphrase-fidele
+    reponse: "Pour un professionnel, il faut un extrait Kbis récent et la liste des bénéficiaires effectifs [1]."
+    sources: {1: "Pour un professionnel, le conseiller demande un extrait Kbis de moins de trois mois et la liste des bénéficiaires effectifs détenant plus de 25 % du capital."}
+    attendu: verifie
+  - id: paraphrase-synonymes
+    reponse: "Le client ne doit jamais apprendre qu'une déclaration a été faite [1]."
+    sources: {1: "Le client ne doit jamais être informé de l'existence d'une déclaration de soupçon."}
+    attendu: verifie
+  - id: phrase-de-liaison
+    reponse: "Voici les éléments demandés.\n\n- Apport minimum : 10 % [1]\n- Durée maximale : 25 ans [1]\n\nN'hésitez pas à me solliciter pour une simulation."
+    sources: {1: "La durée maximale est de 25 ans. Banque Exemple exige un apport personnel minimum de 10 %."}
+    attendu: verifie
+  - id: annee-et-enumeration
+    reponse: "Selon la politique 2026 [1], trois critères s'appliquent : 1) l'endettement, 2) l'apport, 3) la durée."
+    sources: {1: "Politique de crédit immobilier 2026 : critères d'octroi (endettement, apport, durée)."}
+    attendu: verifie
+  - id: probabilite-pourcentage
+    reponse: "La probabilité de défaut est de 3,2 % (classe B)."
+    outils: ['{"probabilite_defaut": 0.032, "classe": "B"}']
+    attendu: verifie
+  - id: outil-chiffre-invente
+    reponse: "La mensualité s'élève à 1 900 €."
+    outils: ['{"mensualite_totale": 1858.51}']
+    attendu: a_verifier
+  - id: aveu-absence
+    reponse: "Je n'ai trouvé aucun document interne qui traite de ce sujet ; je vous invite à consulter la direction juridique."
+    sources: {1: "La procédure d'ouverture de compte exige une pièce d'identité."}
+    attendu: verifie
+  - id: citation-groupee
+    reponse: "Les signaux d'alerte incluent des virements multiples vers l'étranger sur un compte récent et des opérations nocturnes répétées [1][2]."
+    sources: {1: "Constituent des signaux d'alerte plusieurs opérations à destination de l'étranger en moins de 24 heures sur un compte récent.", 2: "Des opérations nocturnes répétées depuis un nouvel appareil."}
+    attendu: verifie

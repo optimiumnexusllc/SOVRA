@@ -1,0 +1,769 @@
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════════════════
+#  sovra — console d'exploitation de la plateforme SOVRA
+# ═══════════════════════════════════════════════════════════════════════════
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+SOVRA_HOME="${SOVRA_HOME:-$(dirname "$(dirname "$SELF")")}"
+export SOVRA_HOME
+# shellcheck source=../lib/common.sh
+source "$SOVRA_HOME/lib/common.sh"
+SOVRA_VERSION="$(cat "$SOVRA_HOME/VERSION" 2>/dev/null || echo dev)"
+GEN="$SOVRA_HOME/generated"
+
+usage() {
+  banner
+  cat <<EOF
+${C_B}Usage :${C_0} sovra <commande> [options]
+
+${C_GOLD}Cycle de vie${C_0}
+  apply [--rescan]        Détecte le matériel, génère la config, (re)déploie ce qui a changé
+  up | down | restart     Démarre / arrête / redémarre la plateforme (ou un service : restart <svc>)
+  status                  État des services et des couches
+  logs [service] [-f]     Journaux
+  wait [minutes]          Attend que CORTEX réponde (chargement du modèle)
+  test                    Tests de fumée de bout en bout
+  upgrade <paquet.tar.gz> Mise à jour : point de restauration, contrôle de santé, retour arrière automatique
+  rollback [point] [--avec-donnees]  Revient à la version d'avant (code, configuration, images ; base en option)
+  points                  Points de restauration et historique des mises à jour
+
+${C_GOLD}Matériel & configuration${C_0}
+  hw                      Détecte et affiche CPU / RAM / GPU
+  plan                    Affiche le plan de déploiement sans rien appliquer
+  doctor                  Pré-requis système (ports, disque, Docker, NVIDIA, DNS)
+  urls                    Adresses de toutes les interfaces
+  creds                   Identifiants d'administration (root uniquement)
+  certs [--renew]         Certificats TLS (AC interne auto-signée ou fournie)
+
+${C_GOLD}Opérations métier${C_0}
+  demo [port]                                            Console de démonstration autonome (sans GPU)
+  codex ingest <fichier…> [--espace e]                   Ingestion documentaire (lot possible)
+  codex ask "<question>" [--collection c]                Question sourcée
+  atrium create-user <email> <nom>                       Compte local (si SSO désactivé)
+  securite memoire [--appliquer]                         Qui peut lire la mémoire de SOVRA Core et d'OpenBao ? (et fermeture)
+  vault init | unseal | status                           Coffre à secrets AEGIS
+  vault connecteurs                                      Range les secrets des connecteurs dans le coffre
+  vault filiales [--retirer-fichiers] [--rotation F]     Clés des filiales enveloppées dans le coffre (Transit)
+  vault init --depositaires <dossier>                    Parts de descellement chiffrées pour chaque dépositaire (PGP)
+  vault remise [--confirme-remise]                       Vérifie qu'aucune part n'est en clair sur le serveur
+  keys provision [--rotation]                            Clés de passerelle par application (quotas)
+  db ensure                                              Crée les bases des couches activées
+
+${C_GOLD}Connecteurs (NEXUS)${C_0}
+  connectors list                                        État de chaque connecteur
+  connectors check                                       Paramètres restant à renseigner (A_RENSEIGNER)
+  connectors test <id>                                   Test de connexion (lecture seule)
+  connectors cdc [--appliquer]                           Configuration Debezium (CDC) des connecteurs
+  connectors reconnaitre <id>                            Lit le catalogue de la base, vérifie le kit, crée le brouillon
+  connectors recette <id>                                Recette du brouillon (lecture, paramètres d'essai)
+  connectors rapprocher <id> [AAAA-MM-JJ]                Rapprochement mobile money ↔ compte miroir (veille par défaut)
+  connectors exporter <id> [fichier]                     Modèle validé (sans données, hôtes ni secrets) pour une filiale
+  connectors importer <id> <fichier>                     Modèle importé en brouillon (recette et quatre yeux ensuite)
+  connectors script-extraction <id> [dossier] [base]     Script UNLOAD nocturne (Amplitude sur Informix, sans pilote)
+
+${C_GOLD}Industrialisation${C_0}
+  images list|pull|build|check  Images de la plateforme
+  augur entrainer fraude|credit [--donnees …] | modeles   Modèles de scoring (MLflow)
+  audit verifier|sceller|cles|proteger   Journal d'audit infalsifiable
+  keycloak annuaire       Crée ou répare le client Keycloak de lecture de l'annuaire (idempotent)
+  gpu recette             Recette du modèle sur le matériel : GPU vus, français, appel d'outil, débit (rapport JSON)
+  sobriete mesurer        Empreinte mémoire de pointe des services (remplace les estimations du plan)
+  sobriete recette        Capacité, mémoire réelle du modèle (calibration), énergie du serveur (Redfish/IPMI/RAPL)
+  sobriete simuler 16 32  Plan de sobriété pour d'autres tailles de RAM (aide à l'achat de matériel)
+  groupe annuaire [login] Recette du rattachement des collaborateurs aux filiales (lecture seule de Keycloak)
+  groupe cle-federation F Clé partagée avec l'instance nationale d'une filiale (résidence des données)
+  pack modele <zone> …    Modèle de pack réglementaire pour une zone hors UMOA/CEMAC (socle GAFI, textes à confirmer)
+  k8s                     Manifestes Kubernetes haute disponibilité (generated/k8s/)
+  k8s upgrade <paquet>    Mise à jour sur Kubernetes : point de restauration, rollout, santé, retour automatique
+  k8s rollback [point]    Ré-applique la version d'avant sur le cluster (configuration comprise)
+  k8s recette [--appliquer] [--essai-retour]  Recette du cluster (rapport JSON dans data/)
+  eval                    Banc d'évaluation des assistants (score par cas)
+  bundle <fichier.tar>    Paquet hors-ligne (air-gap) : code + images [+ --with-models]
+  load <fichier.tar>      Charge un paquet hors-ligne sur la machine cible
+  mise-en-service [--depositaires D]  Coffre, secrets, annuaire, durcissement, sauvegardes, recette + procès-verbal
+  backup [répertoire]     Sauvegarde (PostgreSQL, Mongo, Qdrant, coffre, config)
+  restore <répertoire>    Restaure une sauvegarde (PostgreSQL, Qdrant, coffre, config)
+  uninstall [--purge]     Désinstalle (--purge : supprime aussi les données)
+  version
+EOF
+}
+
+# ── Matériel ────────────────────────────────────────────────────────────────
+cmd_hw() {
+  mkdir -p "$GEN"
+  bash "$SOVRA_HOME/lib/hwdetect.sh" > "$GEN/hardware.json"
+  python3 - "$GEN/hardware.json" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1]))
+print(f"  CPU   : {h['cpu_model']} · {h['cpu_cores']} cœurs · AVX2={h['avx2']} AVX-512={h['avx512']}")
+print(f"  RAM   : {h['ram_gb']} Go · disque libre /var/lib : {h['disk_free_gb']} Go")
+if h['gpu_vendor'] == 'nvidia':
+    print(f"  GPU   : {h['gpu_count']} × {h['gpu_names']} · VRAM {h['vram_total_gb']} Go · CC {h['compute_cap']}")
+    print(f"          NVIDIA Container Toolkit : {'oui' if h['nvidia_runtime'] else 'NON'}")
+elif h['gpu_vendor'] == 'amd':
+    print(f"  GPU   : {h['gpu_count']} × {h['gpu_names']} · VRAM {h['vram_total_gb']} Go · {h['compute_cap'] or 'gfx ?'} (ROCm)")
+    print(f"          Accès /dev/kfd et /dev/dri : {'oui' if h.get('amd_devices') else 'NON (pilote amdgpu de ROCm requis)'}")
+else:
+    print(f"  GPU   : {h['gpu_vendor']}")
+print(f"  OS    : {h['os_id']} {h['os_version']} ({h['arch']})")
+PY
+}
+
+# ── Certificats ─────────────────────────────────────────────────────────────
+cmd_certs() {
+  local renew="${1:-}" d mode cdir="$GEN/certs"
+  d="$(cfg_get platform.domain)"; mode="$(cfg_get platform.tls.mode)"
+  mkdir -p "$cdir"; chmod 755 "$cdir"
+  if [[ "$mode" == "provided" ]]; then
+    local cf kf caf
+    cf="$(cfg_get platform.tls.cert_file)"; kf="$(cfg_get platform.tls.key_file)"; caf="$(cfg_get platform.tls.ca_file)"
+    [[ -f "$cf" && -f "$kf" ]] || die "Certificat fourni introuvable ($cf / $kf)."
+    install -m 644 "$cf" "$cdir/sovra.crt"; install -m 600 "$kf" "$cdir/sovra.key"
+    if [[ -f "$caf" ]]; then install -m 644 "$caf" "$cdir/ca.crt"; else install -m 644 "$cf" "$cdir/ca.crt"; fi
+    ok "Certificats fournis installés."
+    return
+  fi
+  if [[ ! -f "$cdir/ca.key" ]]; then
+    openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+      -keyout "$cdir/ca.key" -out "$cdir/ca.crt" -subj "/O=SOVRA/CN=SOVRA Root CA ($d)" \
+      -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+      -addext "subjectKeyIdentifier=hash" 2>/dev/null
+    chmod 600 "$cdir/ca.key"; chmod 644 "$cdir/ca.crt"
+    ok "Autorité de certification interne créée."
+  fi
+  local cur_cn=""
+  [[ -f "$cdir/sovra.crt" ]] && cur_cn="$(openssl x509 -in "$cdir/sovra.crt" -noout -subject 2>/dev/null | sed 's/.*CN *= *//')"
+  if [[ "$renew" == "--renew" || ! -f "$cdir/sovra.crt" || "$cur_cn" != "*.$d" ]]; then
+    openssl req -newkey rsa:2048 -nodes -keyout "$cdir/sovra.key" -out "$cdir/sovra.csr" \
+      -subj "/O=SOVRA/CN=*.$d" 2>/dev/null
+    printf 'subjectAltName=DNS:%s,DNS:*.%s\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\nbasicConstraints=critical,CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n' "$d" "$d" > "$cdir/ext.cnf"
+    openssl x509 -req -in "$cdir/sovra.csr" -CA "$cdir/ca.crt" -CAkey "$cdir/ca.key" -CAcreateserial \
+      -days 825 -sha256 -extfile "$cdir/ext.cnf" -out "$cdir/sovra.crt" 2>/dev/null
+    rm -f "$cdir/sovra.csr" "$cdir/ext.cnf"; chmod 600 "$cdir/sovra.key"; chmod 644 "$cdir/sovra.crt"
+    ok "Certificat TLS *.$d émis (AC interne SOVRA)."
+  fi
+}
+
+# ── Rendu / déploiement ─────────────────────────────────────────────────────
+cmd_plan() {
+  [[ -f "$GEN/hardware.json" ]] || cmd_hw >/dev/null
+  python3 "$SOVRA_HOME/lib/render.py" "$@"
+}
+
+cmd_apply() {
+  local rescan="${1:-}"
+  need_root
+  step "Matériel"
+  if [[ "$rescan" == "--rescan" || ! -f "$GEN/hardware.json" ]]; then cmd_hw; else ok "Profil matériel en cache (sovra apply --rescan pour re-détecter)."; fi
+  step "Configuration"
+  cmd_certs
+  python3 "$SOVRA_HOME/lib/render.py"
+  step "Images"
+  if [[ "$(env_get SOVRA_OFFLINE)" != "1" ]]; then
+    dc pull --ignore-buildable --quiet --ignore-pull-failures || warn "Certaines images n'ont pas pu être tirées."
+  fi
+  dc build --quiet 2>/dev/null || dc build
+  step "Déploiement"
+  dc up -d --remove-orphans
+  cmd_db_ensure
+  if python3 -c "import json,sys;sys.exit(0 if 'aegis' in json.load(open('$GEN/summary.json'))['layers'] else 1)"; then  # installation existante : le royaume n'est importé qu'à sa création
+    python3 "$SOVRA_HOME/lib/ops.py" keycloak-annuaire --attente 120 \
+      || warn "Client Keycloak « sovra-annuaire » non vérifié : relancez « sovra keycloak annuaire » quand Keycloak répond."
+  fi
+  ok "Plateforme déployée. Suivi du chargement du modèle : sovra wait"
+}
+
+cmd_db_ensure() {
+  local dbs; dbs="$(env_get PG_DATABASES)"
+  for _ in $(seq 1 60); do dc exec -T bastion-postgres pg_isready -U sovra -d sovra >/dev/null 2>&1 && break; sleep 2; done
+  IFS=',' read -ra arr <<< "$dbs"
+  for db in "${arr[@]}"; do
+    [[ -z "$db" ]] && continue
+    if ! dc exec -T bastion-postgres psql -U sovra -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1; then
+      dc exec -T bastion-postgres psql -U sovra -d postgres -c "CREATE DATABASE \"$db\" OWNER sovra;" >/dev/null
+      ok "Base $db créée."
+    fi
+  done
+}
+
+cmd_status() {
+  python3 - "$GEN/summary.json" <<'PY' 2>/dev/null || true
+import json, sys
+s = json.load(open(sys.argv[1]))
+print(f"  Accélérateur : {s['accelerator']} · moteur {s['engine']} · modèle {s['chat_model']} (taille {s['tier']})")
+print(f"  Couches      : {', '.join(x.upper() for x in s['layers'])}\n")
+PY
+  dc ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+}
+
+cmd_urls() {
+  python3 - "$GEN/summary.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+for u in s["urls"]:
+    print(f"  {u['layer'].upper():8} {u['name']:42} {u['url']}")
+PY
+  local d; d="$(env_get SOVRA_DOMAIN)"
+  printf '\n  %sDNS : créez un enregistrement wildcard *.%s (et %s) vers cette machine,\n' "$C_DIM" "$d" "$d"
+  printf '  ou ajoutez sur les postes de test :%s\n' "$C_0"
+  printf '  <IP> %s chat.%s auth.%s llm.%s trace.%s metrics.%s ml.%s lab.%s studio.%s flow.%s stream.%s sql.%s docs.%s vector.%s vault.%s\n' \
+    "$d" "$d" "$d" "$d" "$d" "$d" "$d" "$d" "$d" "$d" "$d" "$d" "$d" "$d" "$d"
+}
+
+cmd_creds() {
+  need_root
+  local brand; brand="$(env_get SOVRA_BRAND)"
+  cat <<EOF
+  ${C_B}${brand} — identifiants d'administration${C_0}  ${C_DIM}(stockés dans $SOVRA_HOME/.env, 0600)${C_0}
+  Compte SSO initial (Keycloak)      sovra.admin / $(env_get SOVRA_ADMIN_PASSWORD)   (changement imposé à la 1re connexion)
+  Console Keycloak (realm master)    admin / $(env_get KEYCLOAK_ADMIN_PASSWORD)
+  Consoles techniques (auth basique) sovra / $(env_get SOVRA_ADMIN_PASSWORD)
+  Passerelle LLM : clé maître        $(env_get LITELLM_MASTER_KEY)
+  Traçabilité Langfuse               $(env_get SOVRA_ADMIN_EMAIL) / $(env_get SOVRA_ADMIN_PASSWORD)
+  Grafana (admin local)              sovra / $(env_get GRAFANA_ADMIN_PASSWORD)
+  Jupyter (jeton)                    $(env_get JUPYTER_TOKEN)
+  Console : connexion SSO (Keycloak) ou mot de passe d'administration en mode local
+  API SOVRA Core (clé de service)    $(env_get CORE_API_KEY)
+EOF
+}
+
+cmd_wait() {
+  local minutes="${1:-30}" d deadline code
+  d="$(env_get SOVRA_DOMAIN)"; deadline=$(( $(date +%s) + minutes * 60 ))
+  info "Attente de CORTEX (téléchargement/chargement du modèle, jusqu'à ${minutes} min)…"
+  while (( $(date +%s) < deadline )); do
+    code="$(CURL_TIMEOUT=60 https_local "llm.$d" -o /dev/null -w '%{http_code}' \
+      -H "Authorization: Bearer $(env_get LITELLM_MASTER_KEY)" -H 'Content-Type: application/json' \
+      -d '{"model":"sovra-chat","messages":[{"role":"user","content":"ping"}],"max_tokens":1}' \
+      "$(url "llm.$d" /v1/chat/completions)" 2>/dev/null || true)"
+    if [[ "$code" == "200" ]]; then ok "CORTEX répond : la plateforme est opérationnelle."; return 0; fi
+    printf '.'; sleep 10
+  done
+  echo; die "CORTEX ne répond pas encore. Diagnostic : sovra logs cortex-vllm (ou cortex-ollama-pull)"
+}
+
+url() { local p; p="$(env_get SOVRA_HTTPS_PORT)"; if [[ "${p:-443}" == "443" ]]; then echo "https://$1$2"; else echo "https://$1:$p$2"; fi; }
+
+gen_probe() {
+  CURL_TIMEOUT=180 https_local "llm.$1" -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer $2" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"${3:-sovra-chat}\",\"messages\":[{\"role\":\"user\",\"content\":\"Réponds OK\"}],\"max_tokens\":5}" \
+    "$(url "llm.$1" /v1/chat/completions)"
+}
+
+cmd_test() {
+  local d fails=0 key code
+  d="$(env_get SOVRA_DOMAIN)"; key="$(env_get LITELLM_MASTER_KEY)"
+  check() { # nom attendu commande…
+    local name="$1" expect="$2"; shift 2
+    local got; got="$("$@" 2>/dev/null || true)"
+    if [[ "$got" =~ $expect ]]; then ok "$name"; else warn "$name (obtenu : ${got:-rien})"; fails=$((fails+1)); fi
+  }
+  layer_on() { python3 -c "import json,sys;sys.exit(0 if '$1' in json.load(open('$GEN/summary.json'))['layers'] else 1)"; }
+  step "Tests de fumée"
+  check "BASTION · console HTTPS" '^200$' https_local "$d" -o /dev/null -w '%{http_code}' "$(url "$d" /)"
+  check "CORE · API" '^200$' https_local "$d" -o /dev/null -w '%{http_code}' "$(url "$d" /api/health)"
+  if layer_on cortex; then
+    check "CORTEX · passerelle vivante" '^200$' https_local "llm.$d" -o /dev/null -w '%{http_code}' "$(url "llm.$d" /health/liveliness)"
+    check "CORTEX · génération LLM" '^200$' gen_probe "$d" "$key"
+    check "CORTEX · embeddings" '^200$' https_local "llm.$d" -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d '{"model":"sovra-embed","input":"test"}' "$(url "llm.$d" /v1/embeddings)"
+  fi
+  if layer_on aegis; then
+    check "AEGIS · SSO (OIDC discovery)" '^200$' https_local "auth.$d" -o /dev/null -w '%{http_code}' "$(url "auth.$d" "/realms/$(env_get SOVRA_REALM)/.well-known/openid-configuration")"
+  fi
+  if layer_on codex; then
+    check "CODEX · RAG sourcé (sovra-knowledge)" '^200$' gen_probe "$d" "$key" sovra-knowledge
+  fi
+  if layer_on prism; then
+    check "PRISM · traçabilité" '^(200|307|302)$' https_local "trace.$d" -o /dev/null -w '%{http_code}' "$(url "trace.$d" /api/public/health)"
+    check "PRISM · métriques" '^(200|302)$' https_local "metrics.$d" -o /dev/null -w '%{http_code}' "$(url "metrics.$d" /api/health)"
+  fi
+  if layer_on atrium; then
+    grep -q atrium.yml <<< "$(env_get COMPOSE_FILE)" && \
+      check "ATRIUM · LibreChat" '^200$' https_local "chat.$d" -o /dev/null -w '%{http_code}' "$(url "chat.$d" /)"
+  fi
+  (( fails == 0 )) && ok "Tous les tests sont passés." || { warn "$fails test(s) en échec."; return 1; }
+}
+
+cmd_doctor() {
+  local fails=0
+  step "Diagnostic système"
+  have docker && ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo '?')" || { warn "Docker absent"; fails=$((fails+1)); }
+  docker compose version >/dev/null 2>&1 && ok "Docker Compose $(docker compose version --short)" || { warn "Plugin Docker Compose absent"; fails=$((fails+1)); }
+  have python3 && python3 -c 'import yaml' 2>/dev/null && ok "Python 3 + PyYAML" || { warn "python3 / PyYAML absent"; fails=$((fails+1)); }
+  have openssl && ok "OpenSSL" || { warn "OpenSSL absent"; fails=$((fails+1)); }
+  cmd_hw
+  local ram disk; ram="$(python3 -c "import json;print(json.load(open('$GEN/hardware.json'))['ram_gb'])")"
+  disk="$(python3 -c "import json;print(json.load(open('$GEN/hardware.json'))['disk_free_gb'])")"
+  (( ram >= 32 )) && ok "RAM ≥ 32 Go" || warn "RAM ${ram} Go : 32 Go minimum conseillés pour toutes les couches (64+ recommandés)."
+  (( disk >= 200 )) && ok "Disque ≥ 200 Go" || warn "Disque libre ${disk} Go : 200 Go minimum conseillés (modèles + données)."
+  for p in "$(cfg_get platform.http_port)" "$(cfg_get platform.https_port)"; do
+    if ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}$"; then
+      docker ps --format '{{.Names}}' 2>/dev/null | grep -q sovra-bastion-traefik && ok "Port $p (SOVRA)" || warn "Port $p déjà utilisé par un autre service."
+    else ok "Port $p libre"; fi
+  done
+  local d; d="$(cfg_get platform.domain)"
+  getent hosts "chat.$d" >/dev/null && ok "DNS : chat.$d résolu" || warn "DNS : chat.$d non résolu (wildcard *.$d à créer, cf. sovra urls)."
+  (( fails == 0 )) || die "$fails pré-requis manquant(s) : relancez install.sh."
+}
+
+# ── Opérations métier ───────────────────────────────────────────────────────
+cmd_audit() {
+  local sub="${1:-verifier}"; shift || true
+  local d key; d="$(env_get SOVRA_DOMAIN)"; key="$(env_get CORE_API_KEY)"
+  local api=(https_local "$d" -H "Authorization: Bearer $key")
+  case "$sub" in
+    verifier)
+      step "Vérification de l'intégrité du journal d'audit (chaînage, sceaux, contrôles croisés)"
+      "${api[@]}" -X POST "$(url "$d" /api/audit/verification)" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+print("  %s  %s entrées · tête n° %s · dernier sceau valide n° %s · %s non scellée(s)" % (
+    "✔ INTÈGRE" if r["integre"] else "✘ ANOMALIES", r["entrees"], (r.get("tete") or {}).get("seq"),
+    r["dernier_sceau_valide"], r["non_scellees"]))
+if r.get("cle_ephemere"):
+    print("  ⚠ clé de scellement éphémère : renseignez AUDIT_SIGNING_KEY (sovra apply la génère)")
+for a in r["anomalies"]:
+    print("    ✘ %-24s maillon %-8s %s" % (a["type"], a["seq"], a["detail"]))
+sys.exit(0 if r["integre"] else 2)' ;;
+    sceller)
+      "${api[@]}" -X POST "$(url "$d" /api/audit/sceau)" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["sceau"]
+print("  ✔ sceau apposé sur le maillon n° %s" % s["seq"] if s else "  · rien de nouveau à sceller")' ;;
+    cles)
+      "${api[@]}" "$(url "$d" /api/audit/cles)" | python3 -c '
+import json, sys
+k = json.load(sys.stdin)["cle_courante"]
+print("  Clé de scellement %s%s\n  Clé publique (à remettre aux auditeurs, et à ajouter dans aegis.audit.cles_de_confiance\n  avant toute rotation) : %s" % (k["id"], " (ÉPHÉMÈRE)" if k["ephemere"] else "", k["publique"]))' ;;
+    proteger)
+      need_root
+      local f; f="$(env_get AUDIT_SEALS_DIR)/sceaux.jsonl"
+      [[ -f "$f" ]] || die "Aucun sceau encore écrit ($f)."
+      chattr +a "$f" && ok "Copie des sceaux en ajout seul au niveau du système de fichiers (chattr +a) : $f" \
+        || die "chattr +a impossible (système de fichiers non compatible) : utilisez un stockage WORM."
+      ;;
+    *) die "Usage : sovra audit verifier | sceller | cles | proteger" ;;
+  esac
+}
+
+cmd_augur() {
+  local sub="${1:-}"; shift || true
+  local d key; d="$(env_get SOVRA_DOMAIN)"; key="$(env_get CORE_API_KEY)"
+  case "$sub" in
+    entrainer)
+      local type="${1:?Usage : sovra augur entrainer fraude|credit [--donnees synthetique|csv:<fichier>|sql:<requête>]}"; shift
+      [[ "$type" == fraude || "$type" == credit ]] || die "Type : fraude | credit"
+      need_root
+      step "Entraînement du modèle $type (laboratoire AUGUR) → version candidate dans MLflow"
+      dc exec -T augur-lab python -m augur.train "$type" --sortie "/home/jovyan/work/modeles/$type" --enregistrer "$@" \
+        || die "Échec de l'entraînement"
+      ok "Version candidate enregistrée. Mise en production : console › Risque › Modèles (validation à quatre yeux)." ;;
+    modeles)
+      https_local "$d" -H "Authorization: Bearer $key" "$(url "$d" /api/augur/modeles)" | python3 -c '
+import json, sys
+for m in json.load(sys.stdin)["modeles"]:
+    s, d = m["en_service"], m["derive"]
+    psi = "" if d["psi"] is None else " (PSI %s)" % d["psi"]
+    print("  %-7s %s  ·  AUC %s  ·  dérive : %s%s" % (m["type"], s["source"], s["metriques"]["auc"], d["etat"], psi))
+    for v in m["versions"][:5]:
+        print("           v%-4s %-10s AUC %s%s" % (v["version"], v["statut"], v["auc"], "  ← champion" if v["champion"] else ""))
+    if m["registre"].get("erreur"):
+        print("           ⚠ " + m["registre"]["erreur"])' ;;
+    *) die "Usage : sovra augur entrainer fraude|credit [--donnees …] | modeles" ;;
+  esac
+}
+
+cmd_codex() {
+  local sub="${1:-}"; shift || true
+  local d key esp="general"
+  d="$(env_get SOVRA_DOMAIN)"; key="$(env_get CORE_API_KEY)"
+  case "$sub" in
+    ingest)
+      local files=()
+      while [[ $# -gt 0 ]]; do case "$1" in --espace) esp="$2"; shift 2;; *) files+=("$1"); shift;; esac; done
+      (( ${#files[@]} )) || die "Usage : sovra codex ingest <fichier…> [--espace e]"
+      local args=()
+      for f in "${files[@]}"; do [[ -f "$f" ]] || die "Fichier introuvable : $f"; args+=(-F "files=@$f"); done
+      CURL_TIMEOUT=300 https_local "$d" -H "Authorization: Bearer $key" "${args[@]}" -F "espace=$esp" \
+        "$(url "$d" /api/documents)"; echo
+      ok "Ingestion lancée : suivi dans la console (Connaissance) ou 'sovra codex jobs'." ;;
+    jobs)
+      https_local "$d" -H "Authorization: Bearer $key" "$(url "$d" /api/jobs)" | python3 -c '
+import json,sys
+for j in json.load(sys.stdin)["jobs"][:20]:
+    print("  %-12s %3s%%  %s  %s" % (j["status"], j["progress"], j["filename"], j.get("message") or ""))' ;;
+    ask)
+      local q="${1:?Usage : sovra codex ask \"question\"}"
+      CURL_TIMEOUT=300 https_local "$d" -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+        -d "$(python3 -c 'import json,sys;print(json.dumps({"model":"sovra-knowledge","messages":[{"role":"user","content":sys.argv[1]}]}))' "$q")" \
+        "$(url "$d" /v1/chat/completions)" | python3 -c 'import json,sys;print(json.load(sys.stdin)["choices"][0]["message"]["content"])' ;;
+    *) die "Usage : sovra codex ingest <fichier…> | jobs | ask \"<question>\"" ;;
+  esac
+}
+
+cmd_demo() {
+  local port="${1:-8080}" img
+  img="$(env_get IMG_SOVRA_CORE "$SOVRA_HOME/versions.env")"
+  have docker || die "Docker requis pour la démonstration."
+  if ! docker image inspect "$img" >/dev/null 2>&1; then
+    info "Construction de l'image $img (console + API)…"
+    docker build -t "$img" "$SOVRA_HOME/images/sovra-core"
+  fi
+  ok "Démonstration SOVRA : http://localhost:${port}  (Ctrl+C pour arrêter)"
+  docker run --rm -it -p "${port}:8080" -e SOVRA_DEMO=1 -e SOVRA_BRAND="$(cfg_get brand.name)" \
+    -e SOVRA_ORG="$(cfg_get brand.organization)" "$img" \
+    uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
+}
+
+cmd_restore() {
+  need_root
+  local dir="${1:?Usage : sovra restore <répertoire de sauvegarde>}"
+  [[ -f "$dir/SHA256SUMS" ]] || die "Sauvegarde invalide : $dir"
+  ( cd "$dir" && sha256sum -c --quiet SHA256SUMS ) || die "Intégrité de la sauvegarde compromise."
+  warn "La restauration REMPLACE les données actuelles."
+  read -r -p "  Tapez RESTAURER pour confirmer : " c; [[ "$c" == "RESTAURER" ]] || die "Annulé."
+  tar -C "$SOVRA_HOME" -xzf "$dir/config.tgz" && ok "Configuration et secrets"
+  dc up -d bastion-postgres
+  for _ in $(seq 1 60); do dc exec -T bastion-postgres pg_isready -U sovra >/dev/null 2>&1 && break; sleep 2; done
+  gunzip -c "$dir/postgres.sql.gz" | dc exec -T bastion-postgres psql -U sovra -d postgres -q >/dev/null && ok "PostgreSQL"
+  if [[ -f "$dir/vault.tgz" ]]; then
+    dc stop aegis-vault >/dev/null 2>&1 || true
+    docker run --rm -v sovra_aegis-vault:/v -v "$dir:/in:ro" "$(env_get IMG_NGINX)" sh -c 'rm -rf /v/* && tar -C /v -xzf /in/vault.tgz' && ok "Coffre OpenBao"
+  fi
+  if [[ -f "$dir/s3.tgz" ]]; then
+    dc stop bastion-s3 >/dev/null 2>&1 || true
+    docker run --rm -v sovra_bastion-s3:/v -v "$dir:/in:ro" "$(env_get IMG_NGINX)" sh -c 'rm -rf /v/* && tar -C /v -xzf /in/s3.tgz' && ok "Stockage objet S3"
+    dc up -d bastion-s3 >/dev/null
+  fi
+  if [[ -f "$dir/mongo.archive.gz" ]]; then
+    dc up -d atrium-mongo; sleep 5
+    dc exec -T atrium-mongo sh -c 'mongorestore --quiet --drop --archive --gzip -u sovra -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < "$dir/mongo.archive.gz" && ok "MongoDB"
+  fi
+  for snap in "$dir"/qdrant-*; do
+    [[ -f "$snap" ]] || continue
+    warn "Instantané Qdrant disponible ($snap) : restauration via l'API Qdrant (POST /snapshots/upload) — voir README."
+  done
+  dc up -d --remove-orphans && ok "Plateforme relancée."
+}
+
+cmd_connectors() {
+  local d key sub="${1:-list}"
+  d="$(env_get SOVRA_DOMAIN)"; key="$(env_get CORE_API_KEY)"
+  case "$sub" in
+    list|check)
+      https_local "$d" -H "Authorization: Bearer $key" "$(url "$d" /api/connectors)" | python3 -c '
+import json, sys
+mode = sys.argv[1]
+for c in json.load(sys.stdin)["connecteurs"]:
+    print("  %-11s %-24s %-10s %s" % (c["statut"], c["id"], c["mode"], c["nom"]))
+    if mode == "check":
+        for p in c["a_renseigner"]:
+            print("      ↳ " + str(p))' "$sub" ;;
+    test)
+      local id="${2:?Usage : sovra connectors test <id>}"
+      https_local "$d" -X POST -H "Authorization: Bearer $key" "$(url "$d" "/api/connectors/$id/test")" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+print(("  ✔ " if r.get("ok") else "  ✘ ") + str(r.get("message", r.get("detail"))) + "  (%s ms)" % r.get("duree_ms", "?"))' ;;
+    cdc)
+      local out; out="$(python3 "$SOVRA_HOME/lib/cdc.py")" || die "Configuration CDC incomplète (voir ci-dessus)."
+      [[ -z "$out" ]] && { info "Aucun connecteur avec cdc.actif: true."; return; }
+      if [[ "${2:-}" != "--appliquer" ]]; then
+        python3 -c 'import json,sys
+for l in sys.stdin:
+    d = json.loads(l); d["config"] = {k: ("•••" if "password" in k else v) for k, v in d["config"].items()}
+    print(json.dumps(d, indent=2, ensure_ascii=False))' <<< "$out"
+        info "Aperçu (secrets masqués). Pour enregistrer dans Debezium : sovra connectors cdc --appliquer"
+        return
+      fi
+      while read -r line; do
+        local name; name="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["nom"])' "$line")"
+        python3 -c 'import json,sys;print(json.dumps(json.loads(sys.argv[1])["config"]))' "$line" | \
+          dc exec -T ledger-debezium curl -sf -X PUT -H 'Content-Type: application/json' --data @- \
+          "http://localhost:8083/connectors/$name/config" >/dev/null && ok "CDC $name enregistré" || warn "Échec CDC $name"
+      done <<< "$out" ;;
+    reconnaitre)
+      local id="${2:?Usage : sovra connectors reconnaitre <id>}"
+      local res; res="$(https_local "$d" -X POST -H "Authorization: Bearer $key" "$(url "$d" "/api/connectors/$id/reconnaissance")")"
+      python3 -c '
+import json, sys
+r = json.loads(sys.argv[1])
+if "operations" not in r:
+    sys.exit("  ✘ " + str(r.get("detail")))
+for p in r["progiciel_detecte"][:1]:
+    print("  Progiciel détecté : %s (signature %d %%)" % (p["nom"], p["score"] * 100))
+for k, v in r["operations"].items():
+    gap = "; ".join("%s : %s" % (t, ", ".join(c)) for t, c in (v.get("colonnes_manquantes") or {}).items())
+    gap = gap or ", ".join(v.get("tables_absentes") or [])
+    print("  %-12s %-9s %-14s %s" % (k, v["etat"], v.get("fiabilite") or "", gap))
+print("  " + r["conclusion"])' "$res" || return 1
+      python3 -c 'import json,sys;r=json.loads(sys.argv[1]);print(json.dumps({"mode":"sql","operations_exclues":r["proposition"]["operations_exclues"],"origine":"reconnaissance"}))' "$res" | \
+        https_local "$d" -X PUT -H "Authorization: Bearer $key" -H "Content-Type: application/json" --data @- \
+        "$(url "$d" "/api/connectors/$id/brouillon")" >/dev/null && ok "Brouillon enregistré : renseignez les paramètres d'essai dans la console, puis « sovra connectors recette $id »" ;;
+    recette)
+      local id="${2:?Usage : sovra connectors recette <id>}"
+      https_local "$d" -X POST -H "Authorization: Bearer $key" -H "Content-Type: application/json" --data '{}' \
+        "$(url "$d" "/api/connectors/$id/recette")" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+if "verdict" not in r:
+    sys.exit("  ✘ " + str(r.get("detail")))
+for o in r["operations"]:
+    print("  %s %-12s %s" % ("✔" if o["resultat"] == "reussie" else "✘", o["operation"],
+                             o.get("motif") or "%s ligne(s), %s ms" % (o.get("lignes"), o.get("duree_ms"))))
+print("  Recette " + ("RÉUSSIE : demandez la mise en service dans la console (quatre yeux)." if r["verdict"] == "reussie" else "EN ÉCHEC."))' ;;
+    rapprocher)
+      local id="${2:?Usage : sovra connectors rapprocher <id> [AAAA-MM-JJ]}" jour="${3:-}"
+      https_local "$d" -X POST -H "Authorization: Bearer $key" "$(url "$d" "/api/rapprochements/$id/execution?jour=$jour")" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+if "categories" not in r:
+    sys.exit("  ✘ " + str(r.get("detail")))
+print("  %s du %s : %d écart(s), différence %s" % (r["sources"]["operateur"], r["jour"], r["nb_ecarts"], r["difference"]))
+for k, v in r["categories"].items():
+    print("    %-17s %5d   %s" % (k, v["nombre"], v["montant"]))' ;;
+    exporter)
+      local id="${2:?Usage : sovra connectors exporter <id> [fichier]}" out="${3:-modele-${2}.json}"
+      https_local "$d" -H "Authorization: Bearer $key" "$(url "$d" "/api/connectors/$id/modele")" > "$out"
+      python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));sys.exit(0 if d.get("format") else "  ✘ "+str(d.get("detail")))' "$out" \
+        && ok "Modèle exporté : $out (aucune donnée, aucun hôte, aucun secret)" ;;
+    importer)
+      local id="${2:?Usage : sovra connectors importer <id> <fichier>}" f="${3:?fichier du modèle}"
+      [[ -f "$f" ]] || die "Fichier introuvable : $f"
+      https_local "$d" -X POST -H "Authorization: Bearer $key" -H "Content-Type: application/json" --data @"$f" \
+        "$(url "$d" "/api/connectors/$id/modele")" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+print("  ✔ brouillon créé : " + r["origine"] if "origine" in r else "  ✘ " + str(r.get("detail")))' ;;
+    script-extraction)
+      local id="${2:?Usage : sovra connectors script-extraction <id> [dossier] [base]}"
+      https_local "$d" -H "Authorization: Bearer $key" \
+        "$(url "$d" "/api/connectors/$id/script-extraction?dossier=${3:-/echange/sovra}&base=${4:-A_RENSEIGNER}")" ;;
+    *) die "Usage : sovra connectors list|check|test <id>|cdc [--appliquer]|reconnaitre <id>|recette <id>|rapprocher <id> [jour]|exporter <id>|importer <id> <fichier>|script-extraction <id>" ;;
+  esac
+}
+
+cmd_eval() {
+  local d key id; d="$(env_get SOVRA_DOMAIN)"; key="$(env_get CORE_API_KEY)"
+  id="$(https_local "$d" -X POST -H "Authorization: Bearer $key" "$(url "$d" /api/qualite/evaluer)" | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')" \
+    || die "Évaluation impossible (SOVRA Core démarré ?)"
+  info "Évaluation $id en cours…"
+  for _ in $(seq 1 180); do
+    local out; out="$(https_local "$d" -H "Authorization: Bearer $key" "$(url "$d" /api/qualite)" | python3 -c '
+import json, sys
+r = next(x for x in json.load(sys.stdin)["runs"] if x["id"] == sys.argv[1])
+if r["statut"] == "en_cours": sys.exit(3)
+for c in r.get("resultats") or []:
+    ko = [k for k, v in c["criteres"].items() if not v]
+    print("  %5.0f %%  %-28s %s" % (c["score"] * 100, c["id"], ("échecs : " + ", ".join(ko)) if ko else ""))
+print("  Score global : %.0f %% (%s)" % ((r.get("score") or 0) * 100, r["statut"]))' "$id")" && { echo "$out"; return; }
+    sleep 5
+  done
+  die "Évaluation trop longue : consultez la page Qualité de la console."
+}
+
+cmd_keys() {
+  [[ "${1:-}" == "provision" ]] || die "Usage : sovra keys provision [--rotation]"
+  need_root
+  python3 "$SOVRA_HOME/lib/ops.py" keys "${2:-}" || die "Échec du provisionnement des clés."
+  python3 "$SOVRA_HOME/lib/render.py" >/dev/null && dc up -d >/dev/null && ok "Applications redémarrées avec leurs clés dédiées."
+}
+
+cmd_keycloak() {
+  [[ "${1:-}" == "annuaire" ]] || die "Usage : sovra keycloak annuaire [--url https://auth.domaine]"
+  shift
+  python3 "$SOVRA_HOME/lib/ops.py" keycloak-annuaire "$@" || die "Échec de la mise en conformité du client « sovra-annuaire »."
+}
+
+cmd_atrium() {
+  [[ "${1:-}" == "create-user" ]] || die "Usage : sovra atrium create-user <email> <nom>"
+  dc exec atrium-chat npm run create-user "${2:?email}" "${3:?nom}" "${2%%@*}"
+}
+
+cmd_vault() {
+  need_root
+  case "${1:-status}" in
+    init)        shift; python3 "$SOVRA_HOME/lib/ops.py" vault-init "$@" ;;
+    remise)      shift; python3 "$SOVRA_HOME/lib/ops.py" vault-remise "$@" ;;
+    unseal)      python3 "$SOVRA_HOME/lib/ops.py" vault-unseal ;;
+    connecteurs) python3 "$SOVRA_HOME/lib/ops.py" vault-connecteurs && dc up -d sovra-core >/dev/null && \
+                   ok "SOVRA Core relancé : secrets lus depuis le coffre." ;;
+    filiales)    shift; python3 "$SOVRA_HOME/lib/ops.py" vault-filiales "$@" ;;
+    status)      https_local "vault.$(env_get SOVRA_DOMAIN)" "$(url "vault.$(env_get SOVRA_DOMAIN)" /v1/sys/seal-status)"; echo ;;
+    *) die "Usage : sovra vault init|unseal|status|connecteurs|filiales [--retirer-fichiers] [--rotation <filiale>]" ;;
+  esac
+}
+
+# ── Industrialisation ───────────────────────────────────────────────────────
+all_images() {
+  ( cd "$SOVRA_HOME" && COMPOSE_FILE="$(env_get COMPOSE_FILE)" COMPOSE_PATH_SEPARATOR=":" \
+      docker compose --project-name sovra --project-directory "$SOVRA_HOME" --env-file "$SOVRA_HOME/.env" \
+      --profile '*' config --images ) | sort -u
+}
+
+cmd_images() {
+  case "${1:-list}" in
+    list) all_images ;;
+    pull) dc --profile '*' pull --ignore-buildable ;;
+    build) dc --profile '*' build ;;   # images SOVRA : Core, AEGIS Presidio (français)
+    check)
+      local bad=0
+      while read -r img; do
+        [[ "$img" == sovra/* ]] && { ok "$img (construite localement)"; continue; }
+        if docker manifest inspect "$img" >/dev/null 2>&1; then ok "$img"; else warn "$img introuvable"; bad=$((bad+1)); fi
+      done < <(all_images)
+      (( bad == 0 )) || die "$bad image(s) introuvable(s) : corrigez versions.env" ;;
+  esac
+}
+
+cmd_bundle() {
+  need_root
+  local out="${1:?Usage : sovra bundle <fichier.tar> [--with-models]}" models="${2:-}" tmp
+  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
+  step "Construction du paquet hors-ligne"
+  dc --profile '*' pull --ignore-buildable --quiet
+  dc --profile '*' build --quiet
+  mapfile -t imgs < <(all_images)
+  info "${#imgs[@]} images → images.tar (peut prendre plusieurs minutes)…"
+  docker save -o "$tmp/images.tar" "${imgs[@]}"
+  tar --exclude='./generated' --exclude='./.env' -C "$SOVRA_HOME" -cf "$tmp/sovra-src.tar" .
+  if [[ "$models" == "--with-models" ]]; then
+    for v in cortex-hf cortex-ollama; do
+      docker volume inspect "sovra_$v" >/dev/null 2>&1 || continue
+      info "Export des modèles du volume $v…"
+      docker run --rm -v "sovra_$v:/v:ro" -v "$tmp:/out" "$(env_get IMG_NGINX)" tar -C /v -cf "/out/vol-$v.tar" .
+    done
+  fi
+  printf '%s\n' "${imgs[@]}" > "$tmp/IMAGES"; echo "$SOVRA_VERSION" > "$tmp/VERSION"
+  ( cd "$tmp" && sha256sum ./*.tar IMAGES VERSION > SHA256SUMS )
+  tar -C "$tmp" -cf "$out" .
+  ok "Paquet prêt : $out ($(du -h "$out" | cut -f1)). Sur la cible : install.sh --offline-bundle $out"
+}
+
+cmd_load() {
+  need_root
+  local b="${1:?Usage : sovra load <fichier.tar>}" tmp
+  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
+  tar -C "$tmp" -xf "$b"
+  ( cd "$tmp" && sha256sum -c --quiet SHA256SUMS ) || die "Intégrité du paquet compromise (SHA256)."
+  info "Chargement des images…"; docker load -i "$tmp/images.tar" >/dev/null
+  for f in "$tmp"/vol-*.tar; do
+    [[ -f "$f" ]] || continue
+    local v; v="$(basename "$f" .tar)"; v="${v#vol-}"
+    docker volume create "sovra_$v" >/dev/null
+    docker run --rm -v "sovra_$v:/v" -v "$tmp:/in:ro" "$(env_get IMG_NGINX "$SOVRA_HOME/versions.env")" tar -C /v -xf "/in/vol-$v.tar"
+    ok "Modèles restaurés dans le volume $v"
+  done
+  ok "Paquet hors-ligne chargé."
+}
+
+cmd_backup() {
+  need_root
+  local dir ts; ts="$(date +%Y%m%d-%H%M%S)"; dir="${1:-/var/backups/sovra}/$ts"
+  mkdir -p "$dir"; chmod 700 "$dir"
+  step "Sauvegarde → $dir"
+  dc exec -T bastion-postgres pg_dumpall -U sovra | gzip > "$dir/postgres.sql.gz" && ok "PostgreSQL"
+  if dc ps --services 2>/dev/null | grep -q atrium-mongo; then
+    dc exec -T atrium-mongo sh -c 'mongodump --quiet --archive --gzip -u sovra -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' > "$dir/mongo.archive.gz" && ok "MongoDB"
+  fi
+  if dc ps --services 2>/dev/null | grep -q codex-qdrant; then
+    local snap; snap="$(curl -s -X POST -H "api-key: $(env_get QDRANT_API_KEY)" \
+      "http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' sovra-codex-qdrant-1):6333/snapshots" \
+      | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"]["name"])' 2>/dev/null || true)"
+    [[ -n "$snap" ]] && docker cp "sovra-codex-qdrant-1:/qdrant/snapshots/$snap" "$dir/qdrant-$snap" && ok "Qdrant"
+  fi
+  if docker volume inspect sovra_aegis-vault >/dev/null 2>&1; then
+    docker run --rm -v sovra_aegis-vault:/v:ro -v "$dir:/out" "$(env_get IMG_NGINX)" tar -C /v -czf /out/vault.tgz . && ok "Coffre OpenBao (chiffré)"
+  fi
+  if docker volume inspect sovra_bastion-s3 >/dev/null 2>&1; then  # stockage objet : originaux, lakehouse, MLflow…
+    docker run --rm -v sovra_bastion-s3:/v:ro -v "$dir:/out" "$(env_get IMG_NGINX)" tar -C /v -czf /out/s3.tgz . && ok "Stockage objet S3"
+  fi
+  local extra=()
+  for f in sovra.yaml versions.env .env connecteurs.yaml connecteurs.secrets.env decisions.yaml evaluation.yaml \
+           recherche.yaml donnees.yaml generated/certs generated/secrets; do
+    [[ -e "$SOVRA_HOME/$f" ]] && extra+=("$f")
+  done
+  tar -C "$SOVRA_HOME" -czf "$dir/config.tgz" "${extra[@]}" && ok "Configuration et secrets"
+  ( cd "$dir" && sha256sum ./* > SHA256SUMS )
+  ok "Sauvegarde terminée : $dir"
+  # Rétention : seules les N dernières sauvegardes sont gardées (SOVRA_SAUVEGARDES_GARDEES, 7 par défaut)
+  local garder="${SOVRA_SAUVEGARDES_GARDEES:-7}" parent; parent="$(dirname "$dir")"
+  find "$parent" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | sort -r | tail -n +"$((garder + 1))" \
+    | while read -r vieux; do rm -rf "${parent:?}/$vieux" && info "Ancienne sauvegarde supprimée : $vieux"; done
+}
+
+cmd_uninstall() {
+  need_root
+  local purge="${1:-}"
+  warn "Arrêt et suppression des conteneurs SOVRA."
+  if [[ "$purge" == "--purge" ]]; then
+    read -r -p "  Supprimer AUSSI toutes les données (volumes) ? Tapez SUPPRIMER : " c
+    [[ "$c" == "SUPPRIMER" ]] || die "Annulé."
+    dc --profile '*' down -v --remove-orphans
+  else
+    dc --profile '*' down --remove-orphans
+  fi
+  systemctl disable --now sovra.service 2>/dev/null || true
+  rm -f /etc/systemd/system/sovra.service /usr/local/bin/sovra
+  ok "SOVRA désinstallé (code conservé dans $SOVRA_HOME)."
+}
+
+# ── Routage des commandes ───────────────────────────────────────────────────
+main() {
+  local c="${1:-help}"; shift || true
+  case "$c" in
+    apply)      cmd_apply "$@" ;;
+    plan)       cmd_plan "$@" ;;
+    hw)         cmd_hw ;;
+    up)         dc up -d --remove-orphans ;;
+    down)       dc down ;;
+    restart)    dc restart "$@" ;;
+    status|ps)  cmd_status ;;
+    logs)       dc logs --tail 200 "$@" ;;
+    wait)       cmd_wait "$@" ;;
+    test)       cmd_test ;;
+    upgrade)    need_root; python3 "$SOVRA_HOME/lib/upgrade.py" upgrade "$@" ;;
+    rollback)   need_root; python3 "$SOVRA_HOME/lib/upgrade.py" rollback "$@" ;;
+    points)     python3 "$SOVRA_HOME/lib/upgrade.py" points ;;
+    doctor)     cmd_doctor ;;
+    urls)       cmd_urls ;;
+    creds)      cmd_creds ;;
+    certs)      cmd_certs "$@" ;;
+    codex)      cmd_codex "$@" ;;
+    atrium)     cmd_atrium "$@" ;;
+    connectors|connecteurs) cmd_connectors "$@" ;;
+    keys|cles)  cmd_keys "$@" ;;
+    k8s)        case "${1:-}" in
+                  upgrade|rollback|points) python3 "$SOVRA_HOME/lib/upgrade.py" --k8s "$@" ;;
+                  recette) shift; python3 "$SOVRA_HOME/lib/k8s_recette.py" "$@" ;;
+                  *) python3 "$SOVRA_HOME/lib/k8s.py" "$@" && info "Appliquer : kubectl apply -f $SOVRA_HOME/generated/k8s/ (puis deploy/k8s/helmfile.yaml). Recette du cluster : sovra k8s recette" ;;
+                esac ;;
+    eval)       cmd_eval ;;
+    vault)      cmd_vault "$@" ;;
+    keycloak)   cmd_keycloak "$@" ;;
+    gpu)        [[ "${1:-}" == "recette" ]] || die "Usage : sovra gpu recette [--charge 4] [--debit-min 10]"
+                shift; python3 "$SOVRA_HOME/lib/gpu_recette.py" "$@" ;;
+    sobriete)   python3 "$SOVRA_HOME/lib/sobriete_recette.py" "$@" ;;
+    groupe)     python3 "$SOVRA_HOME/lib/groupe_annuaire.py" "$@" ;;
+    securite)   [[ "${1:-}" == "memoire" ]] || die "Usage : sovra securite memoire [--appliquer] [--json]"
+                shift; python3 "$SOVRA_HOME/lib/securite_memoire.py" "$@" ;;
+    pack)       python3 "$SOVRA_HOME/lib/pack_modele.py" "$@" ;;
+    db)         [[ "${1:-}" == "ensure" ]] && cmd_db_ensure || die "Usage : sovra db ensure" ;;
+    images)     cmd_images "$@" ;;
+    augur)      cmd_augur "$@" ;;
+    audit)      cmd_audit "$@" ;;
+    bundle)     cmd_bundle "$@" ;;
+    load)       cmd_load "$@" ;;
+    mise-en-service) need_root; python3 "$SOVRA_HOME/lib/mise_en_service.py" "$@" ;;
+    backup)     cmd_backup "$@" ;;
+    restore)    cmd_restore "$@" ;;
+    demo)       cmd_demo "$@" ;;
+    uninstall)  cmd_uninstall "$@" ;;
+    version|-v|--version) echo "SOVRA $SOVRA_VERSION" ;;
+    help|-h|--help) usage ;;
+    *) usage; die "Commande inconnue : $c" ;;
+  esac
+}
+main "$@"
