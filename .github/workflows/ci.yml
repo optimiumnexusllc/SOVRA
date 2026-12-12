@@ -74,6 +74,32 @@ jobs:
             https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
       - run: python -m pytest -q images/aegis-presidio/tests
 
+  rendu-demarrage:
+    name: Démarrage à la marque — rendu réel (GRUB dans QEMU, Plymouth sur écran virtuel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q pyyaml pillow
+      - name: Marque d'exemple appliquée au serveur (update-grub réel)
+        run: |
+          python3 lib/marque.py importer deploy/marque-exemple/marque.yaml
+          sudo env "PATH=$PATH" SOVRA_HOME="$PWD" python3 lib/marque.py appliquer
+          grep 'GRUB_DISTRIBUTOR="HORIZON IA"' /etc/default/grub.d/90-sovra-marque.cfg
+          sudo grep -m1 "HORIZON IA" /boot/grub/grub.cfg
+      - name: Rendu et contrôle à l'écran
+        run: sudo env "PATH=$PATH" deploy/ci/rendu_demarrage.sh rendu-demarrage "#18B69B"
+      - name: Retour à l'état d'origine
+        run: |
+          sudo env "PATH=$PATH" SOVRA_HOME="$PWD" python3 lib/marque.py restaurer
+          test ! -e /etc/default/grub.d/90-sovra-marque.cfg
+          ! sudo grep -q "HORIZON IA" /boot/grub/grub.cfg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rendu-demarrage, path: rendu-demarrage/, retention-days: 30 }
+
   rendu:
     name: Rendu CPU/GPU et validation Compose
     runs-on: ubuntu-24.04

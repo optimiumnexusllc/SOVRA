@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/main/bootstr
   | sudo bash -s -- --domain ia.banque.local --yes
 ```
 
-L'amorçage télécharge la dernière publication, **vérifie son empreinte SHA-256** (installation refusée en cas d'écart), l'extrait dans `/opt/sovra-src/<version>` et lance l'installeur. Options de l'amorçage : `--version X.Y.Z`, `--paquet FICHIER` (paquet déjà téléchargé), `--telecharger-seulement`. Toutes les autres options sont transmises à l'installeur.
+Chaque version est publiée automatiquement sur GitHub dès que le fichier `VERSION` change sur `main` : paquet, `SHA256SUMS`, attestation de provenance, image SOVRA Core. L'amorçage télécharge la dernière publication, **vérifie son empreinte SHA-256** (installation refusée en cas d'écart), l'extrait dans `/opt/sovra-src/<version>` et lance l'installeur. Options de l'amorçage : `--version X.Y.Z`, `--paquet FICHIER` (paquet déjà téléchargé), `--telecharger-seulement`. Toutes les autres options sont transmises à l'installeur.
 
 Depuis une copie du dépôt ou un paquet extrait :
 

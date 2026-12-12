@@ -6,7 +6,7 @@ from pathlib import Path
 E = os.environ.get
 
 DEMO = E("SOVRA_DEMO", "0") == "1"
-VERSION = E("SOVRA_VERSION", "3.25.0")
+VERSION = E("SOVRA_VERSION", "3.26.0")
 
 BRAND = E("SOVRA_BRAND", "SOVRA")
 ORG = E("SOVRA_ORG", "Banque Exemple")

@@ -92,9 +92,20 @@ Gabarits disponibles dans les textes : `{nom}`, `{nom_court}`, `{organisation}`,
 - **Idempotence** : relancer l'application ne réécrit rien si la marque n'a pas changé.
 - **Distributions** : Debian et Ubuntu (`/boot/grub`, `update-grub`, `update-motd.d`), RHEL, Rocky et Alma (`/boot/grub2`, `grub2-mkconfig`, accueil par `profile.d`). Plymouth est appliqué s'il est installé ; sinon, c'est signalé.
 
+## Vérifié à chaque modification
+
+L'intégration continue applique la marque d'exemple à une vraie machine Ubuntu (`update-grub` réel), puis **dessine réellement** le démarrage, sans écran physique :
+
+- **GRUB** : le thème et les entrées de menu générées sont gravés dans une image amorçable que le vrai GRUB affiche dans une machine virtuelle QEMU ; l'écran est capturé.
+- **Plymouth** : le démon de démarrage affiche le thème sur un écran X virtuel (moteur de rendu x11 de Plymouth) ; l'écran est capturé.
+
+Chaque capture doit montrer la couleur de la marque, puis la marque est retirée et le retour à l'état d'origine est contrôlé. La même vérification se rejoue sur une machine de test de la banque : `sudo deploy/ci/rendu_demarrage.sh sortie "#18B69B"`.
+
+**Kubernetes** : le thème de connexion est monté dans Keycloak depuis un ConfigMap (`aegis-keycloak-theme`, par `spec.unsupported.podTemplate` de l'opérateur) ; aucune image Keycloak à construire. Le thème est limité à 900 Ko (logos et fond compris).
+
 ## Limites
 
-- **Kubernetes** : le thème de connexion n'est pas monté dans Keycloak géré par l'opérateur ; il faut une image Keycloak qui contient le thème. La console, elle, est habillée.
 - **Polices** : la console utilise la police déclarée si elle est installée sur les postes ; aucune police n'est téléchargée.
-- **Effet** : le menu GRUB et l'écran de démarrage s'appliquent au prochain démarrage ; l'accueil et l'invite, à la prochaine connexion. Sur une machine virtuelle sans console graphique, le thème GRUB peut ne pas s'afficher.
-- **Recette** : la recette tout-en-un vérifie la marque sur une machine Ubuntu (console, page de connexion, fichiers du serveur, puis retour arrière). L'affichage réel de GRUB et de Plymouth au démarrage reste à constater sur le matériel de la banque.
+- **Effet** : le menu GRUB et l'écran de démarrage s'appliquent au prochain démarrage ; l'accueil et l'invite, à la prochaine connexion.
+- **Matériel** : le rendu est vérifié en machine virtuelle (QEMU, écran virtuel). Sur un serveur physique, la résolution et le pilote graphique de la carte peuvent changer la mise en page ; sur une console série (iLO, iDRAC en mode texte), GRUB revient au menu texte.
+- **Kubernetes** : `unsupported.podTemplate` est une fonction de l'opérateur Keycloak que celui-ci déclare non garantie ; à revérifier à chaque mise à jour de l'opérateur.
