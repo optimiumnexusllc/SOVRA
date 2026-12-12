@@ -17,7 +17,7 @@ paquets et les outils de support s'y fient).
   sovra marque plan                 ce qui serait écrit sur ce serveur, sans rien changer
   sovra marque importer FICHIER     importe une marque (YAML + logos) dans sovra.yaml
   sovra marque generer              fichiers de la plateforme et du serveur dans generated/marque/
-  sovra marque appliquer [--sans-grub] [--sans-plymouth] [--racine DIR]
+  sovra marque appliquer [--sans-grub] [--sans-plymouth] [--forcer] [--racine DIR]
   sovra marque restaurer [--racine DIR]
   sovra marque etat                 marque appliquée, date, fichiers
   sovra marque apercu               page d'aperçu (console, connexion, terminal, GRUB, démarrage)
@@ -395,7 +395,7 @@ def _empreinte(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def appliquer(m, racine="/", sans_grub=False, sans_plymouth=False, executer=True):
+def appliquer(m, racine="/", sans_grub=False, sans_plymouth=False, executer=True, forcer=False):
     """Écrit les fichiers du serveur. Chaque fichier existant est sauvegardé UNE fois (état d'origine) ; le
     manifeste permet de tout restaurer. Idempotent : un fichier identique n'est pas réécrit."""
     racine = Path(racine)
@@ -429,7 +429,7 @@ def appliquer(m, racine="/", sans_grub=False, sans_plymouth=False, executer=True
     os.chmod(etat, 0o700)
     man_f.write_text(json.dumps(man, ensure_ascii=False, indent=2))
     resultats = []
-    if executer and ecrits:
+    if executer and (ecrits or forcer):  # forcer : réactiver GRUB/Plymouth (paquet installé après coup, etc.)
         resultats = _post(cmds, racine)
     return ecrits, resultats
 
@@ -450,15 +450,46 @@ def _post(cmds, racine):
                 out.append("GRUB absent : menu de démarrage non modifié")
                 continue
         elif c == ["__plymouth__"]:
-            if not shutil.which("plymouth-set-default-theme"):
-                out.append("Plymouth absent : écran de démarrage non installé (paquet plymouth)")
-                continue
-            c = ["plymouth-set-default-theme", "-R", "sovra-marque"]
+            out.append(activer_plymouth())
+            continue
         elif not shutil.which(c[0]):
             continue
         r = subprocess.run(c, capture_output=True, text=True)
         out.append(f"{' '.join(c)} : {'ok' if r.returncode == 0 else 'échec ' + r.stderr.strip()[:160]}")
     return out
+
+
+PLYMOUTH_THEME = "/usr/share/plymouth/themes/sovra-marque/sovra-marque.plymouth"
+
+
+def activer_plymouth(activer=True):
+    """Thème Plymouth par défaut, selon la distribution :
+      • Ubuntu : système d'« alternatives » (default.plymouth) — Ubuntu ne fournit pas plymouth-set-default-theme ;
+      • Debian, RHEL : plymouth-set-default-theme ;
+    puis reconstruction de l'image de démarrage (initramfs) pour que le thème s'affiche dès le démarrage."""
+    if not (shutil.which("plymouthd") or Path("/usr/sbin/plymouthd").exists()):
+        return "Plymouth absent : écran de démarrage non installé (paquet plymouth)"
+    alt = Path("/usr/share/plymouth/themes/default.plymouth")
+    if shutil.which("update-alternatives") and (alt.is_symlink() or Path("/etc/alternatives/default.plymouth").exists()):
+        if activer:
+            r = subprocess.run(["update-alternatives", "--install", str(alt), "default.plymouth", PLYMOUTH_THEME, "300"],
+                               capture_output=True, text=True)
+            r = r if r.returncode else subprocess.run(["update-alternatives", "--set", "default.plymouth", PLYMOUTH_THEME],
+                                                      capture_output=True, text=True)
+        else:
+            r = subprocess.run(["update-alternatives", "--remove", "default.plymouth", PLYMOUTH_THEME],
+                               capture_output=True, text=True)
+        initrd = ["update-initramfs", "-u"] if shutil.which("update-initramfs") else (["dracut", "-f"] if shutil.which("dracut") else None)
+        if r.returncode == 0 and initrd:
+            r = subprocess.run(initrd, capture_output=True, text=True)
+        methode = "alternatives"
+    elif shutil.which("plymouth-set-default-theme"):
+        r = subprocess.run(["plymouth-set-default-theme", "-R", "sovra-marque" if activer else "--reset"],
+                           capture_output=True, text=True)
+        methode = "plymouth-set-default-theme"
+    else:
+        return "Plymouth présent mais aucun moyen de choisir le thème (ni alternatives, ni plymouth-set-default-theme)"
+    return f"Plymouth ({methode}) : {'ok' if r.returncode == 0 else 'échec ' + (r.stderr or r.stdout).strip()[:160]}"
 
 
 def _inclure_grub_d():
@@ -498,8 +529,7 @@ def restaurer(racine="/", executer=True):
         if g.exists() and "sovra-marque" in g.read_text():
             g.write_text("".join(x for x in g.read_text().splitlines(True) if "# sovra-marque" not in x))
         _post([["__grub__"]], racine)
-        if shutil.which("plymouth-set-default-theme"):
-            subprocess.run(["plymouth-set-default-theme", "-R", "--reset"], capture_output=True)
+        activer_plymouth(False)
     shutil.rmtree(etat)
     return faits
 
@@ -668,7 +698,7 @@ def main(argv):
         print("  ✘ sudo requis pour modifier le serveur")
         return 1
     if cmd == "appliquer":
-        ecrits, res = appliquer(m, racine, sg, sp)
+        ecrits, res = appliquer(m, racine, sg, sp, forcer="--forcer" in argv)
         print(f"  ✔ Marque « {m['identite']['nom']} » appliquée au serveur : {len(ecrits)} fichier(s) écrit(s)")
         for r in res:
             print(f"    · {r}")
