@@ -2,12 +2,16 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.27.2 — Presidio surveillé et relancé, publications robustes aux exécutions en retard
+
+### Corrigé
+- **Analyseur Presidio bloqué au démarrage** (constaté sur une recette réelle sur trois : serveur web démarré sans processus de travail, donc masquage en échec et aucune génération possible). L'analyseur a désormais un contrôle de santé Docker (`/health`, après 5 min de chargement du modèle français). `sovra wait`, utilisé par la mise en service et la recette après mise à jour, le redémarre s'il est déclaré en mauvaise santé, au plus deux fois. La cause racine dans l'image amont n'est pas établie.
+- **Publication automatique** : une exécution restée en file d'attente ne publie plus une version déjà remplacée sur `main` ; une publication n'est marquée « dernière » que si c'est la plus haute version, pour que l'installation en une ligne et `sovra mise-a-jour` prennent toujours la bonne. Les notes de version indiquent aussi la commande de mise à jour.
+
 ## 3.27.1 — mise à jour : la marque et les packs de la banque sont conservés
 
 ### Corrigé (constaté par la recette tout-en-un réelle de la 3.27.0)
 - **Une mise à jour supprimait la marque de la banque** : les logos importés (`marque/`) et les packs réglementaires de la banque (`packs-banque/`) n'étaient pas comptés comme configuration de la banque. Le code livré les remplaçait donc ; `sovra apply` refusait ensuite la marque (logo introuvable) et la mise à jour revenait automatiquement en arrière. Ces deux dossiers sont désormais conservés par chaque mise à jour et sauvegardés dans chaque point de restauration (test ajouté). Le retour arrière automatique a fonctionné comme prévu pendant cet incident.
-
-- **Analyseur Presidio bloqué au démarrage** (constaté sur une recette réelle sur trois : serveur web démarré sans processus de travail, donc masquage en échec et aucune génération possible). L'analyseur a désormais un contrôle de santé Docker (`/health`, après 5 min de chargement du modèle français). `sovra wait`, utilisé par la mise en service et la recette après mise à jour, le redémarre s'il est déclaré en mauvaise santé, au plus deux fois. La cause racine dans l'image amont n'est pas établie.
 
 ## 3.27.0 — une seule commande pour installer, mettre à jour et mettre en service (publication, git ou copie locale)
 
