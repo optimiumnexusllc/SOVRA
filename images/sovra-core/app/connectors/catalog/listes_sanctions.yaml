@@ -1,0 +1,34 @@
+# ═══ Profil NEXUS : listes de sanctions officielles ═══
+# Filtrage de premier niveau (correspondance de texte) sur la liste consolidée du Conseil de sécurité de l'ONU,
+# téléchargée par la banque et déposée dans le répertoire (site isolé : pas de téléchargement par SOVRA).
+# Ce n'est PAS un moteur de filtrage : il ne remplace ni Reis RCS ni l'outil LCB-FT de la banque.
+nom: Listes de sanctions
+editeur: ONU (liste consolidée) — autres listes configurables (UE, OFAC, nationales)
+ressource: lcbft
+description: "Recherche d'un nom dans la liste consolidée ONU (fichier XML officiel)."
+mode_conseille: fichiers
+roles: [conformite, conseiller]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/listes_sanctions}
+    operations:
+      onu_personnes:
+        capacite: lcbft.filtrage
+        description: "Personnes de la liste ONU (consolidated.xml, https://scsanctions.un.org)"
+        motif: "consolidated*.xml"
+        fichiers_max: 1
+        cache_s: 3600
+        format: {type: xml, balise_enregistrement: INDIVIDUAL,
+                 champs: [FIRST_NAME, SECOND_NAME, THIRD_NAME, REFERENCE_NUMBER, UN_LIST_TYPE, NATIONALITY]}
+        parametres: [{nom: nom, obligatoire: true}]
+        filtres: {SECOND_NAME: {parametre: nom, operateur: contient}}
+        correspondance: {nom: FIRST_NAME, reference: REFERENCE_NUMBER, type: UN_LIST_TYPE, liste: fichier}
+      onu_entites:
+        capacite: lcbft.filtrage
+        motif: "consolidated*.xml"
+        fichiers_max: 1
+        cache_s: 3600
+        format: {type: xml, balise_enregistrement: ENTITY, champs: [FIRST_NAME, REFERENCE_NUMBER, UN_LIST_TYPE]}
+        parametres: [{nom: nom, obligatoire: true}]
+        filtres: {FIRST_NAME: {parametre: nom, operateur: contient}}
+        correspondance: {nom: FIRST_NAME, reference: REFERENCE_NUMBER, type: UN_LIST_TYPE, liste: fichier}

@@ -1,0 +1,104 @@
+# ═══ Kit NEXUS : Oracle FLEXCUBE Universal Banking (FCUBS 12.x / 14.x) ═══
+# Ressource : core banking. Toutes les opérations sont en LECTURE, sur une réplique de préférence.
+# Kit PRÉ-REMPLI : tables et vues du modèle de données FLEXCUBE (documentation Oracle) ; seule la
+# connexion (hôte, service, compte en lecture seule) reste à renseigner.
+# Avant mise en service : « sovra connectors reconnaitre flexcube » vérifie chaque table et colonne
+# sur VOTRE base et signale les écarts (personnalisations, version).
+nom: Oracle FLEXCUBE
+editeur: Oracle Financial Services
+ressource: core_banking
+description: "Core banking Oracle, très présent dans les grandes banques panafricaines."
+mode_conseille: sql
+roles: [conseiller, analyste-risque, conformite]
+resilience: {delai_max_s: 20, tentatives: 2, attente_s: 0.5, disjoncteur: {echecs: 5, pause_s: 60}, debit_max_par_minute: 300}
+kit:
+  version: "2026.12"
+  signature: [STTM_CUSTOMER, STTM_CUST_ACCOUNT, ACVW_ALL_AC_ENTRIES]   # tables qui identifient FLEXCUBE
+  sources:
+    - "Oracle FLEXCUBE UBS — Database Practices (12.1 et 14.0) : STTM_CUSTOMER (clé CUSTOMER_NO), STTM_CUST_ACCOUNT (BRANCH_CODE, CUST_AC_NO)"
+    - "Modèle de données FLEXCUBE : ACVW_ALL_AC_ENTRIES, vue qui réunit ACTB_DAILY_LOG et ACTB_HISTORY"
+  essai: {client_id: A_RENSEIGNER, compte_id: A_RENSEIGNER}   # un client et un compte de recette (non sensibles)
+modes:
+  sql:
+    connexion:
+      dialecte: oracle
+      hote: A_RENSEIGNER
+      port: 1521
+      service: A_RENSEIGNER
+      utilisateur: "${env:FLEXCUBE_DB_USER}"
+      mot_de_passe: "${env:FLEXCUBE_DB_PASSWORD}"
+      pool: {taille: 3, debordement: 2, recyclage_s: 1800}
+    operations:
+      client:
+        capacite: client.rechercher
+        description: Fiche client (par identifiant ou nom)
+        parametres: [{nom: client_id}, {nom: nom}]
+        max_lignes: 20
+        cache_s: 60
+        fiabilite: documentee
+        schema: {STTM_CUSTOMER: [CUSTOMER_NO, CUSTOMER_NAME1, CUSTOMER_TYPE, CUSTOMER_CATEGORY, LOCAL_BRANCH, COUNTRY, CIF_CREATION_DATE]}
+        requete: >-
+          SELECT CUSTOMER_NO AS client_id, CUSTOMER_NAME1 AS nom, CUSTOMER_TYPE AS type, CUSTOMER_CATEGORY AS segment,
+          LOCAL_BRANCH AS agence, COUNTRY AS pays, CIF_CREATION_DATE AS date_entree
+          FROM STTM_CUSTOMER
+          WHERE (:client_id IS NULL OR CUSTOMER_NO = :client_id)
+          AND (:nom IS NULL OR UPPER(CUSTOMER_NAME1) LIKE '%' || UPPER(:nom) || '%')
+      comptes:
+        capacite: compte.consulter
+        description: Comptes et soldes d'un client ou d'un compte
+        parametres: [{nom: client_id}, {nom: compte_id}]
+        max_lignes: 50
+        fiabilite: documentee
+        schema: {STTM_CUST_ACCOUNT: [CUST_AC_NO, CUST_NO, CCY, ACY_CURR_BALANCE, ACY_AVL_BAL, ACCOUNT_CLASS, RECORD_STAT, AC_OPEN_DATE]}
+        requete: >-
+          SELECT CUST_AC_NO AS compte_id, CUST_NO AS client_id, CCY AS devise, ACY_CURR_BALANCE AS solde,
+          ACY_AVL_BAL AS solde_disponible, ACCOUNT_CLASS AS produit,
+          CASE RECORD_STAT WHEN 'O' THEN 'actif' WHEN 'C' THEN 'fermé' ELSE RECORD_STAT END AS statut, AC_OPEN_DATE AS date_ouverture
+          FROM STTM_CUST_ACCOUNT
+          WHERE (:client_id IS NULL OR CUST_NO = :client_id) AND (:compte_id IS NULL OR CUST_AC_NO = :compte_id)
+      historique:
+        capacite: operations.historique
+        description: Écritures d'un compte depuis une date (journal du jour et historique)
+        parametres: [{nom: compte_id, obligatoire: true}, {nom: depuis, defaut: "1900-01-01"}, {nom: limite, type: entier, defaut: 50}]
+        max_lignes: 500
+        fiabilite: documentee
+        schema: {ACVW_ALL_AC_ENTRIES: [TRN_REF_NO, AC_NO, TRN_DT, TRN_CODE, LCY_AMOUNT, FCY_AMOUNT, AC_CCY, DRCR_IND]}
+        requete: >-
+          SELECT TRN_REF_NO AS operation_id, AC_NO AS compte_id, TRN_DT AS "date", TRN_CODE AS libelle,
+          COALESCE(NULLIF(FCY_AMOUNT, 0), LCY_AMOUNT) AS montant, AC_CCY AS devise, DRCR_IND AS sens,
+          TRN_REF_NO AS reference
+          FROM ACVW_ALL_AC_ENTRIES
+          WHERE AC_NO = :compte_id AND TRN_DT >= @DATE(:depuis)
+          ORDER BY TRN_DT DESC
+  rest:
+    # Passerelle FLEXCUBE (FCUBS Gateway, services SOAP/REST) ou passerelle d'API de la banque.
+    connexion:
+      url_base: A_RENSEIGNER
+      delai_http_s: 20
+      tls: {verifier: true, ca_fichier: /certs/ca-banque.pem}
+      authentification: {type: basic, utilisateur: "${env:FLEXCUBE_API_USER}", mot_de_passe: "${env:FLEXCUBE_API_PASSWORD}"}
+    operations:
+      comptes:
+        capacite: compte.consulter
+        fiabilite: a_verifier
+        parametres: [{nom: compte_id, obligatoire: true}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {compte_id: CUST_AC_NO, client_id: CUST_NO, solde: A_RENSEIGNER}
+# Copie continue des changements vers LEDGER (Kafka → lakehouse), via Debezium. Activée par la banque.
+cdc:
+  actif: false
+  connecteur: io.debezium.connector.oracle.OracleConnector
+  configuration:
+    database.hostname: A_RENSEIGNER
+    database.port: "1521"
+    database.user: "${env:FLEXCUBE_CDC_USER}"
+    database.password: "${env:FLEXCUBE_CDC_PASSWORD}"
+    database.dbname: A_RENSEIGNER
+    topic.prefix: flexcube
+    # propriétaire FCUBSLIVE à adapter à votre installation
+    table.include.list: "FCUBSLIVE.ACTB_DAILY_LOG,FCUBSLIVE.ACTB_HISTORY,FCUBSLIVE.STTM_CUST_ACCOUNT,FCUBSLIVE.STTM_CUSTOMER"
+    snapshot.mode: initial
+    decimal.handling.mode: string        # montants lisibles (sinon octets encodés)
+    schema.history.internal.kafka.bootstrap.servers: ledger-kafka:9092
+    schema.history.internal.kafka.topic: _sovra_schema_flexcube

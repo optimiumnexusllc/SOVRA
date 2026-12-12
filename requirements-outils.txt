@@ -1,0 +1,7 @@
+# Outils en ligne de commande de SOVRA (hôte d'administration), hors conteneurs
+pyyaml>=6.0                 # lecture de sovra.yaml
+cryptography>=42            # tools/verifier_audit.py (sceaux Ed25519)
+ldap3>=2.9                  # sovra groupe annuaire --ldap (lecture directe d'Active Directory / LDAP)
+# Tests seulement
+ldaptor>=21.2               # serveur LDAP réel des tests de recette de l'annuaire
+pyroute2>=0.9               # laboratoire réseau des tests (espaces réseau du noyau, liens, débit) — root requis

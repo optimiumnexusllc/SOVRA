@@ -1,0 +1,2524 @@
+"""SOVRA Core — API de la plateforme et console web.
+
+/api/*  : console (config, statut, métriques, assistants, connaissance, décisions, risque, usage)
+/v1/*   : API OpenAI-compatible (modèles sovra-knowledge et sovra-agent-*), appelée par CORTEX
+/       : console web (SPA)
+"""
+import asyncio
+import base64
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
+
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+import yaml
+
+from . import agents, audit, auth, compliance, federation, groupe, mcp, monitor, notifications, quality, rag, scoring, settings, tools
+from .missions import Missions
+from .cases import QUALIFICATIONS, CaseError, Cases
+from .decisions import DecisionError, Decisions
+from . import studio as studio_mod
+from .augur.features import InvalidInput
+from .augur.registry import NOMS as MODELES_AUGUR, Registry as ModelRegistry, RegistryError
+from .surveillance import Surveillance
+from .vault import load_connector_secrets
+from .connectors import Registry
+from .connectors.core import CAPABILITIES, ConnectorError
+from .llm import make_llm
+from .rag import Codex
+from .store import make_store, new_id
+
+STATE = {}
+
+
+def durcir_processus():
+    """Pas de vidage mémoire (core dump) et processus non « traçable » par un autre utilisateur : la mémoire de
+    SOVRA Core (données en cours, clés en mode openbao) ne s'obtient pas par ces voies (root garde CAP_SYS_PTRACE)."""
+    import resource
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE = 0
+        return True
+    except Exception:
+        return False
+
+
+async def _cles_filiales():
+    """Groupe : clés de chiffrement des filiales servies ici (OpenBao Transit ou fichiers) et exigence."""
+    from . import coffre
+    if not groupe.actif():
+        return
+    durcir_processus()
+    if settings.CLES_EXIGEES and groupe.config().get("chiffrement", True):
+        coffre.COFFRE.exigees = set(groupe.locales())
+    if settings.CLES_SOURCE == "transit":  # aucune clé dans SOVRA Core : opérations déléguées au coffre
+        coffre.COFFRE = coffre.CoffreTransit(os.environ.get("COFFRE_ADRESSES") or os.environ.get("VAULT_ADDR", ""),
+                                             os.environ.get("CORE_VAULT_TOKEN", ""),
+                                             groupe.locales())
+        if settings.CLES_EXIGEES and groupe.config().get("chiffrement", True):
+            coffre.COFFRE.exigees = set(groupe.locales())
+        return
+    if settings.CLES_SOURCE == "openbao":
+        ok, err = await coffre.COFFRE.charger_openbao(os.environ.get("VAULT_ADDR", ""),
+                                                      os.environ.get("CORE_VAULT_TOKEN", ""), groupe.locales())
+        if err:
+            logging.getLogger("sovra.coffre").error("clés de filiale indisponibles (écriture refusée pour ces filiales) : %s", err)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    store, llm = make_store(), make_llm()
+    await store.init()
+    codex = Codex(store, llm)
+    await load_connector_secrets(os.environ.get("VAULT_ADDR", ""), os.environ.get("CORE_VAULT_TOKEN", ""))
+    await _cles_filiales()
+    bank = (yaml.safe_load(settings.CONNECTORS_FILE.read_text()) if settings.CONNECTORS_FILE.exists() else {}) or {}
+    if settings.DEMO:  # réplique FLEXCUBE fictive : montre reconnaissance → recette → mise en service en démonstration
+        from .connectors import demo_replica
+        path = demo_replica.build(os.environ.get("SOVRA_DEMO_REPLICA", "/tmp/sovra-demo/flexcube.db"))
+        fx = bank.setdefault("connecteurs", {}).setdefault("flexcube", {})
+        fx.setdefault("modes", {}).setdefault("sql", {})["connexion"] = {"dialecte": "sqlite", "base": path}
+        fx.setdefault("kit", {})["essai"] = {"client_id": "000001", "compte_id": "0010000001" + "01"}
+    tools.REGISTRY = Registry(store, bank_cfg=bank, demo=settings.DEMO)
+    from .connectors.mise_en_service import MiseEnService
+    from .connectors.rapprochement import Rapprochement
+    STATE["mes"] = MiseEnService(store, tools.REGISTRY)
+    await STATE["mes"].load()
+    STATE["rappro"] = Rapprochement(store, tools.REGISTRY)
+    if settings.DEMO and not await store.get_object("rapprochement_config", "wave"):
+        await STATE["rappro"].save_config({"id": "wave", "operateur": "wave", "banque": "amplitude",
+                                           "compte_miroir": "MIROIR-WAVE", "tolerance_jours": 1},
+                                          {"name": "Démonstration"})
+    scoring.REGISTRY = ModelRegistry(settings.AUGUR_REGISTRY_URL, settings.AUGUR_REFRESH_S,
+                                     autoriser_synthetique=settings.DEMO)
+    await scoring.REGISTRY.refresh()
+    scoring.REGISTRY.start()
+    sv_cfg = bank.get("surveillance") or {}
+    cases = Cases(store, sv_cfg.get("dossiers"), seuil_eleve=(sv_cfg.get("seuils") or {}).get("proposition", 0.75))
+    STATE["surveillance"] = Surveillance(store, tools.REGISTRY, sv_cfg, demo=settings.DEMO, cases=cases)
+    STATE["cases"] = cases
+    runner = agents.Runner(llm, codex, store)
+    STATE.update(store=store, llm=llm, codex=codex, runner=runner,
+                 missions=Missions(store, runner, on_finish=cases.on_mission_end), started=time.time())
+    dec_cfg = (yaml.safe_load(settings.DECISIONS_FILE.read_text()) if settings.DECISIONS_FILE.exists() else {}) or {}
+    decisions = Decisions(store, dec_cfg, demo=settings.DEMO)
+    STATE["decisions"] = decisions
+
+    async def promotion_hook(phase, a):  # bascule du registre AVANT la décision finale
+        if phase == "avant":
+            p = a["payload"]
+            if a["status"] == "approuvee":
+                await scoring.REGISTRY.promote(p["type"], p["version"], a["decided_by"])
+            else:
+                await scoring.REGISTRY.reject(p["type"], p["version"], a["decided_by"])
+
+    async def case_hook(phase, a):
+        if phase == "apres":
+            await cases.on_decision(a)
+
+    async def mission_hook(phase, a):
+        if phase == "apres":
+            await STATE["missions"].on_decision(a)
+    STATE["studio"] = studio_mod.Studio(store, runner, decisions)
+    from .modeles_mission import ModelesMission
+    STATE["modeles_mission"] = ModelesMission(store, STATE["missions"])
+    STATE["missions"].catalog = STATE["modeles_mission"].published
+    from .packs import Packs
+    from .profil import Profil
+    from . import packs as packs_mod
+    STATE["profil"] = Profil(store, decisions, lambda: {k for pid in packs_mod.available()
+                                                        for k in (packs_mod.load(pid).get("parametres_prudentiels") or {})})
+    try:
+        await STATE["profil"].apply_at_startup()
+    except ValueError as e:  # profil incohérent avec un decisions.yaml modifié : on garde la matrice du fichier
+        logging.getLogger("sovra").error("profil réglementaire non appliqué : %s", e)
+    STATE["packs"] = Packs(store, codex, STATE["studio"], STATE["modeles_mission"], STATE["profil"])
+    notifications.STORE = store
+    from . import mcp_client as _mcp
+    _mcp.STORE = store
+    audit.JOURNAL = audit.Journal(store, audit.Signer(settings.AUDIT_SIGNING_KEY or None),
+                                  trusted=settings.AUDIT_TRUSTED_KEYS, seal_file=settings.AUDIT_SEAL_FILE or None,
+                                  demo=settings.DEMO)
+    if audit.JOURNAL.signer.ephemere and not settings.DEMO:
+        logging.getLogger("sovra.audit").warning(
+            "AUDIT_SIGNING_KEY absente : clé de scellement éphémère (sceaux invérifiables après redémarrage)")
+
+    async def publication_hook(phase, a):
+        if phase == "apres":
+            await STATE["studio"].on_decision(a)
+    async def pack_hook(phase, a):
+        if phase == "apres":
+            await STATE["packs"].on_decision(a)
+
+    async def connector_hook(phase, a):
+        if phase == "apres":
+            await STATE["mes"].on_decision(a)
+
+    async def validation_hook(phase, a):
+        if phase == "apres":
+            await STATE["packs"].on_validation(a)
+
+    async def profil_hook(phase, a):
+        if phase == "apres":
+            await STATE["profil"].on_decision(a)
+            if a["status"] == "approuvee":  # pays et seuils changent le contenu des fiches installées
+                for pid in packs_mod.available():
+                    await STATE["packs"].refresh(pid, STATE["packs"]._user(pid, a))
+
+    async def mcp_hook(phase, a):
+        if phase == "apres":
+            from . import mcp_client
+            await mcp_client.on_decision(a)
+
+    async def mission_model_hook(phase, a):
+        if phase == "apres":
+            await STATE["modeles_mission"].on_decision(a)
+
+    async def restore_hook(phase, a):
+        if phase == "apres":
+            await STATE["codex"].on_decision(a)
+    decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
+                           publication_assistant=publication_hook, retablissement_document=restore_hook,
+                           publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
+                           installation_pack=pack_hook, validation_reglementaire=validation_hook,
+                           profil_reglementaire=profil_hook, activation_connecteur=connector_hook)
+    if settings.DEMO:
+        from .demo_seed import seed
+        await seed(store, codex)
+    from . import mcp_client
+    if mcp_client.config():  # chaque instance tient sa propre liste d'outils tiers (actualisée toutes les 10 min)
+        STATE["mcp_client"] = asyncio.create_task(mcp_client.loop())
+    if settings.SURVEILLANCE_ENABLED:  # instance de traitement unique : surveillance + reprise des missions
+        STATE["surveillance"].start()
+        STATE["missions"].start()  # reprise des missions dont le bail a expiré
+        decisions.start()  # escalade des demandes échues (instance de traitement unique)
+        audit.JOURNAL.start(settings.AUDIT_SEAL_EVERY_S, settings.AUDIT_VERIFY_EVERY_S)  # scellement + vérification
+        STATE["menage"] = asyncio.create_task(_housekeeping(store))
+        STATE["reindex"] = asyncio.create_task(_safe(codex.check_embeddings(), "réindexation"))
+        STATE["slo"] = asyncio.create_task(_slo_loop(store))
+        from . import diffusion
+        STATE["diffusion"] = asyncio.create_task(diffusion.loop(store))
+        if groupe.actif() and any(groupe.distante(f) for f in groupe.filiales()) and not groupe.instance_locale():
+            STATE["federation"] = asyncio.create_task(_federation_loop(store, codex))
+    yield
+    for k in ("menage", "slo", "diffusion", "mcp_client", "federation"):
+        if t := STATE.pop(k, None):
+            t.cancel()
+    await STATE["surveillance"].stop()
+    STATE["missions"].stop()
+    await scoring.REGISTRY.stop()
+    await decisions.stop()
+    await audit.JOURNAL.stop()
+
+
+async def purge(store):
+    """Durées de conservation : conversations et lacunes au-delà du délai configuré sont effacées."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    out = {}
+    for kind, days in (("conversation", settings.CONVERSATIONS_RETENTION_DAYS), ("lacune", settings.GAPS_RETENTION_DAYS),
+                       ("candidat_recherche", settings.GAPS_RETENTION_DAYS), ("notification", 90),
+                       ("envoi", 30), ("mcp_quota", 2)):
+        out[kind] = await store.purge_objects(kind, (now - timedelta(days=days)).isoformat())
+    if any(out.values()):
+        await audit.record("conservation.purge", "SOVRA", None, **out)
+    return out
+
+
+async def _cal():
+    """Calendrier des jours ouvrés du siège (profil réglementaire validé)."""
+    from .profil import calendrier
+    return calendrier(await STATE["profil"].get()) if STATE.get("profil") else None
+
+
+async def _safe(coro, what):
+    try:
+        return await coro
+    except Exception:
+        logging.getLogger("sovra").exception(what)
+
+
+async def _federation_loop(store, codex):
+    """Reprise des diffusions vers les instances nationales restées injoignables."""
+    while True:
+        await asyncio.sleep(settings.FEDERATION_REPRISE_S)
+        await _safe(federation.CLIENT.reprendre_file(store, codex), "reprise des diffusions")
+
+
+async def _slo_loop(store):
+    from . import slo
+    while True:
+        await _safe(slo.check_and_notify(store), "objectifs de service")
+        await asyncio.sleep(300)
+
+
+async def _housekeeping(store):
+    from . import vigie
+    while True:
+        try:
+            await purge(store)
+            await vigie.daily(store, STATE["codex"], STATE["llm"])
+        except Exception:
+            logging.getLogger("sovra").exception("tâches périodiques")
+        try:
+            from . import obligations
+            await obligations.remind(store, cal=await _cal())  # échéances réglementaires : J-15, J-5, J, retard
+        except Exception:
+            logging.getLogger("sovra").exception("rappels des obligations")
+        try:
+            await STATE["rappro"].daily()  # rapprochement mobile money de la veille (et jours partiels)
+            await STATE["mes"].periodic_controls()  # points de contrôle d'exactitude des connecteurs en service
+        except Exception:
+            logging.getLogger("sovra").exception("rapprochement quotidien")
+        try:
+            await mcp_resync(store, STATE["codex"])  # documents MCP importés : nouvelle version s'ils ont changé
+        except Exception:
+            logging.getLogger("sovra").exception("resynchronisation MCP")
+        from . import annuaire
+        if annuaire.actif():  # toutes les 6 h : arrivées, départs et changements de rôle
+            try:
+                await annuaire.sync(store)
+            except Exception:
+                logging.getLogger("sovra").exception("annuaire (l'annuaire existant est conservé)")
+        await asyncio.sleep(6 * 3600)
+
+
+app = FastAPI(title=f"{settings.BRAND} Core", version=settings.VERSION, lifespan=lifespan,
+              docs_url="/api/docs", openapi_url="/api/openapi.json")
+S = STATE  # raccourci
+
+
+def sse(gen):
+    async def wrap():
+        try:
+            async for ev in gen:
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        except Exception as e:  # erreur remontée proprement à l'interface
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)[:300]})}\n\n"
+    return StreamingResponse(wrap(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ── Plateforme ───────────────────────────────────────────────────────────────
+@app.get("/api/health")
+async def health():
+    return {"status": "ok", "version": settings.VERSION, "demo": settings.DEMO}
+
+
+@app.get("/api/config")
+async def config():
+    p = settings.platform()
+    return {**p, "version": settings.VERSION, "demo": settings.DEMO, "domain": settings.DOMAIN,
+            "enabled_layers": settings.LAYERS,
+            "auth": {"mode": settings.AUTH_MODE, "issuer": settings.OIDC_ISSUER, "client_id": settings.OIDC_CLIENT_ID}}
+
+
+class Login(BaseModel):
+    password: str
+
+
+@app.post("/api/login")
+async def login(body: Login):
+    if settings.AUTH_MODE != "local":
+        raise HTTPException(400, "Connexion locale désactivée (SSO actif)")
+    if not settings.ADMIN_PASSWORD or body.password != settings.ADMIN_PASSWORD:
+        await audit.record("session.echec", "sovra.admin", None)
+        await asyncio.sleep(1.5)
+        raise HTTPException(401, "Mot de passe incorrect")
+    await audit.record("session.connexion", "sovra.admin", None)
+    return {"token": auth.issue_local_token()}
+
+
+@app.get("/api/me")
+async def me(user=Depends(auth.current_user)):
+    return {**user, "espaces": tools.espaces_for(user["roles"], user),
+            "groupe": {**groupe.decrire(), "perimetre": groupe.perimetre(user), "filiale": groupe.filiale_de(user)}
+            if groupe.actif() else {"actif": False}}
+
+
+@app.get("/api/status")
+async def status(user=Depends(auth.current_user)):
+    p = settings.platform()
+    svcs = await monitor.status(p.get("plan", {}).get("engine", "vllm"))
+    up = sum(1 for s in svcs if s["status"] == "up")
+    return {"services": svcs, "resume": {"total": len(svcs), "operationnels": up,
+                                         "degrades": sum(1 for s in svcs if s["status"] == "degraded"),
+                                         "hors_service": sum(1 for s in svcs if s["status"] == "down")},
+            "uptime_s": int(time.time() - S["started"])}
+
+
+@app.get("/api/metrics")
+async def metrics(minutes: int = 30, user=Depends(auth.current_user)):
+    return await monitor.metrics(max(5, min(minutes, 360)))
+
+
+@app.get("/api/prism/objectifs")
+async def slo_api(user=Depends(auth.current_user)):
+    from . import slo
+    return await slo.compute(S["store"])
+
+
+@app.get("/metrics")
+async def prometheus_metrics(request: Request):
+    """Objectifs de service au format Prometheus. Réservé au réseau interne : refusé à travers le proxy TLS
+    (en-tête X-Forwarded-For) et depuis une adresse non privée."""
+    import ipaddress
+    from . import slo
+    host = request.client.host if request.client else ""
+    try:
+        private = ipaddress.ip_address(host).is_private or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        private = host in ("testclient", "localhost")
+    if request.headers.get("x-forwarded-for") or not private:
+        raise HTTPException(403, "Métriques réservées au réseau interne")
+    return Response(slo.prometheus(await slo.compute(S["store"])), media_type="text/plain; version=0.0.4")
+
+
+@app.get("/api/sobriete")
+async def sobriete_api(user=Depends(auth.current_user)):
+    """Plan de sobriété (budget mémoire, modèle retenu et pourquoi), file d'admission, cache, dernières mesures."""
+    from . import sobriete
+    p = settings.platform()
+    mesures = {k: await S["store"].get_object("sobriete", f"mesure_{k}") for k in ("empreinte", "recette")}
+    return {"plan": p.get("sobriete"), "materiel": (p.get("plan") or {}).get("hardware"),
+            "moteur": {k: (p.get("plan") or {}).get(k) for k in ("engine", "chat_model", "modele_rapide", "contexte",
+                                                                  "profil", "reranking", "docling", "accelerator")},
+            "admission": await sobriete.ADMISSION.etat(),
+            "cache": await sobriete.CACHE.etat(),
+            "mesures": {k: v for k, v in mesures.items() if v},
+            "qualite": {**quality.verdict_modeles(await S["store"].list_eval_runs(50),
+                                                  (p.get("plan") or {}).get("chat_model") or settings.CHAT_MODEL,
+                                                  (p.get("sobriete_config") or {}).get("qualite_min")),
+                        "candidats": (p.get("sobriete_config") or {}).get("candidats") or []}}
+
+
+@app.post("/api/sobriete/mesures")
+async def sobriete_mesures(body: dict, user=Depends(auth.require("sovra-admin"))):
+    """Rapport de « sovra sobriete mesurer | recette » : affiché par la console (le fichier local fait foi)."""
+    kind = body.get("type")
+    if kind not in ("empreinte", "recette") or not isinstance(body.get("rapport"), dict):
+        raise HTTPException(400, "type (empreinte|recette) et rapport attendus")
+    await S["store"].put_object("sobriete", f"mesure_{kind}", body["rapport"])
+    await audit.record("sobriete.mesure", user.get("name"), kind)
+    return {"ok": True}
+
+
+@app.get("/api/alerts")
+async def alerts(user=Depends(auth.current_user)):
+    return {"alertes": await monitor.alerts()}
+
+
+@app.get("/api/usage")
+async def usage(days: int = 14, user=Depends(auth.current_user)):
+    u = await S["store"].usage(max(1, min(days, 90)))
+    pending = await S["store"].list_approvals("en_attente", filiale=groupe.filiale_de(user))
+    esp = set(tools.espaces_for(user["roles"], user))
+    docs = [d for d in await S["store"].list_documents() if not groupe.actif() or d["espace"] in esp]
+    return {**u, "decisions_en_attente": len(pending), "documents": len(docs),
+            "passages": sum(d.get("chunks", 0) for d in docs)}
+
+
+# ── Packs réglementaires et calendrier des obligations ──────────────────────
+PACK_ROLES = ("sovra-admin", "conformite", "responsable", "analyste-risque")
+
+
+class PackInstall(BaseModel):
+    motif: str = ""
+
+
+@app.get("/api/packs")
+async def packs_list(user=Depends(auth.require(*PACK_ROLES))):
+    return {"packs": await S["packs"].list()}
+
+
+@app.get("/api/packs/{pid}")
+async def packs_view(pid: str, user=Depends(auth.require(*PACK_ROLES))):
+    try:
+        return await S["packs"].view(pid)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/packs/{pid}/fiches/{domaine}")
+async def packs_fiche(pid: str, domaine: str, user=Depends(auth.require(*PACK_ROLES))):
+    try:
+        return {"markdown": await S["packs"].fiche_md(pid, domaine)}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+class PackValidation(BaseModel):
+    cible: str
+    ident: str
+    statut: str = ""
+    document_id: str = ""
+    titre_local: str = ""
+    commentaire: str = ""
+
+
+@app.post("/api/packs/{pid}/validations")
+async def packs_validation(pid: str, body: PackValidation, user=Depends(auth.require("sovra-admin", "conformite"))):
+    try:
+        return await S["packs"].request_validation(pid, body.model_dump(), user)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/packs-textes-officiels")
+async def packs_official_docs(user=Depends(auth.require(*PACK_ROLES))):
+    """Textes versés dans l'espace réglementaire (hors fiches de synthèse) : pièces possibles d'une confirmation."""
+    docs = [d for d in await S["store"].list_documents() if d.get("espace") == "reglementaire"
+            and d.get("status") == "pret" and not str(d.get("source") or d.get("filename") or "").startswith("pack-")]
+    return {"documents": [{"id": d["id"], "titre": d.get("titre") or d.get("filename"), "version": d.get("version"),
+                           "sha256": d.get("sha256")} for d in docs]}
+
+
+@app.post("/api/packs/{pid}/installation")
+async def packs_install(pid: str, body: PackInstall, user=Depends(auth.require("sovra-admin", "conformite"))):
+    try:
+        return await S["packs"].request_install(pid, body.motif, user)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+class ObligationDone(BaseModel):
+    periode: str
+    commentaire: str
+
+
+class ObligationRule(BaseModel):
+    periodicite: str
+    regle: dict = Field(default_factory=dict)
+
+
+@app.get("/api/obligations")
+async def obligations_list(user=Depends(auth.require(*PACK_ROLES))):
+    from . import obligations
+    return {"obligations": await obligations.list_all(S["store"], await _cal())}
+
+
+@app.post("/api/obligations/{oid}/realisation")
+async def obligations_done(oid: str, body: ObligationDone, user=Depends(auth.require(*PACK_ROLES))):
+    from . import obligations
+    try:
+        await obligations.mark_done(S["store"], oid, body.periode, body.commentaire, user, await _cal())
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return {"obligations": await obligations.list_all(S["store"], await _cal())}
+
+
+@app.put("/api/obligations/{oid}/regle")
+async def obligations_rule(oid: str, body: ObligationRule, user=Depends(auth.require("sovra-admin", "conformite"))):
+    from . import obligations
+    try:
+        await obligations.set_rule(S["store"], oid, body.periodicite, body.regle, user)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return {"obligations": await obligations.list_all(S["store"], await _cal())}
+
+
+# ── Profil réglementaire de l'établissement (quatre yeux) ─────────────────────
+class ProfilDemande(BaseModel):
+    proposition: dict
+    motif: str = ""
+
+
+@app.get("/api/profil")
+async def profil_view(user=Depends(auth.require(*PACK_ROLES))):
+    return await S["profil"].view(groupe.filiale_de(user))
+
+
+@app.get("/api/profil/conversion")
+async def profil_conversion(devise: str, user=Depends(auth.require("sovra-admin", "conformite"))):
+    try:
+        return await S["profil"].proposer_conversion(devise.upper(), groupe.filiale_de(user))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/profil/feries")
+async def profil_feries(pays: str, annee: int, user=Depends(auth.require(*PACK_ROLES))):
+    from . import feries
+    try:
+        return {"feries": [{"date": d, **v} for d, v in feries.jours(pays.upper(), annee).items()]}
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/profil/demande")
+async def profil_request(body: ProfilDemande, user=Depends(auth.require("sovra-admin", "conformite"))):
+    try:
+        return await S["profil"].request(body.proposition, body.motif, user, groupe.filiale_de(user))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+# ── Serveurs MCP tiers (client) ──────────────────────────────────────────────
+@app.get("/api/mcp/serveurs")
+async def mcp_servers(user=Depends(auth.require("sovra-admin"))):
+    from . import mcp_client
+    return {"serveurs": [{"id": s["id"], "nom": s.get("nom") or s["id"], "url": s["url"], "roles": s.get("roles") or [],
+                          "declares": s.get("outils") or [], **{k: v for k, v in mcp_client.ETAT.get(s["id"], {}).items()
+                                                               if k not in ("nom", "url")}}
+                         for s in mcp_client.config()]}
+
+
+class McpActivation(BaseModel):
+    motif: str = ""
+
+
+@app.post("/api/mcp/outils/{name}/activation")
+async def mcp_activate(name: str, body: McpActivation, user=Depends(auth.require("sovra-admin"))):
+    from . import mcp_client
+    try:
+        return await mcp_client.request_activation(name, body.motif, user)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/mcp/outils/{name}/desactivation")
+async def mcp_deactivate(name: str, user=Depends(auth.require("sovra-admin"))):
+    from . import mcp_client
+    try:
+        await mcp_client.deactivate(name, user)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    return await mcp_servers(user)
+
+
+class McpResourceImport(BaseModel):
+    serveur: str
+    uri: str
+    espace: str = "general"
+    niveau: str = "filiale"
+    collection: str = ""
+
+
+async def _mcp_import(store, codex, imp, user_name, user_sub, roles):
+    """Importe (ou met à jour) un document MCP dans CODEX. → statut : importe | inchange."""
+    from . import mcp_client
+    raw, mime, nom, titre = await mcp_client.read_document(imp["serveur"], imp["uri"], roles)
+    sha = hashlib.sha256(raw).hexdigest()
+    key = f"{imp['serveur']}|{imp['uri']}|{imp['espace']}"
+    prev = await store.get_object("mcp_import", hashlib.sha256(key.encode()).hexdigest()[:24]) or {}
+    if prev.get("sha256") == sha:
+        return {"statut": "inchange", "titre": titre}
+    jid = new_id("job_")
+    await store.create_job({"id": jid, "filename": nom, "collection": imp["collection"], "espace": imp["espace"],
+                            "status": "en_file", "progress": 0, "message": "En file d'attente", "created_by": user_sub})
+    await codex.ingest(jid, nom, raw, mime, imp["collection"], imp["espace"], titre, user_sub)
+    job = next((j for j in await store.list_jobs() if j["id"] == jid), {})
+    doc = next((d for d in await store.list_documents() if d.get("sha256") == sha), None)
+    job["status"] = doc["status"] if doc else job.get("status")  # pret | quarantaine (sinon : erreur)
+    await store.put_object("mcp_import", hashlib.sha256(key.encode()).hexdigest()[:24], {
+        **imp, "titre": titre, "sha256": sha, "importe_le": audit.now(), "par": user_name, "job": jid,
+        "resultat": job.get("status")})
+    await audit.record("mcp.import_ressource", user_name, f"{imp['serveur']} {imp['uri']}", sha256=sha,
+                       espace=imp["espace"], job=jid, resultat=job.get("status"))
+    return {"statut": "importe", "titre": titre, "job": jid, "resultat": job.get("status"), "message": job.get("message")}
+
+
+@app.post("/api/mcp/ressources/import")
+async def mcp_resource_import(body: McpResourceImport, user=Depends(auth.require("sovra-admin", "conformite"))):
+    """Un document de référence lu sur un serveur MCP entre dans la base de connaissance : conversion, contrôle
+    d'injection, quarantaine, versions — puis il est resynchronisé toutes les 6 h (nouvelle version s'il change)."""
+    espace = groupe.espace_ecriture(user, body.espace, body.niveau)
+    if espace not in tools.espaces_for(user["roles"], user):
+        raise HTTPException(403, "Espace documentaire non autorisé")
+    imp = {"serveur": body.serveur, "uri": body.uri, "espace": espace,
+           "collection": body.collection or settings.DEFAULT_COLLECTION, "roles": user["roles"]}
+    try:
+        return await _mcp_import(S["store"], S["codex"], imp, user.get("name"), user["sub"], user["roles"])
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+async def mcp_resync(store, codex):
+    """Resynchronisation des documents MCP importés (droits de l'auteur de l'import)."""
+    out = []
+    for imp in await store.list_objects("mcp_import", 1000):
+        try:
+            r = await _mcp_import(store, codex, {k: imp[k] for k in ("serveur", "uri", "espace", "collection", "roles")},
+                                  "SOVRA (resynchronisation)", "sovra", imp.get("roles") or [])
+            out.append(r["statut"])
+        except Exception as e:
+            logging.getLogger("sovra").warning("resynchronisation MCP %s : %s", imp.get("uri"), e)
+            out.append("erreur")
+    return out
+
+
+@app.get("/api/mcp/invites")
+async def mcp_prompts(user=Depends(auth.require("sovra-admin"))):
+    from . import mcp_client
+    return {"invites": await mcp_client.list_prompts()}
+
+
+class McpPromptImport(BaseModel):
+    serveur: str
+    nom: str
+    id: str
+    arguments: dict = Field(default_factory=dict)
+    empreinte: str = ""  # celle de l'aperçu examiné : l'import refuse une invite changée entre-temps
+
+
+class McpPromptPreview(BaseModel):
+    serveur: str
+    nom: str
+    arguments: dict = Field(default_factory=dict)
+
+
+@app.post("/api/mcp/invites/apercu")
+async def mcp_prompt_preview(body: McpPromptPreview, user=Depends(auth.require("sovra-admin"))):
+    from . import mcp_client
+    try:
+        return await mcp_client.preview_prompt(body.serveur, body.nom, body.arguments, S["llm"])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Serveur MCP indisponible : {str(e)[:200]}")
+
+
+async def _fetch_prompt(serveur, nom, arguments, empreinte=""):
+    from . import mcp_client
+    try:
+        p = await mcp_client.get_prompt(serveur, nom, arguments, S["llm"])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Serveur MCP indisponible : {str(e)[:200]}")
+    if empreinte and p["empreinte"] != empreinte:
+        raise HTTPException(409, "L'invite a changé sur le serveur depuis l'aperçu : examinez le nouvel aperçu")
+    return p
+
+
+async def _set_origin(aid, serveur, nom, arguments, p, user, type_):
+    st = S["studio"]
+    o = await st.get(aid)
+    o["origine_mcp"] = {"serveur": serveur, "invite": nom, "arguments": arguments, "empreinte": p["empreinte"],
+                        "le": audit.now(), "par": user.get("name")}
+    await st._save(o, user.get("name"), type_, f"consignes de l'invite MCP {serveur}/{nom}", empreinte_invite=p["empreinte"])
+    await audit.record("mcp.import_invite", user.get("name"), aid, serveur=serveur, invite=nom, empreinte=p["empreinte"])
+    return st.view(await st.get(aid))
+
+
+@app.post("/api/mcp/invites/import")
+async def mcp_prompt_import(body: McpPromptImport, user=Depends(auth.require("sovra-admin"))):
+    """Amorce un BROUILLON d'assistant du Studio : il ne sera en service qu'après tests et validation à quatre yeux.
+    La provenance (serveur, invite, arguments, empreinte) est conservée et présentée au valideur."""
+    if await S["store"].get_object("assistant", body.id):
+        raise HTTPException(409, "Un assistant porte déjà cet identifiant")
+    p = await _fetch_prompt(body.serveur, body.nom, body.arguments, body.empreinte)
+    await _studio(S["studio"].save_draft(body.id, {
+        "name": body.nom.replace("_", " ").capitalize(), "description": p["description"][:300] or f"Importé de {body.serveur}",
+        "prompt": p["texte"], "tools": ["rechercher_documents"], "roles": ["sovra-user"], "suggestions": []}, user))
+    return await _set_origin(body.id, body.serveur, body.nom, body.arguments, p, user, "import_mcp")
+
+
+class McpPromptReimport(BaseModel):
+    empreinte: str = ""
+
+
+@app.post("/api/studio/assistants/{aid}/reimport-invite")
+async def mcp_prompt_reimport(aid: str, body: McpPromptReimport, user=Depends(auth.require("sovra-admin"))):
+    """Reprend la nouvelle version de l'invite dans le BROUILLON (les tests ne valent plus : à relancer)."""
+    o = await _studio(S["studio"].get(aid))
+    org = o.get("origine_mcp")
+    if not org:
+        raise HTTPException(409, "Cet assistant n'a pas été importé d'une invite MCP")
+    p = await _fetch_prompt(org["serveur"], org["invite"], org.get("arguments") or {}, body.empreinte)
+    await _studio(S["studio"].save_draft(aid, {**o["brouillon"], "prompt": p["texte"]}, user))
+    return await _set_origin(aid, org["serveur"], org["invite"], org.get("arguments") or {}, p, user, "reimport_mcp")
+
+
+async def prompt_drift():
+    """Brouillons importés d'une invite : l'invite a-t-elle changé sur le serveur depuis l'import ?"""
+    from . import mcp_client
+    out = []
+    for o in await S["store"].list_objects("assistant", 500):
+        org = o.get("origine_mcp")
+        if not org:
+            continue
+        try:
+            p = await mcp_client.preview_prompt(org["serveur"], org["invite"], org.get("arguments") or {})
+            out.append({"assistant": o["id"], **{k: org[k] for k in ("serveur", "invite", "empreinte")},
+                        "modifiee": p["empreinte"] != org["empreinte"], "empreinte_serveur": p["empreinte"]})
+        except Exception as e:
+            out.append({"assistant": o["id"], "serveur": org["serveur"], "invite": org["invite"], "erreur": str(e)[:150]})
+    return out
+
+
+@app.get("/api/mcp/invites/suivi")
+async def mcp_prompt_drift(user=Depends(auth.require("sovra-admin"))):
+    return {"suivi": await prompt_drift()}
+
+
+@app.post("/api/mcp/serveurs/actualisation")
+async def mcp_refresh(user=Depends(auth.require("sovra-admin"))):
+    from . import mcp_client
+    await mcp_client.refresh()
+    await audit.record("mcp.actualisation", user.get("name"), None,
+                       exposes=sum(len(e["exposes"]) for e in mcp_client.ETAT.values()))
+    return await mcp_servers(user)
+
+
+# ── Studio : modèles de mission ──────────────────────────────────────────────
+async def _mm(coro):
+    from .modeles_mission import ModeleError
+    try:
+        return await coro
+    except ModeleError as e:
+        raise HTTPException(e.status, e.message)
+    except (PermissionError, ValueError) as e:
+        raise HTTPException(422, str(e))
+
+
+class MMCreate(BaseModel):
+    id: str
+    base: str | None = None
+
+
+class MMTry(BaseModel):
+    entrees: dict = Field(default_factory=dict)
+
+
+class MMPublish(BaseModel):
+    motif: str = ""
+
+
+@app.get("/api/studio/missions")
+async def mm_list(user=Depends(auth.require("sovra-admin"))):
+    from .missions import MODELES as INTEGRES
+    return {"modeles": await S["modeles_mission"].list(), "roles": auth.ALL_ROLES,
+            "outils": [{"id": k, "description": v["description"]} for k, v in tools.SCHEMAS.items()],
+            "integres": [{"id": k, "nom": m["nom"], "description": m["description"]} for k, m in INTEGRES.items()]}
+
+
+@app.post("/api/studio/missions")
+async def mm_create(body: MMCreate, user=Depends(auth.require("sovra-admin"))):
+    return await _mm(S["modeles_mission"].create(body.id.strip(), body.base, user))
+
+
+@app.get("/api/studio/missions/{mid}")
+async def mm_get(mid: str, user=Depends(auth.require("sovra-admin"))):
+    mm = S["modeles_mission"]
+    o = await _mm(mm.get(mid))
+    return {**mm.view(o, full=True), "controles": (await mm.checks(o))["liste"]}
+
+
+@app.put("/api/studio/missions/{mid}")
+async def mm_save(mid: str, body: dict, user=Depends(auth.require("sovra-admin"))):
+    return await _mm(S["modeles_mission"].save_draft(mid, body, user))
+
+
+@app.post("/api/studio/missions/{mid}/essai")
+async def mm_try(mid: str, body: MMTry, user=Depends(auth.require("sovra-admin"))):
+    return await _mm(S["modeles_mission"].try_draft(mid, body.entrees, user))
+
+
+@app.post("/api/studio/missions/{mid}/publication")
+async def mm_publish(mid: str, body: MMPublish, user=Depends(auth.require("sovra-admin"))):
+    return await _mm(S["modeles_mission"].request_publication(mid, body.motif, user))
+
+
+@app.post("/api/studio/missions/{mid}/{action}")
+async def mm_active(mid: str, action: str, user=Depends(auth.require("sovra-admin"))):
+    if action not in ("desactivation", "reactivation"):
+        raise HTTPException(404, "Action inconnue")
+    return await _mm(S["modeles_mission"].set_active(mid, action == "reactivation", user))
+
+
+# ── Assistants ───────────────────────────────────────────────────────────────
+@app.get("/api/assistants")
+async def list_assistants(user=Depends(auth.current_user)):
+    return {"assistants": agents.available(user["roles"], await agents.custom_assistants(S["store"]))}
+
+
+# ── Studio d'assistants (sans code) ──────────────────────────────────────────
+@app.get("/api/studio")
+async def studio(user=Depends(auth.require("sovra-admin"))):
+    rows = [S["studio"].view(o) for o in await S["store"].list_objects("assistant", 200)]
+    return {"assistants": rows, "roles": auth.ALL_ROLES,
+            "outils": [{"id": k, "description": v["description"]} for k, v in tools.SCHEMAS.items()],
+            "integres": [{"id": k, "name": a["name"], "prompt": a["prompt"], "tools": a["tools"], "roles": a["roles"],
+                          "suggestions": a.get("suggestions", []), "description": a.get("description", "")}
+                         for k, a in agents.ASSISTANTS.items()],
+            "regles_communes": agents.COMMON_RULES,
+            "seuils": {"cas_min": studio_mod.CAS_MIN, "score_min": studio_mod.SCORE_MIN}}
+
+
+async def _studio(coro):
+    try:
+        return await coro
+    except studio_mod.StudioError as e:
+        raise HTTPException(e.status, e.message)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/studio/assistants/{aid}")
+async def studio_get(aid: str, user=Depends(auth.require("sovra-admin"))):
+    return S["studio"].view(await _studio(S["studio"].get(aid)))
+
+
+@app.put("/api/studio/assistants/{aid}")
+async def studio_save(aid: str, body: dict, user=Depends(auth.require("sovra-admin"))):
+    """Enregistre le BROUILLON (jamais mis en service directement)."""
+    return await _studio(S["studio"].save_draft(aid, body, user))
+
+
+@app.put("/api/studio/assistants/{aid}/cas")
+async def studio_cases(aid: str, body: dict, user=Depends(auth.require("sovra-admin"))):
+    return await _studio(S["studio"].set_cases(aid, body.get("cas") or [], user))
+
+
+class StudioTry(BaseModel):
+    question: str
+
+
+@app.post("/api/studio/assistants/{aid}/essai")
+async def studio_try(aid: str, body: StudioTry, user=Depends(auth.require("sovra-admin"))):
+    return await _studio(S["studio"].try_draft(aid, body.question, user))
+
+
+@app.post("/api/studio/assistants/{aid}/tests")
+async def studio_tests(aid: str, user=Depends(auth.require("sovra-admin"))):
+    return await _studio(S["studio"].start_tests(aid, user))
+
+
+class StudioPublish(BaseModel):
+    motif: str = ""
+
+
+@app.post("/api/studio/assistants/{aid}/publication")
+async def studio_publish(aid: str, body: StudioPublish, user=Depends(auth.require("sovra-admin"))):
+    return await _studio(S["studio"].request_publication(aid, body.motif, user))
+
+
+@app.post("/api/studio/assistants/{aid}/desactivation")
+async def studio_deactivate(aid: str, user=Depends(auth.require("sovra-admin"))):
+    return await _studio(S["studio"].deactivate(aid, user))
+
+
+@app.post("/api/studio/assistants/{aid}/reactivation")
+async def studio_reactivate(aid: str, user=Depends(auth.require("sovra-admin"))):
+    return await _studio(S["studio"].reactivate(aid, user))
+
+
+class StudioRestore(BaseModel):
+    version: int
+
+
+@app.post("/api/studio/assistants/{aid}/restauration")
+async def studio_restore(aid: str, body: StudioRestore, user=Depends(auth.require("sovra-admin"))):
+    return await _studio(S["studio"].restore(aid, body.version, user))
+
+
+@app.delete("/api/studio/assistants/{aid}")
+async def studio_delete(aid: str, user=Depends(auth.require("sovra-admin"))):
+    return await _studio(S["studio"].delete(aid, user))
+
+
+# ── Missions autonomes ───────────────────────────────────────────────────────
+class MissionReq(BaseModel):
+    modele: str
+    entrees: dict = Field(default_factory=dict)
+
+
+def _can_see(user, obj):
+    if obj and not groupe.dans_filiale_active(user, obj.get("filiale")):  # cloisonnement par filiale d'abord
+        return False
+    return obj and ({"sovra-admin", "conformite"} & set(user["roles"]) or obj.get("owner") == user.get("sub"))
+
+
+@app.get("/api/missions/modeles")
+async def mission_models(user=Depends(auth.current_user)):
+    return {"modeles": await S["missions"].modeles_for(user["roles"])}
+
+
+@app.post("/api/missions")
+async def mission_launch(body: MissionReq, user=Depends(auth.current_user)):
+    try:
+        return await S["missions"].launch(body.modele, body.entrees, user)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/missions")
+async def mission_list(user=Depends(auth.current_user)):
+    rows = [m for m in await S["store"].list_objects("mission", 100) if _can_see(user, m)]
+    return {"missions": [{k: m.get(k) for k in ("id", "nom", "modele", "statut", "entrees", "etape_courante",
+                                                 "lancee_le", "terminee_le", "consomme", "budget", "erreur")}
+                         | {"etapes": len(m["etapes"]), "lanceur": m["lanceur"].get("name")} for m in rows]}
+
+
+@app.get("/api/missions/{mid}")
+async def mission_get(mid: str, user=Depends(auth.current_user)):
+    m = await S["store"].get_object("mission", mid)
+    if not _can_see(user, m):
+        raise HTTPException(404, "Mission introuvable")
+    return m
+
+
+@app.get("/api/missions/{mid}/rapport")
+async def mission_report(mid: str, user=Depends(auth.current_user)):
+    m = await S["store"].get_object("mission", mid)
+    if not _can_see(user, m) or not m.get("rapport"):
+        raise HTTPException(404, "Rapport indisponible")
+    return Response(m["rapport"], media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="mission-{mid}.md"'})
+
+
+@app.post("/api/missions/{mid}/reprendre")
+async def mission_resume(mid: str, user=Depends(auth.current_user)):
+    m = await S["store"].get_object("mission", mid)
+    if not _can_see(user, m):
+        raise HTTPException(404, "Mission introuvable")
+    try:
+        return await S["missions"].resume(mid, user)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/missions/{mid}/annuler")
+async def mission_cancel(mid: str, user=Depends(auth.current_user)):
+    m = await S["store"].get_object("mission", mid)
+    if not _can_see(user, m):
+        raise HTTPException(404, "Mission introuvable")
+    return await S["missions"].cancel(mid)
+
+
+# ── Traces d'exécution des agents (audit) ────────────────────────────────────
+@app.get("/api/traces")
+async def trace_list(limit: int = 50, origine: str | None = None, user=Depends(auth.current_user)):
+    owner = None if {"sovra-admin", "conformite"} & set(user["roles"]) else user.get("sub")
+    rows = await S["store"].list_objects("trace", max(1, min(limit, 500)), owner=owner)
+    rows = [r for r in rows if (not origine or r.get("origine", "").startswith(origine))
+            and groupe.dans_filiale_active(user, r.get("filiale"))]
+    return {"traces": [{k: r.get(k) for k in ("id", "origine", "assistant", "assistant_name", "utilisateur",
+                                               "question", "created_at")}
+                       | {"outils": sum(1 for e in r.get("evenements", []) if e["type"] == "tool_call"),
+                          "verification": next((e.get("statut") for e in r.get("evenements", [])
+                                                if e["type"] == "verification"), None)} for r in rows]}
+
+
+@app.get("/api/traces/{tid}")
+async def trace_get(tid: str, user=Depends(auth.current_user)):
+    t = await S["store"].get_object("trace", tid)
+    if not _can_see(user, t):
+        raise HTTPException(404, "Trace introuvable")
+    return t
+
+
+# ── Serveur MCP (agents externes) ────────────────────────────────────────────
+@app.post("/mcp")
+async def mcp_endpoint(request: Request, user=Depends(auth.current_user)):
+    origin = request.headers.get("origin")
+    host = (origin or "").split("://")[-1].split(":")[0].rstrip("/")
+    if origin and host != settings.DOMAIN and not host.endswith("." + settings.DOMAIN):  # anti « DNS rebinding »
+        raise HTTPException(403, "Origine non autorisée")
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(mcp._err(None, -32700, "JSON invalide"), status_code=400)
+    msgs = body if isinstance(body, list) else [body]
+    out = [r for r in [await mcp.handle(m, user, S) for m in msgs] if r is not None]
+    if not out:
+        return Response(status_code=202)
+    return JSONResponse(out if isinstance(body, list) else out[0])
+
+
+@app.get("/mcp")
+async def mcp_stream():
+    return Response("Flux SSE non proposé : utilisez POST.", status_code=405, headers={"Allow": "POST"})
+
+
+class ChatReq(BaseModel):
+    assistant: str = "generaliste"
+    messages: list = Field(default_factory=list)
+    collection: str | None = None
+    mode: str = "agent"  # agent | rag
+
+
+@app.post("/api/chat")
+async def chat(req: ChatReq, user=Depends(auth.current_user)):
+    if not req.messages or req.messages[-1].get("role") != "user":
+        raise HTTPException(422, "Le dernier message doit provenir de l'utilisateur.")
+    msgs = [{"role": m["role"], "content": str(m.get("content", ""))[:20000]} for m in req.messages[-20:]]
+    return sse(S["runner"].run(req.assistant, msgs, user, req.collection, req.mode))
+
+
+class Feedback(BaseModel):
+    interaction_id: str
+    rating: int
+    comment: str | None = None
+
+
+@app.post("/api/feedback")
+async def feedback(fb: Feedback, user=Depends(auth.current_user)):
+    t = await S["store"].get_object("trace", fb.interaction_id)
+    if not t or t.get("owner") != user.get("sub"):  # on ne note que ses propres échanges
+        raise HTTPException(404, "Échange introuvable")
+    rating = 1 if fb.rating > 0 else -1
+    await S["store"].add_feedback({"interaction_id": fb.interaction_id, "rating": rating,
+                                   "comment": (fb.comment or "")[:2000] or None, "user_id": user["sub"]})
+    prev = await S["store"].get_object("retour", fb.interaction_id)
+    if rating < 0 and not prev:
+        await notifications.notify("retour.negatif", f"Avis négatif : {t.get('assistant_name') or t.get('assistant')}",
+                                   (fb.comment or "")[:200], roles=["conformite"], lien="qualite", niveau="action",
+                                   cle=f"ret:{fb.interaction_id}")
+    if rating < 0:  # avis négatif : file d'examen par la conformité
+        verif = next((e for e in t.get("evenements", []) if e["type"] == "verification"), {})
+        await S["store"].put_object("retour", fb.interaction_id, {
+            **{k: (prev or {}).get(k) for k in ("statut", "note", "traite_par", "traite_le")},
+            "statut": (prev or {}).get("statut") or "a_traiter", "commentaire": (fb.comment or "")[:2000],
+            "assistant": t.get("assistant"), "assistant_name": t.get("assistant_name"), "origine": t.get("origine"),
+            "question": t.get("question", "")[:2000], "reponse": t.get("reponse", "")[:6000],
+            "verification": verif.get("statut"), "utilisateur": user.get("name")}, owner=user.get("sub"))
+    elif prev and prev.get("statut") == "a_traiter":  # l'utilisateur a changé d'avis
+        await S["store"].delete_object("retour", fb.interaction_id)
+    if rating > 0:  # question réelle jugée utile + document cité : candidat pour le banc de recherche
+        evs = t.get("evenements", [])
+        srcs = next((e.get("sources") for e in evs if e["type"] == "sources"), []) or []
+        compte = {}  # document le PLUS cité dans la réponse (et non le premier venu)
+        for n in quality.CITE_RE.findall(t.get("reponse", "")):
+            titre = next((s_["titre"] for s_ in srcs if s_.get("n") == int(n)), None)
+            if titre:
+                compte[titre] = compte.get(titre, 0) + 1
+        doc = max(compte, key=compte.get) if compte else None
+        if doc:
+            await S["store"].put_object("candidat_recherche", fb.interaction_id, {
+                "question": t.get("question", "")[:500], "document": doc, "assistant": t.get("assistant")},
+                owner=user.get("sub"))
+    else:
+        await S["store"].delete_object("candidat_recherche", fb.interaction_id)
+    return {"ok": True}
+
+
+@app.get("/api/retours")
+async def feedback_queue(statut: str | None = None, user=Depends(auth.require("sovra-admin", "conformite"))):
+    rows = [r for r in await S["store"].list_objects("retour", 300) if not statut or r.get("statut") == statut]
+    return {"retours": rows, "a_traiter": sum(1 for r in rows if r.get("statut") == "a_traiter")}
+
+
+class RetourReq(BaseModel):
+    statut: str
+    note: str = ""
+
+
+@app.post("/api/retours/{rid}")
+async def feedback_handle(rid: str, body: RetourReq, user=Depends(auth.require("sovra-admin", "conformite"))):
+    r = await S["store"].get_object("retour", rid)
+    if not r:
+        raise HTTPException(404, "Retour introuvable")
+    if body.statut not in ("corrige", "sans_suite") or len(body.note.strip()) < 5:
+        raise HTTPException(422, "Statut « corrige » ou « sans_suite », avec une note d'au moins 5 caractères")
+    r.update(statut=body.statut, note=body.note.strip()[:2000], traite_par=user.get("name"), traite_le=audit.now())
+    await S["store"].put_object("retour", rid, {k: v for k, v in r.items()
+                                                if k not in ("id", "owner", "created_at", "updated_at")})
+    await audit.record("retour.traitement", user.get("name"), rid, statut=body.statut)
+    return await S["store"].get_object("retour", rid)
+
+
+# ── Notifications ────────────────────────────────────────────────────────────
+@app.get("/api/notifications")
+async def notif_list(user=Depends(auth.current_user)):
+    return await notifications.for_user(S["store"], user)
+
+
+class NotifRead(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+
+
+class NotifPrefs(BaseModel):
+    courriel: bool = True
+    niveaux: list[str] = Field(default_factory=lambda: ["critique", "action"])
+
+
+@app.get("/api/notifications/preferences")
+async def notif_prefs(user=Depends(auth.current_user)):
+    from . import diffusion
+    cfg = diffusion.config()
+    return {**await diffusion.prefs(S["store"], user.get("sub")), "courriel_actif": bool((cfg.get("courriel") or {}).get("actif")),
+            "email": user.get("email")}
+
+
+@app.put("/api/notifications/preferences")
+async def notif_prefs_set(body: NotifPrefs, user=Depends(auth.current_user)):
+    from . import diffusion
+    return await diffusion.set_prefs(S["store"], user.get("sub"), body.courriel, body.niveaux)
+
+
+@app.get("/api/notifications/envois")
+async def notif_deliveries(user=Depends(auth.require("sovra-admin"))):
+    from . import annuaire, diffusion
+    rows = await S["store"].list_objects("envoi", 200)
+    ann = await S["store"].list_objects("annuaire", 100000)
+    cfg = diffusion.config()
+    return {"envois": [{k: r.get(k) for k in ("id", "canal", "destinataire", "type", "niveau", "statut", "tentatives",
+                                               "detail", "created_at", "envoye_le")} for r in rows],
+            "resume": {s: sum(r["statut"] == s for r in rows) for s in ("a_envoyer", "en_cours", "envoye", "incertain",
+                                                                         "refuse", "echec")},
+            "courriel_actif": bool((cfg.get("courriel") or {}).get("actif")), "webhooks": len(cfg.get("webhooks") or []),
+            "annuaire": {"personnes": len(ann), "synchronisees": sum(p.get("source") == "keycloak" for p in ann),
+                         "derniere_synchro": max((p.get("synchro_le") or "" for p in ann), default="") or None,
+                         "synchro_active": annuaire.actif(), "erreur": annuaire.ETAT["erreur"]}}
+
+
+@app.post("/api/notifications/envois/{eid}/renvoi")
+async def notif_resend(eid: str, user=Depends(auth.require("sovra-admin"))):
+    from . import diffusion
+    try:
+        await diffusion.resend(S["store"], eid, user)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {"renvoye": eid}
+
+
+@app.post("/api/notifications/annuaire/synchro")
+async def notif_directory_sync(user=Depends(auth.require("sovra-admin"))):
+    from . import annuaire
+    if not annuaire.actif():
+        raise HTTPException(409, "Synchronisation de l'annuaire indisponible (Keycloak non configuré ou mode démonstration)")
+    r = await annuaire.sync(S["store"])
+    await audit.record("annuaire.synchro", user.get("name"), None, **r)
+    return r
+
+
+@app.post("/api/notifications/test")
+async def notif_test(user=Depends(auth.require("sovra-admin"))):
+    nid = await notifications.notify("test", "Essai de diffusion des notifications", "Message d'essai.",
+                                     utilisateur=user.get("sub"), roles=["sovra-admin"], lien="supervision",
+                                     niveau="critique", cle=f"test:{user.get('sub')}:{time.time()}")
+    return {"notification": nid}
+
+
+@app.post("/api/notifications/lu")
+async def notif_read(body: NotifRead, user=Depends(auth.current_user)):
+    await notifications.mark_read(S["store"], user, body.ids or None)
+    return await notifications.for_user(S["store"], user)
+
+
+# ── Conversations : côté serveur, par utilisateur (rien dans le navigateur), durée de conservation ─
+CONV_ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+
+
+class ConvReq(BaseModel):
+    assistant: str
+    titre: str = ""
+    messages: list = Field(default_factory=list)
+
+
+async def _my_conv(cid, user):
+    c = await S["store"].get_object("conversation", cid) if CONV_ID.match(cid) else None
+    if not c or c.get("owner") != user.get("sub") or not groupe.dans_filiale_active(user, c.get("filiale")):
+        raise HTTPException(404, "Conversation introuvable")  # même un administrateur ne lit pas celles d'autrui
+    return c
+
+
+@app.get("/api/conversations")
+async def conv_list(user=Depends(auth.current_user)):
+    rows = [r for r in await S["store"].list_objects("conversation", 100, owner=user.get("sub"))
+            if groupe.dans_filiale_active(user, r.get("filiale"))]
+    return {"conversations": [{"id": r["id"], "assistant": r.get("assistant"), "titre": r.get("titre"),
+                               "messages": len(r.get("messages", [])), "updated_at": r["updated_at"]} for r in rows],
+            "conservation_jours": settings.CONVERSATIONS_RETENTION_DAYS}
+
+
+@app.get("/api/conversations/{cid}")
+async def conv_get(cid: str, user=Depends(auth.current_user)):
+    return await _my_conv(cid, user)
+
+
+@app.put("/api/conversations/{cid}")
+async def conv_put(cid: str, body: ConvReq, user=Depends(auth.current_user)):
+    if not CONV_ID.match(cid):
+        raise HTTPException(422, "Identifiant de conversation invalide")
+    existing = await S["store"].get_object("conversation", cid)
+    if existing and existing.get("owner") != user.get("sub"):
+        raise HTTPException(404, "Conversation introuvable")
+    data = {"assistant": body.assistant[:64], "titre": body.titre[:120], "messages": body.messages[-200:]}
+    if len(json.dumps(data, ensure_ascii=False)) > 2_000_000:
+        raise HTTPException(413, "Conversation trop volumineuse : commencez-en une nouvelle")
+    await S["store"].put_object("conversation", cid, data, owner=user.get("sub"))
+    return {"ok": True}
+
+
+@app.delete("/api/conversations/{cid}")
+async def conv_delete(cid: str, user=Depends(auth.current_user)):
+    await _my_conv(cid, user)
+    await S["store"].delete_object("conversation", cid)
+    return {"ok": True}
+
+
+# ── CODEX : connaissance ─────────────────────────────────────────────────────
+@app.get("/api/documents")
+async def documents(collection: str | None = None, user=Depends(auth.current_user)):
+    esp = set(tools.espaces_for(user["roles"], user))
+    docs = [d for d in await S["store"].list_documents(collection) if d["espace"] in esp]
+    colls = await S["store"].collections()
+    if groupe.actif():  # rien sur les collections d'une autre filiale, pas même leurs volumes
+        par = {}
+        for d in docs:
+            if d.get("status") == "pret":
+                c = par.setdefault(d["collection"], {"name": d["collection"], "documents": 0, "chunks": 0, "espaces": set()})
+                c["documents"] += 1
+                c["chunks"] += d.get("chunks") or 0
+                c["espaces"].add(d["espace"])
+        colls = [{**c, "espaces": sorted(c["espaces"])} for c in par.values()]
+    return {"documents": docs, "collections": colls, "espaces": sorted(esp)}
+
+
+@app.post("/api/documents")
+async def upload(bg: BackgroundTasks, files: list[UploadFile] = File(...),
+                 collection: str = Form(settings.DEFAULT_COLLECTION), espace: str = Form("general"),
+                 remplace: str = Form(""), niveau: str = Form("filiale"),
+                 user=Depends(auth.require("sovra-admin", "conformite", "analyste-risque", "data-scientist", "conseiller"))):
+    titre = ""
+    if remplace:  # nouvelle version explicite d'un document existant : même titre, même espace
+        prev = await S["codex"]._doc(remplace)
+        if not prev or prev["status"] not in ("pret", "quarantaine") or len(files) != 1:
+            raise HTTPException(422, "Nouvelle version : un seul fichier, pour un document en vigueur")
+        titre, espace, collection = prev["titre"], prev["espace"], prev["collection"]
+        if "/" in espace:
+            groupe.espace_ecriture(user, espace)  # droit d'écriture au niveau du document (filiale, régulateur, groupe)
+    else:
+        espace = groupe.espace_ecriture(user, espace, niveau)  # groupe inactif : inchangé
+    if espace not in tools.espaces_for(user["roles"], user):
+        raise HTTPException(403, "Espace documentaire non autorisé")
+    if not settings.layer_on("codex") and not settings.DEMO:
+        raise HTTPException(409, "La couche CODEX est désactivée")
+    jobs = []
+    for f in files[:20]:
+        raw = await f.read()
+        if len(raw) > 100 * 1024 * 1024:
+            raise HTTPException(413, f"{f.filename} : 100 Mo maximum")
+        jid = new_id("job_")
+        await S["store"].create_job({"id": jid, "filename": f.filename, "collection": collection, "espace": espace,
+                                     "status": "en_file", "progress": 0, "message": "En file d'attente",
+                                     "created_by": user["sub"]})
+        bg.add_task(S["codex"].ingest, jid, f.filename, raw, f.content_type, collection, espace, titre, user["sub"])
+        # empreinte du fichier versé : la base documentaire qui fonde les réponses est elle-même traçable
+        await audit.record("document.ajout", user.get("name"), jid, fichier=f.filename, collection=collection,
+                           espace=espace, octets=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+        jobs.append(jid)
+    return {"jobs": jobs}
+
+
+@app.get("/api/jobs")
+async def jobs(user=Depends(auth.current_user)):
+    esp = set(tools.espaces_for(user["roles"], user))  # le nom d'un fichier RH ne s'affiche pas hors habilitation
+    return {"jobs": [j for j in await S["store"].list_jobs() if j.get("espace") in esp]}
+
+
+async def _doc_in_scope(doc_id, user):
+    """Document visible ET modifiable par l'utilisateur (suppression, libération, rétablissement, original).
+    Groupe multi-filiales : un document du régulateur ou du groupe se lit partout, mais ne se modifie que par les
+    fonctions dont le périmètre couvre toutes les filiales concernées."""
+    d = await S["codex"]._doc(doc_id)
+    if not d or d["espace"] not in tools.espaces_for(user["roles"], user):
+        raise HTTPException(404, "Document introuvable")
+    groupe.espace_ecriture(user, d["espace"]) if "/" in d["espace"] else None
+    return d
+
+
+@app.delete("/api/documents/{doc_id}")
+async def delete_doc(doc_id: str, user=Depends(auth.require("sovra-admin", "conformite"))):
+    d = await _doc_in_scope(doc_id, user)
+    await S["codex"].delete(doc_id)
+    await audit.record("document.suppression", user.get("name"), doc_id, titre=d["titre"], version=d.get("version"),
+                       sha256=d.get("sha256"))
+    return {"ok": True}
+
+
+@app.post("/api/documents/{doc_id}/liberation")
+async def release_doc(doc_id: str, user=Depends(auth.require("sovra-admin", "conformite"))):
+    await _doc_in_scope(doc_id, user)
+    try:
+        d = await S["codex"].release(doc_id, user)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    await audit.record("document.liberation", user.get("name"), doc_id, sha256=d.get("sha256"))
+    return d
+
+
+class RestoreReq(BaseModel):
+    motif: str = ""
+
+
+@app.post("/api/documents/{doc_id}/retablissement")
+async def restore_doc(doc_id: str, body: RestoreReq, user=Depends(auth.require("sovra-admin", "conformite"))):
+    await _doc_in_scope(doc_id, user)
+    try:
+        return await S["codex"].request_restore(doc_id, body.motif, user)
+    except LookupError as e:
+        raise HTTPException(409, str(e))
+    except PermissionError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/documents/{doc_id}/original")
+async def supply_original(doc_id: str, file: UploadFile = File(...),
+                          user=Depends(auth.require("sovra-admin", "conformite"))):
+    await _doc_in_scope(doc_id, user)
+    try:
+        return await S["codex"].supply_original(doc_id, await file.read(), user)
+    except LookupError as e:
+        raise HTTPException(409, str(e))
+    except PermissionError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/codex/originaux")
+async def codex_originals(user=Depends(auth.require("sovra-admin", "conformite"))):
+    return await S["codex"].originals.stats()
+
+
+@app.post("/api/codex/originaux/migration")
+async def codex_originals_migrate(user=Depends(auth.require("sovra-admin"))):
+    """Déplace vers le stockage objet les originaux versés avant le passage à S3 (copie relue et vérifiée)."""
+    o = S["codex"].originals
+    if not o.s3:
+        raise HTTPException(409, "Le stockage objet n'est pas configuré (core.originaux.stockage: s3)")
+    r = await o.migrate()
+    await audit.record("codex.originaux.migration", user.get("name"), None, deplaces=r["deplaces"],
+                       echecs=len(r["echecs"]), octets=r["octets"])
+    return {**r, "restants": len(await S["store"].list_originals("base"))}
+
+
+@app.get("/api/codex/index")
+async def codex_index(user=Depends(auth.require("sovra-admin", "conformite"))):
+    return {"modele_actuel": settings.EMBED_MODEL, "collections": [
+        {"collection": c["name"], **{k: v for k, v in (await S["codex"].meta(c["name"])).items()
+                                     if k not in ("id", "owner", "created_at", "updated_at")}}
+        for c in await S["store"].collections()]}
+
+
+@app.post("/api/codex/reindexation")
+async def codex_reindex(bg: BackgroundTasks, collection: str = settings.DEFAULT_COLLECTION,
+                        user=Depends(auth.require("sovra-admin"))):
+    bg.add_task(_safe, S["codex"].reindex(collection, user.get("name")), "réindexation")
+    return {"lancee": True, "collection": collection}
+
+
+@app.post("/api/documents/reanalyse")
+async def docs_rescan(user=Depends(auth.require("sovra-admin", "conformite"))):
+    return await S["codex"].rescan(user.get("name"))
+
+
+@app.post("/api/codex/injection/mesure")
+async def injection_measure(user=Depends(auth.require("sovra-admin", "conformite"))):
+    """Ce que vaut la détection : règles (réglage et contrôle) et, hors démonstration, avis du modèle (contrôle)."""
+    from . import injection
+    reg, ctl, ctl2 = (injection.corpus("injections"), injection.corpus("injections_controle"),
+                      injection.corpus("injections_controle2"))
+    reels = {"pieges": [], "innocents": injection.corpus("innocents_reels")["innocents"]}
+    ctl_all = {"pieges": ctl["pieges"] + ctl2["pieges"], "innocents": ctl["innocents"] + ctl2["innocents"]}
+    r = {"regles": {"reglage": injection.measure(reg), "controle": injection.measure(ctl_all),
+                    "textes_reels": injection.measure(reels)},
+         "modele": None if settings.DEMO else await injection.measure_judge(S["llm"], ctl_all),
+         "mode": settings.INJECTION_JUDGE, "le": audit.now(), "par": user.get("name")}
+    await S["store"].put_object("injection_mesure", "dernier", r)
+    await audit.record("codex.injection_mesure", user.get("name"), None, rappel_regles=r["regles"]["controle"]["rappel"],
+                       rappel_modele=(r["modele"] or {}).get("rappel"))
+    return r
+
+
+@app.get("/api/codex/injection/mesure")
+async def injection_measure_last(user=Depends(auth.require("sovra-admin", "conformite"))):
+    return await S["store"].get_object("injection_mesure", "dernier") or {}
+
+
+@app.post("/api/codex/evaluation")
+async def codex_eval(user=Depends(auth.require("sovra-admin", "conformite"))):
+    return await rag.record_measure(S["store"], S["codex"], user.get("name"))
+
+
+@app.get("/api/codex/evaluation")
+async def codex_eval_last(user=Depends(auth.require("sovra-admin", "conformite"))):
+    r = await S["store"].get_object("codex_eval", "dernier") or {}
+    hist = (await S["store"].get_object("codex_eval_hist", "banque") or {}).get("mesures", [])
+    return {**r, "historique": [{k: h[k] for k in ("le", "cas", "hit1", "hitk", "mrr")} for h in hist]} if r else {}
+
+
+@app.get("/api/codex/jeu")
+async def codex_suite(user=Depends(auth.require("sovra-admin", "conformite"))):
+    cases, source, demo = await rag.retrieval_suite(S["store"])
+    return {"cas": cases, "source": source, "jeu_demo": demo, "minimum_conseille": rag.ECHANTILLON_MIN,
+            "candidats": await rag.suite_candidates(S["store"], S["codex"], cases)}
+
+
+class SuiteReq(BaseModel):
+    cas: list
+
+
+@app.put("/api/codex/jeu")
+async def codex_suite_save(body: SuiteReq, user=Depends(auth.require("sovra-admin", "conformite"))):
+    titres = [d["titre"].lower() for d in await S["store"].list_documents() if d["status"] == "pret"]
+    cas, errs = [], []
+    for i, c in enumerate(body.cas[:1000]):
+        q, att = str(c.get("question", "")).strip(), str(c.get("attendu", "")).strip()
+        if len(q) < 10 or len(att) < 3:
+            errs.append(f"cas {i + 1} : question (10 car.) et document attendu requis")
+        elif not any(att.lower() in t for t in titres):
+            errs.append(f"cas {i + 1} : aucun document en vigueur ne correspond à « {att} »")
+        else:
+            cas.append({"id": str(c.get("id") or f"cas-{i + 1}")[:60], "question": q[:500], "attendu": att[:200]})
+    if errs:
+        raise HTTPException(422, " ; ".join(errs[:5]))
+    await S["store"].put_object("recherche_jeu", "banque", {"cas": cas, "par": user.get("name")})
+    await audit.record("codex.jeu", user.get("name"), None, cas=len(cas), empreinte=audit.fp(cas))
+    return {"cas": len(cas)}
+
+
+@app.get("/api/codex/lacunes")
+async def codex_gaps(user=Depends(auth.require("sovra-admin", "conformite"))):
+    rows = await S["store"].list_objects("lacune", 500)
+    return {"lacunes": rag.gaps_summary(rows)[:100], "total": len(rows)}
+
+
+class SearchReq(BaseModel):
+    query: str
+    collection: str | None = None
+    top_k: int = 8
+
+
+@app.post("/api/search")
+async def search(req: SearchReq, user=Depends(auth.current_user)):
+    t0 = time.perf_counter()
+    res = await S["codex"].retrieve(req.query, req.collection, tools.espaces_for(user["roles"], user), min(req.top_k, 20))
+    from .coffre import DEGRADES
+    deg = DEGRADES.get() or []
+    return {"resultats": res, "duree_ms": int((time.perf_counter() - t0) * 1000),
+            "avertissements": [f"Documents de la filiale {d['filiale']} non consultés : {d['motif']}" for d in deg]}
+
+
+# ── MANDATE : décisions (quatre yeux) ────────────────────────────────────────
+@app.get("/api/approvals")
+async def approvals(status: str | None = None, pour_moi: bool = False, user=Depends(auth.current_user)):
+    D = S["decisions"]
+    rows = [D.decorate(await D.ensure(a), user) for a in await S["store"].list_approvals(status, filiale=groupe.filiale_de(user))]
+    if pour_moi:
+        rows = [a for a in rows if a.get("peut_signer")]
+    return {"approvals": rows}
+
+
+class Decision(BaseModel):
+    decision: str  # approuvee | rejetee
+    comment: str = ""
+
+
+@app.post("/api/approvals/{aid}/decision")
+async def decide(aid: str, d: Decision, user=Depends(auth.current_user)):
+    """Signature d'une demande selon la matrice de délégation (rôles, paliers de montant, escalade)."""
+    await _approval_dans_filiale(aid, user)
+    try:
+        return await S["decisions"].sign(aid, user, d.decision, d.comment)
+    except DecisionError as e:
+        raise HTTPException(e.status, e.message)
+    except RegistryError as e:
+        raise HTTPException(502, f"Registre MLflow : {e} — la demande reste en attente")
+
+
+async def _approval_dans_filiale(aid, user):
+    a = await S["store"].get_approval(aid)
+    if not a or not groupe.dans_filiale_active(user, a.get("filiale")):  # une autre filiale : la demande n'existe pas
+        raise HTTPException(404, "Demande introuvable")
+    return a
+
+
+@app.get("/api/approvals/{aid}")
+async def approval_get(aid: str, user=Depends(auth.current_user)):
+    a = await _approval_dans_filiale(aid, user)
+    a = await S["decisions"].ensure(a)
+    return {**S["decisions"].decorate(a, user), "evenements": await S["store"].list_approval_events(aid)}
+
+
+@app.get("/api/decisions/indicateurs")
+async def decisions_kpis(user=Depends(auth.current_user)):
+    return await S["decisions"].indicators(user)
+
+
+@app.get("/api/decisions/matrice")
+async def decisions_matrix(user=Depends(auth.current_user)):
+    m = S["decisions"].matrice(groupe.filiale_de(user))
+    return {k: m[k] for k in ("devise", "delais_h", "escalade", "regles", "motif_min")}
+
+
+# ── AUGUR : scoring ──────────────────────────────────────────────────────────
+@app.post("/api/score/fraude")
+async def score(tx: dict, user=Depends(auth.current_user)):
+    try:
+        return await scoring.score(tx)
+    except InvalidInput as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/score/credit")
+async def score_credit(dossier: dict, user=Depends(auth.current_user)):
+    try:
+        return await scoring.score_credit(dossier)
+    except InvalidInput as e:
+        raise HTTPException(422, str(e))
+
+
+# ── AUGUR : registre des modèles, dérive, promotion à quatre yeux ────────────
+def _kind(kind):
+    if kind not in MODELES_AUGUR:
+        raise HTTPException(404, "Modèle inconnu (fraude | credit)")
+    return kind
+
+
+@app.get("/api/augur/modeles")
+async def augur_models(user=Depends(auth.current_user)):
+    R, out = scoring.REGISTRY, []
+    for k in MODELES_AUGUR:
+        spec = R.models[k].spec
+        try:
+            versions, err = await R.versions(k), None
+        except RegistryError as e:
+            versions, err = [], str(e)
+        out.append({"type": k, "nom": MODELES_AUGUR[k], "en_service": {
+            **R.models[k].ident, "version_modele": spec.get("version"), "metriques": spec["metriques"],
+            "equite": spec.get("equite"), "seuils": spec["seuils"], "performance_seuils": spec.get("performance_seuils"),
+            "calibration": spec.get("calibration"), "entrainement": spec.get("entrainement"),
+            "coefficients": spec["coefficients"]}, "registre": {**R.meta[k], "erreur_liste": err},
+            "derive": R.drift(k), "versions": versions})
+    return {"modeles": out, "registre_configure": bool(R.url)}
+
+
+@app.get("/api/augur/modeles/{kind}/fiche")
+async def augur_card(kind: str, version: str | None = None, user=Depends(auth.current_user)):
+    try:
+        text = await scoring.REGISTRY.fiche(_kind(kind), version)
+    except RegistryError as e:
+        raise HTTPException(502, str(e))
+    return {"type": kind, "version": version, "fiche": text}
+
+
+@app.get("/api/augur/modeles/{kind}/controles/{version}")
+async def augur_checks(kind: str, version: str, user=Depends(auth.current_user)):
+    try:
+        return await scoring.REGISTRY.controles(_kind(kind), version)
+    except (RegistryError, ValueError) as e:
+        raise HTTPException(502, str(e))
+
+
+class Promotion(BaseModel):
+    version: str
+    motif: str = ""
+
+
+@app.post("/api/augur/modeles/{kind}/promotion")
+async def augur_promote(kind: str, body: Promotion, user=Depends(auth.require("data-scientist", "analyste-risque"))):
+    try:
+        c = await scoring.REGISTRY.controles(_kind(kind), body.version)
+    except (RegistryError, ValueError) as e:
+        raise HTTPException(502, str(e))
+    if not c["conforme"]:
+        raise HTTPException(422, {"message": "Contrôles bloquants non satisfaits", "controles": c["controles"]})
+    if any(a["kind"] == "promotion_modele" and a["payload"].get("type") == kind and a["payload"].get("version") == body.version
+           for a in await S["store"].list_approvals("en_attente")):
+        raise HTTPException(409, "Une demande de mise en production est déjà en attente pour cette version")
+    m, p = c["metriques"], c["metriques_production"]
+    return await S["store"].create_approval({
+        "id": new_id("act_"), "kind": "promotion_modele", "risk": "eleve" if kind == "credit" else "modere",
+        "title": f"Mise en production du modèle {MODELES_AUGUR[kind]} v{body.version}",
+        "summary": f"AUC {m['auc']} (en production : {p['auc']}) · Gini {m['gini']} · KS {m['ks']}"
+                   + (f" · ratio d'impact {c['equite']['ratio_impact']}" if c.get("equite") else "")
+                   + (f". Motif : {body.motif}" if body.motif else ""),
+        "payload": {"type": kind, "version": body.version, "controles": c["controles"]},
+        "requested_by": user.get("name"), "assistant": "augur"})
+
+
+@app.post("/api/tools/pret")
+async def pret(body: dict, user=Depends(auth.current_user)):
+    try:
+        return tools.simuler_pret(**body)
+    except TypeError as e:
+        raise HTTPException(422, str(e))
+
+
+# ── Surveillance temps réel ──────────────────────────────────────────────────
+@app.get("/api/surveillance")
+async def surveillance(statut: str | None = None, user=Depends(auth.require("conformite", "analyste-risque"))):
+    sv = S["surveillance"]
+    alerts = await S["store"].list_alerts(statut, filiale=groupe.filiale_de(user))
+    return {"actif": sv.active, "sources": sv.status, "seuils": sv.seuils, "alertes": alerts,
+            "compteurs": {n: sum(1 for a in alerts if a["niveau"] == n) for n in ("critique", "élevé", "modéré")}}
+
+
+@app.get("/api/surveillance/flux")
+async def surveillance_flux(user=Depends(auth.require("conformite", "analyste-risque"))):
+    """Flux des nouvelles alertes. Lecture périodique de la base : fonctionne aussi lorsque la surveillance
+    tourne dans un autre conteneur (déploiement Kubernetes à plusieurs réplicas)."""
+    async def gen():
+        fil = groupe.filiale_de(user)
+        seen = {a["id"] for a in await S["store"].list_alerts(limit=100, filiale=fil)}
+        yield {"type": "battement"}
+        while True:
+            await asyncio.sleep(2)
+            for a in reversed(await S["store"].list_alerts(limit=50, filiale=fil)):
+                if a["id"] not in seen:
+                    seen.add(a["id"])
+                    yield {"type": "alerte", "alerte": a}
+            yield {"type": "battement"}
+    return sse(gen())
+
+
+class AlertUpdate(BaseModel):
+    statut: str  # en_analyse | close
+    commentaire: str = ""
+
+
+@app.post("/api/surveillance/alertes/{aid}")
+async def alert_update(aid: str, u: AlertUpdate, user=Depends(auth.require("conformite", "analyste-risque"))):
+    if u.statut not in ("en_analyse", "close"):
+        raise HTTPException(422, "Statut invalide")
+    if u.statut == "close" and len(u.commentaire.strip()) < 5:
+        raise HTTPException(422, "Motif de clôture obligatoire")
+    if groupe.actif() and not any(a["id"] == aid for a in await S["store"].list_alerts(
+            limit=5000, filiale=groupe.filiale_de(user))):
+        raise HTTPException(404, "Alerte introuvable")
+    return await S["store"].update_alert(aid, statut=u.statut, commentaire=u.commentaire, traite_par=user.get("name"))
+
+
+# ── Dossiers d'enquête ───────────────────────────────────────────────────────
+ENQUETE = ("conformite", "analyste-risque")
+
+
+async def _case_dans_filiale(cid, user):
+    c = await S["store"].get_case(cid)
+    if c and not groupe.dans_filiale_active(user, c.get("filiale")):
+        raise HTTPException(404, "Dossier introuvable")
+
+
+def _case_or_404(case):
+    if not case:
+        raise HTTPException(404, "Dossier introuvable")
+    return S["cases"].decorate(case)
+
+
+@app.get("/api/dossiers")
+async def cases_list(statut: str | None = None, moi: bool = False, user=Depends(auth.require(*ENQUETE))):
+    rows = await S["store"].list_cases(statut=statut, assigne_a=user.get("name") if moi else None, limit=500,
+                                       filiale=groupe.filiale_de(user))
+    rows = [S["cases"].decorate(c) for c in rows]
+    order = {"critique": 0, "élevée": 1, "normale": 2}
+    rows.sort(key=lambda c: (c["statut"] == "clos", not c["en_retard"], order.get(c["priorite"], 3), str(c.get("echeance"))))
+    return {"dossiers": rows, "qualifications": QUALIFICATIONS}
+
+
+@app.get("/api/dossiers/indicateurs")
+async def cases_kpis(user=Depends(auth.require(*ENQUETE))):
+    return await S["cases"].indicators(groupe.filiale_de(user))
+
+
+@app.get("/api/dossiers/{cid}")
+async def case_get(cid: str, user=Depends(auth.require(*ENQUETE))):
+    await _case_dans_filiale(cid, user)
+    case = _case_or_404(await S["store"].get_case(cid))
+    mission = await S["store"].get_object("mission", case["mission_id"]) if case.get("mission_id") else None
+    return {"dossier": case, "alertes": await S["store"].alerts_for_case(cid),
+            "evenements": await S["store"].list_case_events(cid),
+            "mission": {k: mission.get(k) for k in ("id", "statut", "etape_courante", "nom")} | {"etapes": len(mission["etapes"])}
+            if mission else None, "qualifications": QUALIFICATIONS,
+            "validation_requise": {q: S["cases"].needs_validation(case, q) for q in QUALIFICATIONS}}
+
+
+class CaseNote(BaseModel):
+    texte: str
+
+
+class CaseAssign(BaseModel):
+    utilisateur: str | None = None
+
+
+class CaseClose(BaseModel):
+    qualification: str
+    motif: str
+
+
+async def _case_action(coro):
+    try:
+        return await coro
+    except CaseError as e:
+        raise HTTPException(422 if "introuvable" not in str(e) else 404, str(e))
+
+
+@app.post("/api/dossiers/{cid}/commentaire")
+async def case_comment(cid: str, body: CaseNote, user=Depends(auth.require(*ENQUETE))):
+    await _case_dans_filiale(cid, user)
+    return await _case_action(S["cases"].comment(cid, body.texte, user.get("name")))
+
+
+@app.post("/api/dossiers/{cid}/affectation")
+async def case_assign(cid: str, body: CaseAssign, user=Depends(auth.require(*ENQUETE))):
+    await _case_dans_filiale(cid, user)
+    return S["cases"].decorate(await _case_action(S["cases"].assign(cid, body.utilisateur or user.get("name"), user.get("name"))))
+
+
+@app.post("/api/dossiers/{cid}/cloture")
+async def case_close(cid: str, body: CaseClose, user=Depends(auth.require(*ENQUETE))):
+    await _case_dans_filiale(cid, user)
+    case, approval = await _case_action(S["cases"].request_closure(cid, body.qualification, body.motif, user))
+    return {"dossier": S["cases"].decorate(case), "demande": approval}
+
+
+@app.post("/api/dossiers/{cid}/investigation")
+async def case_investigate(cid: str, user=Depends(auth.require(*ENQUETE))):
+    await _case_dans_filiale(cid, user)
+    case = _case_or_404(await S["store"].get_case(cid))
+    if case["statut"] == "clos":
+        raise HTTPException(422, "Dossier clos")
+    alerts = await S["store"].alerts_for_case(cid)
+    resume = " ; ".join(f"{a['reference']} : {', '.join(a['motifs'])} (montant "
+                        f"{((a.get('details') or {}).get('operation') or {}).get('montant')} "
+                        f"{((a.get('details') or {}).get('operation') or {}).get('devise', '')})" for a in alerts[-5:])
+    try:
+        m = await S["missions"].launch("investigation-lcbft", {"client_id": case["entite"], "alerte": resume[:1000]},
+                                       user, dossier_id=cid)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    await S["cases"].link_mission(cid, m, user.get("name"))
+    return m
+
+
+@app.get("/api/dossiers/{cid}/rapport")
+async def case_report(cid: str, user=Depends(auth.require(*ENQUETE))):
+    await _case_dans_filiale(cid, user)
+    return {"rapport": await _case_action(S["cases"].report(cid))}
+
+
+# ── Conformité : registre IA et journal d'audit ──────────────────────────────
+async def _systems():
+    runs = [r for r in await S["store"].list_eval_runs(5) if r.get("statut") == "termine"]
+    last = {"score": runs[0]["score"], "date": runs[0]["created_at"]} if runs else None
+    return compliance.registry(last, await agents.custom_assistants(S["store"]))
+
+
+@app.get("/api/conformite/registre")
+async def registre(user=Depends(auth.current_user)):
+    return {"systemes": await _systems(), "referentiel": "Règlement (UE) 2024/1689 sur l'IA (indicatif)",
+            "avertissement": "Qualification indicative, à valider par la fonction conformité de l'établissement."}
+
+
+async def _doc_context(s):
+    ctx = {"genere_le": audit.now(), "banque": settings.ORG,
+           "integrite": audit.JOURNAL.last_report or await audit.JOURNAL.verify(),
+           "matrice": S["decisions"].m if "proposer_action" in s.get("outils", []) or s["id"].startswith("augur-") else None}
+    if s["id"].startswith("augur-"):
+        kind = s["id"].split("-", 1)[1]
+        ctx["modele"], ctx["derive"] = scoring.REGISTRY.models[kind].spec, scoring.REGISTRY.drift(kind)
+        if ctx["matrice"]:
+            ctx["matrice"] = {**ctx["matrice"], "regles": {"promotion_modele": ctx["matrice"]["regles"]["promotion_modele"]}}
+        changes = []
+        for e in await S["store"].list_audit(type_="decision.finale", limit=5000):
+            a = await S["store"].get_approval(e["objet"])
+            if a and a["kind"] == "promotion_modele" and (a.get("payload") or {}).get("type") == kind:
+                changes.append(e)
+        ctx["changements"] = changes
+    else:
+        aid = s["id"].split("-", 1)[1]
+        o = await S["store"].get_object("assistant", aid)
+        if o:
+            v = S["studio"].view(o)
+            if v.get("publiee"):
+                v["essai_publie"] = next((e for e in (studio_mod.migrate(o).get("essais") or [])
+                                          if e["id"] == v["publiee"].get("essai_id")), None)
+                ctx["studio"] = v
+            ctx["changements"] = await S["store"].list_audit(objet=aid, limit=5000)
+    return ctx
+
+
+@app.get("/api/conformite/documentation")
+async def documentation_all(user=Depends(auth.require("conformite", "sovra-admin"))):
+    systems = await _systems()
+    parts = [compliance.documentation(s, await _doc_context(s)) for s in systems]
+    await audit.record("conformite.documentation", user.get("name"), "tous", systemes=len(systems))
+    return {"markdown": "\n\n---\n\n".join(parts), "systemes": len(systems)}
+
+
+@app.get("/api/conformite/documentation/{sid}")
+async def documentation_one(sid: str, user=Depends(auth.require("conformite", "sovra-admin"))):
+    s = next((x for x in await _systems() if x["id"] == sid), None)
+    if not s:
+        raise HTTPException(404, "Système inconnu")
+    await audit.record("conformite.documentation", user.get("name"), sid)
+    return {"markdown": compliance.documentation(s, await _doc_context(s)), "systeme": sid}
+
+
+@app.get("/api/conformite/journal/{kind}")
+async def journal(kind: str, depuis: str | None = None, jusqua: str | None = None,
+                  user=Depends(auth.require("conformite", "sovra-admin"))):
+    if kind not in compliance.EXPORTS:
+        raise HTTPException(404, "Journal inconnu")
+    d1 = depuis or (date.today() - timedelta(days=30)).isoformat()
+    d2 = jusqua or date.today().isoformat()
+    rows = await S["store"].audit_rows(kind, d1, d2)
+    await audit.record("audit.export", user.get("name"), kind, depuis=d1, jusqua=d2, lignes=len(rows))
+    return Response(compliance.to_csv(kind, rows), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="sovra-{kind}-{d1}-{d2}.csv"'})
+
+
+# ── Journal d'audit infalsifiable ─────────────────────────────────────────────
+AUDITEURS = ("conformite", "sovra-admin")
+
+
+@app.get("/api/audit/integrite")
+async def audit_integrity(user=Depends(auth.require(*AUDITEURS))):
+    return audit.JOURNAL.last_report or await audit.JOURNAL.verify()
+
+
+@app.post("/api/audit/verification")
+async def audit_verify(user=Depends(auth.require(*AUDITEURS))):
+    r = await audit.JOURNAL.verify()
+    await audit.record("audit.verification", user.get("name"), None, integre=r["integre"], entrees=r["entrees"],
+                       anomalies=len(r["anomalies"]))
+    return r
+
+
+@app.post("/api/audit/sceau")
+async def audit_seal(user=Depends(auth.require(*AUDITEURS))):
+    return {"sceau": await audit.JOURNAL.seal()}
+
+
+@app.get("/api/audit/cles")
+async def audit_keys(user=Depends(auth.current_user)):
+    """Clés publiques de scellement : à remettre aux auditeurs pour une vérification indépendante."""
+    j = audit.JOURNAL
+    return {"cle_courante": {"id": j.signer.id, "publique": j.signer.public, "ephemere": j.signer.ephemere},
+            "cles_de_confiance": [{"id": k, "publique": v} for k, v in j.trusted.items()]}
+
+
+@app.get("/api/audit/export")
+async def audit_export(user=Depends(auth.require(*AUDITEURS))):
+    """Export intégral (JSON Lines) pour une vérification INDÉPENDANTE (tools/verifier_audit.py)."""
+    if groupe.actif() and set(groupe.filiales()) - set(groupe.perimetre(user)):
+        raise HTTPException(403, "Journal intégral : réservé aux fonctions du groupe ; utilisez l'export par filiale "
+                                 "ou par régulateur (/api/groupe/audit)")
+    await audit.record("audit.export", user.get("name"), "journal_integral")
+
+    async def lines():
+        after = 0
+        while True:
+            page = await S["store"].list_audit(after_seq=after, limit=5000)
+            if not page:
+                break
+            for e in page:
+                yield json.dumps({k: e[k] for k in ("seq", "ts", "type", "acteur", "objet", "canon", "hash")},
+                                 ensure_ascii=False) + "\n"
+            after = page[-1]["seq"]
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Content-Disposition": 'attachment; filename="sovra-journal-audit.jsonl"'})
+
+
+# ── Groupe multi-filiales ────────────────────────────────────────────────────
+@app.get("/api/groupe")
+async def groupe_view(user=Depends(auth.current_user)):
+    from . import coffre
+    return {**groupe.decrire(), "perimetre": groupe.perimetre(user), "filiale": groupe.filiale_de(user),
+            "coffre": coffre.COFFRE.etat() if groupe.actif() else None,
+            "index_protege": S["codex"].index.etat() if groupe.actif() and S.get("codex") and hasattr(S["codex"].index, "etat") else None,
+            "index_bits": settings.INDEX_BITS}
+
+
+async def _synthese_locale(fils):
+    """Volumes par filiale servie par CETTE instance (jamais de contenu)."""
+    compte = await S["store"].compte_par_filiale(groupe.siege())
+    docs = await S["store"].list_documents()
+    out = []
+    for f in fils:
+        niv = lambda d, f=f: groupe.niveau_de(d["espace"])  # noqa: E731
+        prof = await S["profil"].get(f)
+        out.append({"id": f, **{k: v for k, v in groupe.filiales()[f].items() if k in ("nom", "pays", "zone", "regulateur", "devise")},
+                    **{k: compte.get(f, {}).get(k, 0) for k in ("decisions_en_attente", "alertes_ouvertes",
+                                                                 "dossiers_ouverts", "interactions")},
+                    "documents": sum(1 for d in docs if d.get("status") == "pret" and (
+                        niv(d)[:2] == ("filiale", f) or (niv(d)[0] is None and f == groupe.siege()))),
+                    "connecteurs": sum(1 for c in (tools.REGISTRY.connectors.values() if tools.REGISTRY else [])
+                                       if tools.REGISTRY.filiale_de(c) == f),
+                    "profil_version": prof.get("version", 0),
+                    "devise_matrice": S["decisions"].matrice(f)["devise"], "instance": "locale"})
+    communs = {"regulateur": {z: sum(1 for d in docs if d.get("status") == "pret" and groupe.niveau_de(d["espace"])[:2] == ("regulateur", z))
+                              for z in groupe.zones()},
+               "groupe": sum(1 for d in docs if d.get("status") == "pret" and groupe.niveau_de(d["espace"])[0] == "groupe")}
+    return out, communs
+
+
+@app.get("/api/groupe/diagnostic")
+async def groupe_diagnostic(user=Depends(auth.current_user)):
+    """Recette de l'annuaire : groupes reçus dans le jeton, règle appliquée à chacun, périmètre obtenu, alertes."""
+    if not groupe.actif():
+        raise HTTPException(404, "Groupe multi-filiales non activé")
+    return groupe.diagnostiquer(user)
+
+
+@app.get("/api/groupe/synthese")
+async def groupe_synthese(user=Depends(auth.require("sovra-admin", "conformite", "direction"))):
+    """Vue CONSOLIDÉE du groupe sur le périmètre de l'utilisateur : volumes par filiale, jamais de donnée de client.
+    Ce qu'une filiale détient (documents, connecteurs, profil) se compte ; son contenu ne se lit que DANS la filiale.
+    Filiales servies par une instance NATIONALE : volumes remis et signés par cette instance (fédération)."""
+    if not groupe.actif():
+        raise HTTPException(404, "Groupe multi-filiales non activé (groupe.actif dans sovra.yaml)")
+    per = groupe.perimetre(user, avec_distantes=True)
+    out, communs = await _synthese_locale([f for f in per if not groupe.distante(f)])
+    for f in [f for f in per if groupe.distante(f)]:
+        base = {"id": f, **{k: v for k, v in groupe.filiales()[f].items() if k in ("nom", "pays", "zone", "regulateur", "devise")}}
+        try:
+            d = await federation.CLIENT.synthese(f, S["store"])
+            out.append({**base, **(d or {}), "instance": "nationale"} if d else {**base, "instance": "nationale",
+                                                                                  "erreur": "filiale absente de la réponse"})
+        except Exception as e:
+            out.append({**base, "instance": "nationale", "erreur": str(e)[:160]})
+    out.sort(key=lambda x: (x["id"] != groupe.siege(), x["id"]))
+    await audit.record("groupe.synthese", user.get("name"), None, perimetre=per)
+    return {"groupe": groupe.decrire(), "filiales": out, "documents_communs": communs}
+
+
+@app.get("/api/groupe/federation/file")
+async def groupe_federation_file(user=Depends(auth.require("sovra-admin", "conformite"))):
+    """Diffusions en attente (instance nationale injoignable) ; ?reprendre=1 : nouvel essai immédiat."""
+    return {"en_attente": await S["store"].list_objects("federation_file", 500)}
+
+
+@app.post("/api/groupe/federation/reprendre")
+async def groupe_federation_reprendre(user=Depends(auth.require("sovra-admin", "conformite"))):
+    faits = await federation.CLIENT.reprendre_file(S["store"], S["codex"])
+    return {"remises": faits, "en_attente": len(await S["store"].list_objects("federation_file", 500))}
+
+
+@app.post("/api/groupe/federation/recette")
+async def groupe_recette_reseau(echanges: int = 20, user=Depends(auth.require("sovra-admin"))):
+    """Campagne de recette du réseau entre pays (procès-verbal daté, journalisé)."""
+    if not groupe.actif():
+        raise HTTPException(404, "Groupe non activé")
+    res = {f: await federation.CLIENT.recette(f, max(1, min(echanges, 200))) for f in groupe.filiales()
+           if groupe.distante(f) and groupe.config()["filiales"][f].get("instance")}
+    pv = {"date": datetime.now(timezone.utc).isoformat(timespec="seconds"), "par": user.get("name"), "instances": res,
+          "conforme": all(r.get("conforme") for r in res.values()) if res else None}
+    await S["store"].put_object("federation_recette", pv["date"], pv)
+    await audit.record("federation.recette", user.get("name"), None, conforme=pv["conforme"],
+                       instances={f: r.get("diagnostic") for f, r in res.items()})
+    return pv
+
+
+@app.get("/api/groupe/federation/sonde")
+async def groupe_sonde(user=Depends(auth.require("sovra-admin"))):
+    """Recette du réseau entre pays : TLS, certificat, signature, latence et horloge de chaque instance nationale."""
+    if not groupe.actif():
+        raise HTTPException(404, "Groupe multi-filiales non activé")
+    res = {f: await federation.CLIENT.sonde(f) for f in groupe.filiales() if groupe.distante(f)
+           and groupe.instance_locale() is None}
+    await audit.record("federation.sonde", user.get("name"), None, resultats={f: r.get("signature") for f, r in res.items()})
+    return {"instances": res}
+
+
+@app.post("/api/groupe/diffuser/{doc_id}")
+async def groupe_diffuser(doc_id: str, user=Depends(auth.require("sovra-admin", "conformite"))):
+    """Remet un document COMMUN (groupe ou régulateur) aux instances nationales concernées."""
+    d = await S["codex"]._doc(doc_id)
+    if not d or d.get("status") != "pret" or d["espace"] not in tools.espaces_for(user["roles"], user):
+        raise HTTPException(404, "Document introuvable")
+    niveau, prop, _ = groupe.niveau_de(d["espace"])
+    if niveau not in ("groupe", "regulateur"):
+        raise HTTPException(422, "Seuls les documents du groupe ou d'un régulateur se diffusent : les documents d'une "
+                                 "filiale restent dans son instance")
+    groupe.espace_ecriture(user, d["espace"])  # droit de publier à ce niveau (périmètre complet)
+    cibles = [f for f in groupe.filiales() if groupe.distante(f) and (niveau == "groupe" or groupe.zone(f) == prop)]
+    raw = await S["codex"].originals.get(d["sha256"], None) if d.get("sha256") else None
+    if raw is None:
+        raise HTTPException(409, "Fichier d'origine indisponible : reversez-le avant de diffuser")
+    res = {}
+    for f in cibles:
+        try:
+            res[f] = await federation.CLIENT.diffuser_ou_mettre_en_file(S["store"], f, d, raw, user.get("name"))
+        except Exception as e:
+            res[f] = {"erreur": str(e)[:160]}
+    return {"document": doc_id, "instances": res}
+
+
+# ── Points d'entrée d'une instance NATIONALE (appelés par l'instance centrale, signés) ──
+@app.get("/api/federation/synthese")
+async def federation_synthese(request: Request):
+    loc, k = federation.appel_entrant(b"", request.headers.get("X-Sovra-Federation"))
+    out, _ = await _synthese_locale([loc])
+    corps = federation.canon({"filiales": out, "instance": loc, "heure": federation.maintenant()})
+    await audit.record("federation.synthese_remise", "instance centrale", loc)
+    return Response(corps, media_type="application/json", headers={"X-Sovra-Federation": federation.signer(k, corps)})
+
+
+@app.post("/api/federation/echo")
+async def federation_echo(request: Request):
+    """Recette du lien : renvoie la taille et l'empreinte de ce qui a été reçu (signé). 2 Mo au plus."""
+    brut = await request.body()
+    if len(brut) > 2_000_000:
+        raise HTTPException(413, "Écho limité à 2 Mo")
+    loc, k = federation.appel_entrant(brut, request.headers.get("X-Sovra-Federation"))
+    d = (json.loads(brut).get("donnees") or "").encode()
+    corps = federation.canon({"octets": len(d), "empreinte": hashlib.sha256(d).hexdigest(), "heure": federation.maintenant()})
+    return Response(corps, media_type="application/json", headers={"X-Sovra-Federation": federation.signer(k, corps)})
+
+
+@app.post("/api/federation/documents")
+async def federation_documents(request: Request):
+    brut = await request.body()
+    loc, k = federation.appel_entrant(brut, request.headers.get("X-Sovra-Federation"))
+    b = json.loads(brut)
+    if not federation.niveau_diffusable(b.get("espace", "")):
+        raise HTTPException(403, "Niveau refusé : une instance nationale n'accepte que les documents du groupe et de "
+                                 "son régulateur")
+    raw = base64.b64decode(b["contenu"])
+    if hashlib.sha256(raw).hexdigest() != b.get("empreinte"):
+        raise HTTPException(422, "Empreinte du document incohérente")
+    jid = new_id("job_")
+    await S["store"].create_job({"id": jid, "filename": b["nom"], "collection": "connaissance", "espace": b["espace"],
+                                 "status": "en_file", "progress": 0, "message": "Diffusé par le groupe",
+                                 "created_by": "federation"})
+    await S["codex"].ingest(jid, b["nom"], raw, b.get("mime") or "", "connaissance", b["espace"], b["titre"], "federation")
+    job = next((j for j in await S["store"].list_jobs(200) if j["id"] == jid), {})
+    if job.get("status") == "erreur" and "identique" in (job.get("message") or ""):
+        job["status"] = "deja_present"  # remise rejouée après une coupure : idempotente
+    await audit.record("federation.document_recu", b.get("publie_par"), b.get("source_id"), espace=b["espace"],
+                       empreinte=b["empreinte"])
+    corps = federation.canon({"ok": True, "job": jid, "statut": job.get("status")})
+    return Response(corps, media_type="application/json", headers={"X-Sovra-Federation": federation.signer(k, corps)})
+
+
+@app.get("/api/groupe/audit")
+async def groupe_audit(filiale: str | None = None, regulateur: str | None = None,
+                       user=Depends(auth.require(*AUDITEURS))):
+    """Extrait du journal d'audit pour UNE filiale ou pour les filiales d'UN régulateur (inspection). Chaque ligne
+    garde son empreinte et son chaînage (prec) : le régulateur vérifie chaque entrée ; l'exhaustivité de l'extrait se
+    prouve par l'export intégral, détenu par le groupe."""
+    if not groupe.actif():
+        raise HTTPException(404, "Groupe multi-filiales non activé")
+    if bool(filiale) == bool(regulateur):
+        raise HTTPException(422, "Indiquez une filiale OU un régulateur")
+    cible = [filiale] if filiale else [f for f, v in groupe.filiales().items() if v.get("zone") == regulateur]
+    if not cible or set(cible) - set(groupe.perimetre(user)):
+        raise HTTPException(403, "Extrait hors de votre périmètre")
+    await audit.record("audit.export_extrait", user.get("name"), filiale or regulateur, filiales=cible)
+    siege = groupe.siege()
+
+    # sceau à l'instant de l'export : l'extrait est prouvé complet jusqu'à sa DERNIÈRE entrée, pas seulement
+    # jusqu'au dernier scellement périodique
+    await audit.JOURNAL.seal_filiales()
+    sceaux = [sc for f in cible for sc in await S["store"].list_seals_filiales(f)]
+    signer = audit.JOURNAL.signer
+
+    async def lines():
+        # 1re ligne : sceaux signés de la tête de chaque sous-chaîne → l'inspecteur prouve que l'extrait est COMPLET
+        # jusqu'au dernier sceau (tools/verifier_audit.py --extrait), avec la clé publique reçue par un autre canal
+        yield json.dumps({"extrait": {"filiales": cible, "genere_le": audit.now(), "sceaux": sceaux,
+                                      "cle_publique_indicative": signer.public if signer else None}},
+                         ensure_ascii=False) + "\n"
+        limite = {}
+        for sc in sceaux:
+            limite[sc["filiale"]] = max(limite.get(sc["filiale"], 0), sc["fil_seq"])
+        after, hors_chaine, n, apres = 0, 0, 0, 0
+        while True:
+            page = await S["store"].list_audit(after_seq=after, limit=5000)
+            if not page:
+                break
+            for e in page:
+                p = json.loads(e["canon"])
+                if ((p.get("contenu") or {}).get("filiale") or siege) not in cible:
+                    continue
+                if not p.get("filiale_seq"):
+                    hors_chaine += 1  # entrée d'avant l'activation du groupe : couverte par le journal intégral
+                    continue
+                f_e = (p.get("contenu") or {}).get("filiale") or siege
+                if p["filiale_seq"] > limite.get(f_e, 0):
+                    apres += 1  # écrite pendant l'export : elle figurera, scellée, dans le prochain extrait
+                    continue
+                n += 1
+                yield json.dumps({k: e[k] for k in ("seq", "ts", "type", "acteur", "objet", "canon", "hash")},
+                                 ensure_ascii=False) + "\n"
+            after = page[-1]["seq"]
+        yield json.dumps({"fin_extrait": {"entrees": n, "anterieures_au_groupe": hors_chaine,
+                                          "ecrites_pendant_l_export": apres}}) + "\n"
+    nom = f"sovra-audit-{filiale or regulateur}.jsonl"
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Content-Disposition": f'attachment; filename="{nom}"'})
+
+
+@app.get("/api/audit/sceaux")
+async def audit_seals_export(user=Depends(auth.require(*AUDITEURS))):
+    body = "".join(json.dumps(s, ensure_ascii=False) + "\n" for s in await S["store"].list_seals())
+    return Response(body, media_type="application/x-ndjson",
+                    headers={"Content-Disposition": 'attachment; filename="sovra-sceaux.jsonl"'})
+
+
+@app.get("/api/audit/journal")
+async def audit_entries(objet: str | None = None, type: str | None = None, apres: int = 0, limite: int = 200,
+                        user=Depends(auth.require(*AUDITEURS))):
+    if objet or type:
+        rows = await S["store"].list_audit(after_seq=apres, limit=min(limite, 1000), objet=objet, type_=type)
+    else:  # dernières entrées
+        head = await S["store"].audit_head()
+        start = max(0, (head["seq"] if head else 0) - min(limite, 1000))
+        rows = await S["store"].list_audit(after_seq=max(apres, start), limit=min(limite, 1000))
+    out = []
+    for r in rows:
+        p = json.loads(r["canon"])
+        out.append({"seq": r["seq"], "ts": r["ts"], "type": r["type"], "acteur": r["acteur"], "objet": r["objet"],
+                    "contenu": p.get("contenu"), "hash": r["hash"], "prec": p.get("prec")})
+    return {"entrees": list(reversed(out))}
+
+
+# ── Qualité des assistants ───────────────────────────────────────────────────
+@app.get("/api/qualite")
+async def qualite(user=Depends(auth.current_user)):
+    cases, path = quality.load_suite()
+    usage = await S["store"].usage(14)
+    return {"runs": await S["store"].list_eval_runs(), "verification_14j": usage["verification"],
+            "satisfaction": usage["satisfaction"], "jeu": {"fichier": path, "cas": len(cases)}}
+
+
+@app.post("/api/qualite/verificateur/mesure")
+async def verifier_measure(user=Depends(auth.require("sovra-admin", "conformite"))):
+    """Ce que vaut le contrôle automatique : règles (réglage, contrôle) et, hors démonstration, avis du modèle."""
+    reg, ctl = quality.corpus("verification"), quality.corpus("verification_controle")
+    r = {"regles": {"reglage": quality.measure_verifier(reg), "controle": quality.measure_verifier(ctl)},
+         "modele": None if settings.DEMO or settings.VERIFY_JUDGE == "aucun" else await quality.measure_judge(S["llm"], ctl),
+         "le": audit.now(), "par": user.get("name")}
+    await S["store"].put_object("verificateur_mesure", "dernier", r)
+    await audit.record("qualite.verificateur_mesure", user.get("name"), None,
+                       exactitude_regles=r["regles"]["controle"]["exactitude"],
+                       exactitude_modele=(r["modele"] or {}).get("exactitude"))
+    return r
+
+
+@app.get("/api/qualite/verificateur/mesure")
+async def verifier_measure_last(user=Depends(auth.require("sovra-admin", "conformite"))):
+    return await S["store"].get_object("verificateur_mesure", "dernier") or {}
+
+
+@app.post("/api/qualite/evaluer")
+async def evaluer(bg: BackgroundTasks, body: dict | None = None, user=Depends(auth.require("sovra-admin"))):
+    """Joue le jeu d'évaluation sur le modèle en service, ou sur un modèle CANDIDAT déclaré dans
+    sobriete.candidats (comparaison sur les questions de la banque avant de changer de modèle)."""
+    modele = None
+    if (body or {}).get("modele"):
+        cands = {c["alias"]: c for c in (settings.platform().get("sobriete_config") or {}).get("candidats") or []}
+        if body["modele"] not in cands:
+            raise HTTPException(400, "Modèle candidat inconnu : déclarez-le dans sobriete.candidats puis « sovra apply ».")
+        modele = cands[body["modele"]]
+    rid = new_id("eval_")
+    await S["store"].create_eval_run({"id": rid, "statut": "en_cours", "progression": 0, "total": 0})
+    bg.add_task(quality.run_suite, S["runner"], S["store"], rid, {**user, "roles": auth.ALL_ROLES}, modele)
+    await audit.record("qualite.evaluation", user.get("name"), rid, modele=(modele or {}).get("nom") or "en service")
+    return {"id": rid}
+
+
+# ── NEXUS : connecteurs aux systèmes de la banque ────────────────────────────
+RESSOURCES = {
+    "core_banking": "Core banking", "monetique": "Monétique", "interbancaire": "Interbancaire & SWIFT",
+    "mobile_money": "Mobile money", "lcbft": "LCB-FT & sanctions", "bureau_credit": "Bureaux de crédit",
+    "reporting": "Reporting réglementaire", "ged": "GED & documents", "crm": "CRM & réclamations",
+}
+
+
+def _cid_dans_filiale(cid, user):
+    """Groupe multi-filiales : un connecteur ne s'administre que depuis SA filiale (404 sinon : il n'existe pas
+    pour les autres)."""
+    c = tools.REGISTRY.connectors.get(cid) if tools.REGISTRY else None
+    if groupe.actif() and c is not None and tools.REGISTRY.filiale_de(c) != groupe.filiale_de(user):
+        raise HTTPException(404, "Connecteur inconnu")
+
+
+@app.get("/api/connectors")
+async def connectors(user=Depends(auth.current_user)):
+    stats = await S["store"].connector_stats()
+    items = [{**c.describe(), "stats": stats.get(cid, {})} for cid, c in tools.REGISTRY.connectors.items()
+             if not groupe.actif() or tools.REGISTRY.filiale_de(c) == groupe.filiale_de(user)]
+    return {"connecteurs": items, "ressources": RESSOURCES,
+            "capacites": {k: {"entite": v[0], "description": v[1]} for k, v in CAPABILITIES.items()},
+            "disponibles": sorted(tools.REGISTRY.capabilities(user["roles"], groupe.filiale_de(user)))}
+
+
+@app.post("/api/connectors/{cid}/test")
+async def connector_test(cid: str, user=Depends(auth.require("sovra-admin"))):
+    _cid_dans_filiale(cid, user)
+    c = tools.REGISTRY.connectors.get(cid)
+    if not c:
+        raise HTTPException(404, "Connecteur inconnu")
+    return await c.test()
+
+
+@app.post("/api/connectors/{cid}/operations/{op}")
+async def connector_run(cid: str, op: str, params: dict, user=Depends(auth.current_user)):
+    _cid_dans_filiale(cid, user)
+    t0 = time.perf_counter()
+    try:
+        rows = await tools.REGISTRY.call(cid, op, params, user)
+    except ConnectorError as e:
+        raise HTTPException(422, str(e))
+    return {"resultats": rows[:200], "total": len(rows), "duree_ms": int((time.perf_counter() - t0) * 1000)}
+
+
+class DiagReq(BaseModel):
+    operation: str
+    parametres: dict = Field(default_factory=dict)
+
+
+@app.post("/api/connectors/{cid}/diagnostic")
+async def connector_diagnostic(cid: str, body: DiagReq, user=Depends(auth.require("sovra-admin"))):
+    """Contrôle d'une correspondance sur des données réelles : champs vides, non numériques, dates illisibles."""
+    _cid_dans_filiale(cid, user)
+    try:
+        return await tools.REGISTRY.diagnostic(cid, body.operation, body.parametres, user)
+    except ConnectorError as e:
+        raise HTTPException(422, str(e))
+
+
+# ── NEXUS : reconnaissance, recette, mise en service à quatre yeux, rapprochement ──
+class LearnReq(BaseModel):
+    operation: str
+    mode: str = ""
+    parametres: dict = Field(default_factory=dict)
+    essai_externe: bool = False
+
+
+class DraftReq(BaseModel):
+    mode: str
+    modes: dict = Field(default_factory=dict)
+    operations_exclues: list = Field(default_factory=list)
+    essai: dict = Field(default_factory=dict)
+    substitutions: dict = Field(default_factory=dict)
+    controles: list = Field(default_factory=list)
+    derogation_controles: dict | None = None
+    origine: str = ""
+
+
+class RecetteReq(BaseModel):
+    essai_externe: bool = False
+
+
+class ActivationReq(BaseModel):
+    recette_id: str
+    motif: str = ""
+
+
+def _nexus(fn):
+    async def run(*a, **k):
+        try:
+            return await fn(*a, **k)
+        except ConnectorError as e:
+            raise HTTPException(422, str(e))
+    return run
+
+
+@app.get("/api/connectors/{cid}/mise-en-service")
+async def connector_mes_state(cid: str, user=Depends(auth.require("sovra-admin", "conformite"))):
+    _cid_dans_filiale(cid, user)
+    return await _nexus(S["mes"].state)(cid)
+
+
+@app.post("/api/connectors/{cid}/reconnaissance")
+async def connector_recognize(cid: str, user=Depends(auth.require("sovra-admin"))):
+    """Lecture du catalogue de la base (tables attendues seulement) et classement des opérations du kit."""
+    _cid_dans_filiale(cid, user)
+    from .connectors.reconnaissance import recognize_sql
+
+    async def go():
+        cfg = tools.REGISTRY.base_cfg(cid)
+        if "sql" not in (cfg.get("modes") or {}):
+            raise ConnectorError("ce kit n'a pas de mode SQL : utilisez l'apprentissage sur une réponse réelle")
+        draft = await S["store"].get_object("connecteur_brouillon", cid) or {}
+        if draft.get("substitutions"):  # la reconnaissance tient compte des substitutions déjà proposées
+            cfg = tools.REGISTRY.candidate(cid, {"mode": "sql", "substitutions": draft["substitutions"]}).cfg
+        res = await asyncio.to_thread(recognize_sql, cid, cfg, tools.REGISTRY.catalog)
+        await audit.record("connecteur.reconnaissance", user.get("name"), cid, pretes=len(res["pretes"]))
+        return res
+    return await _nexus(go)()
+
+
+@app.post("/api/connectors/{cid}/apprentissage")
+async def connector_learn(cid: str, body: LearnReq, user=Depends(auth.require("sovra-admin"))):
+    """Appelle une opération sur le système réel et propose sa correspondance (aperçus masqués). N'applique rien."""
+    _cid_dans_filiale(cid, user)
+    from .connectors.reconnaissance import learn_operation
+
+    async def go():
+        base = tools.REGISTRY.base_cfg(cid)
+        mode = body.mode or base.get("mode_conseille")
+        c = tools.REGISTRY.candidate(cid, {"mode": mode})
+        res = await learn_operation(c, body.operation, body.parametres, user, body.essai_externe)
+        await audit.record("connecteur.apprentissage", user.get("name"), cid, operation=body.operation,
+                           champs=len(res["correspondance"]))
+        return {**res, "mode": mode}
+    return await _nexus(go)()
+
+
+@app.put("/api/connectors/{cid}/brouillon")
+async def connector_draft(cid: str, body: DraftReq, user=Depends(auth.require("sovra-admin"))):
+    _cid_dans_filiale(cid, user)
+    return await _nexus(S["mes"].save_draft)(cid, body.model_dump(), user)
+
+
+@app.post("/api/connectors/{cid}/recette")
+async def connector_recette(cid: str, body: RecetteReq = RecetteReq(), user=Depends(auth.require("sovra-admin"))):
+    _cid_dans_filiale(cid, user)
+    return await _nexus(S["mes"].recette)(cid, user, body.essai_externe)
+
+
+@app.post("/api/connectors/{cid}/activation")
+async def connector_activation(cid: str, body: ActivationReq, user=Depends(auth.require("sovra-admin"))):
+    _cid_dans_filiale(cid, user)
+    return await _nexus(S["mes"].request)(cid, body.recette_id, body.motif, user)
+
+
+@app.get("/api/connectors/{cid}/script-extraction", response_class=PlainTextResponse)
+async def connector_extraction(cid: str, dossier: str = "/echange/sovra", base: str = "A_RENSEIGNER",
+                               user=Depends(auth.require("sovra-admin"))):
+    _cid_dans_filiale(cid, user)
+    from .connectors.extraction import script
+
+    async def go():
+        live = await S["store"].get_object("connecteur_config", cid) or await S["store"].get_object("connecteur_brouillon", cid) or {}
+        return script(cid, tools.REGISTRY.base_cfg(cid), dossier, base, live.get("substitutions"))
+    return await _nexus(go)()
+
+
+@app.get("/api/connectors/{cid}/modele")
+async def connector_model_export(cid: str, user=Depends(auth.require("sovra-admin"))):
+    _cid_dans_filiale(cid, user)
+    m = await _nexus(S["mes"].export_model)(cid)
+    await audit.record("connecteur.modele_exporte", user.get("name"), cid)
+    return m
+
+
+@app.post("/api/connectors/{cid}/modele")
+async def connector_model_import(cid: str, body: dict, user=Depends(auth.require("sovra-admin"))):
+    _cid_dans_filiale(cid, user)
+    return await _nexus(S["mes"].import_model)(cid, body, user)
+
+
+RAPPRO_ROLES = ("sovra-admin", "conformite", "responsable", "analyste-risque")
+
+
+class RapproCfg(BaseModel):
+    id: str = ""
+    operateur: str
+    banque: str
+    compte_miroir: str
+    tolerance_jours: int = 1
+    montant: str = "brut"
+    seuil_alerte: int = 0
+    actif: bool = True
+    motif_reference: str = ""
+    max_references: int = 300
+
+
+@app.get("/api/rapprochements")
+async def rappro_list(user=Depends(auth.require(*RAPPRO_ROLES))):
+    return {"configurations": await S["rappro"].configs(), "rapports": [
+        {k: v for k, v in r.items() if k != "details"} for r in await S["rappro"].reports(limit=60)]}
+
+
+@app.get("/api/rapprochements/{rid}/{jour}")
+async def rappro_report(rid: str, jour: str, user=Depends(auth.require(*RAPPRO_ROLES))):
+    r = await S["store"].get_object("rapprochement", f"{rid}:{jour}")
+    if not r:
+        raise HTTPException(404, "Rapport introuvable")
+    return r
+
+
+@app.put("/api/rapprochements")
+async def rappro_config(body: RapproCfg, user=Depends(auth.require("sovra-admin", "conformite"))):
+    return await _nexus(S["rappro"].save_config)(body.model_dump(), user)
+
+
+@app.post("/api/rapprochements/{rid}/execution")
+async def rappro_run(rid: str, jour: str = "", user=Depends(auth.require("sovra-admin", "conformite", "responsable"))):
+    from datetime import date as _d, timedelta as _td
+    return await _nexus(S["rappro"].run)(rid, jour or str(_d.today() - _td(days=1)), user)
+
+
+# ── API OpenAI-compatible (consommée via la passerelle CORTEX) ───────────────
+@app.get("/v1/models")
+async def v1_models(user=Depends(auth.current_user)):
+    ids = ["sovra-knowledge"] + [f"sovra-agent-{a['id']}" for a in agents.available(auth.ALL_ROLES)]
+    return {"object": "list", "data": [{"id": i, "object": "model", "owned_by": settings.BRAND} for i in ids]}
+
+
+@app.post("/v1/chat/completions")
+async def v1_chat(body: dict, user=Depends(auth.current_user)):
+    model = body.get("model", "sovra-knowledge")
+    aid, mode = ("generaliste", "rag") if model == "sovra-knowledge" else (model.removeprefix("sovra-agent-"), "agent")
+    msgs = [{"role": m["role"], "content": m["content"] if isinstance(m.get("content"), str) else
+             " ".join(p.get("text", "") for p in m.get("content") or [] if isinstance(p, dict))}
+            for m in body.get("messages", []) if m.get("role") in ("user", "assistant")]
+    meta = body.get("metadata") or {}
+    run_user = dict(user, sub=body.get("user") or user["sub"])
+    gen = S["runner"].run(aid, msgs, run_user, meta.get("collection"), mode)
+    cid, created = f"chatcmpl-{new_id()}", int(time.time())
+
+    def chunk(delta, finish=None):
+        return {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+    def sources_md(srcs):
+        return "\n\n**Sources**\n" + "\n".join(
+            f"[{s['n']}] {s['titre']}" + (f" — {s['section']}" if s.get("section") else "") for s in srcs) if srcs else ""
+
+    if body.get("stream"):
+        async def stream():
+            async for ev in gen:
+                if ev["type"] == "token":
+                    yield f"data: {json.dumps(chunk({'content': ev['text']}), ensure_ascii=False)}\n\n"
+                elif ev["type"] == "sources" and ev["sources"]:
+                    yield f"data: {json.dumps(chunk({'content': sources_md(ev['sources'])}), ensure_ascii=False)}\n\n"
+                elif ev["type"] == "error":
+                    yield f"data: {json.dumps(chunk({'content': '⚠ ' + ev['message']}), ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps(chunk({}, 'stop'))}\n\ndata: [DONE]\n\n"
+        return StreamingResponse(stream(), media_type="text/event-stream")
+    text, srcs = "", []
+    async for ev in gen:
+        if ev["type"] == "token":
+            text += ev["text"]
+        elif ev["type"] == "sources":
+            srcs = ev["sources"]
+        elif ev["type"] == "error":
+            text += "⚠ " + ev["message"]
+    return {"id": cid, "object": "chat.completion", "created": created, "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": text + sources_md(srcs)},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+
+
+# ── Console web (SPA) ────────────────────────────────────────────────────────
+if (settings.STATIC_DIR / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=settings.STATIC_DIR / "assets"), name="assets")
+
+@app.exception_handler(404)
+async def spa_fallback(request: Request, exc):
+    p = request.url.path
+    if p.startswith(("/api/", "/v1/")):
+        return JSONResponse({"detail": getattr(exc, "detail", "Introuvable")}, status_code=404)
+    f = settings.STATIC_DIR / p.lstrip("/")
+    if p != "/" and f.is_file() and settings.STATIC_DIR in f.resolve().parents:
+        return FileResponse(f)
+    idx = settings.STATIC_DIR / "index.html"
+    if idx.exists():
+        return FileResponse(idx, headers={"Cache-Control": "no-cache"})
+    return JSONResponse({"detail": "Console non construite"}, status_code=404)

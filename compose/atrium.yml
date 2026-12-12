@@ -1,0 +1,66 @@
+# ═══ L8 · ATRIUM — Assistant conversationnel complémentaire (LibreChat) ═══════
+# La console SOVRA (sovra-core) est l'interface principale. LibreChat est proposé en
+# option (atrium.librechat dans sovra.yaml) pour un usage « chat » grand public interne,
+# avec accès aux mêmes modèles et assistants via la passerelle CORTEX.
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+volumes:
+  atrium-mongo: {}
+  atrium-uploads: {}
+  atrium-images: {}
+  atrium-logs: {}
+
+services:
+  atrium-mongo:
+    <<: *sovra
+    image: ${IMG_MONGO}
+    command: ["mongod", "--quiet", "--logpath", "/dev/null"]
+    environment:
+      TZ: ${SOVRA_TZ}
+      MONGO_INITDB_ROOT_USERNAME: sovra
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+    volumes:
+      - atrium-mongo:/data/db
+
+  atrium-chat:
+    <<: *sovra
+    image: ${IMG_LIBRECHAT}
+    depends_on: [atrium-mongo]
+    environment:
+      TZ: ${SOVRA_TZ}
+      HOST: 0.0.0.0
+      PORT: "3080"
+      MONGO_URI: mongodb://sovra:${MONGO_PASSWORD}@atrium-mongo:27017/LibreChat?authSource=admin
+      DOMAIN_CLIENT: https://chat.${SOVRA_DOMAIN}
+      DOMAIN_SERVER: https://chat.${SOVRA_DOMAIN}
+      CONFIG_PATH: /app/librechat.yaml
+      ENDPOINTS: custom
+      APP_TITLE: ${SOVRA_BRAND}
+      CUSTOM_FOOTER: "${SOVRA_BRAND} · ${SOVRA_ORG} · IA 100 % on-premise"
+      HELP_AND_FAQ_URL: https://${SOVRA_DOMAIN}
+      JWT_SECRET: ${LIBRECHAT_JWT_SECRET}
+      JWT_REFRESH_SECRET: ${LIBRECHAT_JWT_REFRESH_SECRET}
+      CREDS_KEY: ${LIBRECHAT_CREDS_KEY}
+      CREDS_IV: ${LIBRECHAT_CREDS_IV}
+      ALLOW_REGISTRATION: "false"
+      ALLOW_EMAIL_LOGIN: "true"
+      ALLOW_SOCIAL_LOGIN: "false"
+      ALLOW_UNVERIFIED_EMAIL_LOGIN: "true"
+      SEARCH: "false"
+      NO_INDEX: "true"
+      LITELLM_KEY_ATRIUM: ${LITELLM_KEY_ATRIUM}
+      NODE_EXTRA_CA_CERTS: /certs/ca.crt
+    volumes:
+      - ./generated/atrium/librechat.yaml:/app/librechat.yaml:ro
+      - ./generated/certs/ca.crt:/certs/ca.crt:ro
+      - atrium-uploads:/app/uploads
+      - atrium-images:/app/client/public/images
+      - atrium-logs:/app/logs
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.chat.rule: Host(`chat.${SOVRA_DOMAIN}`)
+      traefik.http.routers.chat.entrypoints: websecure
+      traefik.http.services.chat.loadbalancer.server.port: "3080"

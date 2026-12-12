@@ -1,0 +1,109 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  SOVRA · NEXUS — connecteurs aux systèmes de la banque
+#
+#  Chaque entrée surcharge un profil du catalogue (images/sovra-core/app/connectors/catalog/<id>.yaml).
+#  Tout est paramétrable : mode, connexion, authentification, TLS, résilience, opérations, requêtes,
+#  correspondances vers le modèle pivot, habilitations, cache.
+#
+#  Règles :
+#   • LECTURE SEULE. Aucun connecteur n'écrit dans un système de la banque.
+#   • Secrets : jamais ici. Écrire "${env:NOM}" et définir NOM dans connecteurs.secrets.env (0600).
+#   • A_RENSEIGNER : valeur propre à votre installation ; le connecteur refuse de s'exécuter tant
+#     qu'il en reste. Liste : « sovra connectors check ».
+#   • chemin_hote (mode fichiers) : répertoire du serveur monté en lecture seule dans SOVRA.
+#   • simulation: true → données fictives (recette des parcours sans accès au système réel).
+#
+#  Après modification :  sudo sovra apply   puis   sovra connectors check / test <id>
+# ═══════════════════════════════════════════════════════════════════════════
+
+ca_banque: ""                    # certificat de l'AC interne (chemin hôte) → /certs/ca-banque.pem
+
+# Quota de consultation : au-delà de N clients/comptes DIFFÉRENTS consultés en une heure par une même personne
+# (assistants, missions, console), la consultation est refusée et la conformité alertée (anti-aspiration).
+quota:
+  par_heure: 30
+  roles_exemptes: [conformite]   # enquêtes LCB-FT : consultations nombreuses légitimes
+
+connecteurs:
+
+  # ── Core banking ─────────────────────────────────────────────────────────
+  carthago:
+    actif: false
+    mode: sql                    # sql (conseillé) | rest | simulation
+    # Exemple de paramétrage (à adapter avec BFI / la DSI) :
+    # modes:
+    #   sql:
+    #     connexion: {dialecte: oracle, hote: 10.10.1.20, port: 1521, service: CBS_REPLICA}
+    #     operations:
+    #       client:
+    #         requete: >-
+    #           SELECT c.num_client AS client_id, c.raison_sociale AS nom, c.segment AS segment
+    #           FROM vue_clients c
+    #           WHERE (:client_id IS NULL OR c.num_client = :client_id)
+    #           AND (:nom IS NULL OR UPPER(c.raison_sociale) LIKE '%' || UPPER(:nom) || '%')
+    # cdc: {actif: true, configuration: {database.hostname: 10.10.1.20, database.dbname: CBS, table.include.list: "..."}}
+  amplitude: {actif: false, mode: sql}
+  t24: {actif: false, mode: rest}
+  flexcube: {actif: false, mode: sql}
+  finacle: {actif: false, mode: sql}
+
+  # ── Monétique ────────────────────────────────────────────────────────────
+  spark: {actif: false, mode: rest}            # MS Solutions Group
+  powercard: {actif: false, mode: fichiers, chemin_hote: /srv/echanges/powercard}
+
+  # ── Interbancaire ────────────────────────────────────────────────────────
+  swift:
+    actif: false
+    mode: fichiers
+    chemin_hote: /srv/echanges/swift           # répertoire d'export de l'interface SWIFT (lecture seule)
+    # modes: {fichiers: {operations: {messages_mt: {motif: "*.out"}}}}   # convention de nommage locale
+  gim_uemoa: {actif: false, mode: fichiers, chemin_hote: /srv/echanges/gim_uemoa}
+
+  # ── Mobile money ─────────────────────────────────────────────────────────
+  mtn_momo:
+    actif: false
+    mode: rest
+    # modes: {rest: {connexion: {url_base: "https://proxy.momoapi.mtn.com", entetes: {X-Target-Environment: mtnivorycoast}}}}
+  orange_money: {actif: false, mode: rest}
+  wave: {actif: false, mode: rest}
+  airtel_money: {actif: false, mode: rest}
+  mpesa: {actif: false, mode: fichiers, chemin_hote: /srv/echanges/mpesa}
+
+  # ── LCB-FT ───────────────────────────────────────────────────────────────
+  vneuron_reis: {actif: false, mode: rest}
+  listes_sanctions: {actif: false, mode: fichiers, chemin_hote: /srv/echanges/sanctions}
+
+  # ── Crédit, reporting, documents, relation client ────────────────────────
+  bureau_credit: {actif: false, mode: rest}
+  reporting_reglementaire: {actif: false, mode: fichiers, chemin_hote: /srv/echanges/reporting}
+  partage_reseau: {actif: false, mode: fichiers, chemin_hote: /mnt/ged}
+  sharepoint: {actif: false, mode: rest}
+  crm_reclamations: {actif: false, mode: rest}
+
+  # Un même profil peut être instancié plusieurs fois (ex. deux filiales). Groupe multi-filiales (sovra.yaml,
+  # groupe.actif) : « filiale » rattache le connecteur ; seuls les assistants, missions et administrateurs de
+  # CETTE filiale le voient et l'interrogent (sans filiale : le siège).
+  # carthago_cameroun: {profil: carthago, filiale: cm, actif: false, mode: sql, modes: {sql: {connexion: {hote: 10.20.1.20}}}}
+
+# ═══ Surveillance temps réel (fraude / LCB-FT) ═══════════════════════════════
+# Chaque nouvelle opération lue est évaluée (score explicable, fractionnement, listes de sanctions).
+# Alerte en direct dans la console ; au-delà du seuil de proposition, une action est soumise au
+# contrôle quatre yeux (jamais exécutée automatiquement).
+surveillance:
+  actif: false
+  seuils: {alerte: 0.45, proposition: 0.75}
+  regles:
+    pays_banque: CI                                   # code pays ISO de la banque (BIC, caractères 5-6)
+    filtrage_sanctions: true                          # via la capacité lcbft.filtrage (Reis ou listes ONU)
+    fractionnement: {seuil: 10000, marge: 0.1, nb_min: 3, fenetre_h: 24}   # en euros
+    taux_conversion: {EUR: 1, XOF: 0.001524, XAF: 0.001524, USD: 0.92}     # à tenir à jour
+  dossiers:                                           # regroupement des alertes par entité (donneur, compte, carte)
+    delais_h: {critique: 24, élevée: 72, normale: 168}   # échéance de traitement selon la priorité
+  sources:
+    - {nom: swift-mt, connecteur: swift, operation: messages_mt, intervalle_s: 60}
+    # - {nom: cartes, connecteur: powercard, operation: transactions, intervalle_s: 30}
+    # Flux CDC du core banking (Debezium) :
+    # - nom: operations-core
+    #   kafka: {topic: flexcube.FCUBS.ACTB_HISTORY, groupe: sovra-surveillance}
+    #   correspondance: {reference: after.TRN_REF_NO, montant: after.LCY_AMOUNT,   # enveloppe Debezium
+    #                    devise: after.AC_CCY, compte_id: after.AC_NO}

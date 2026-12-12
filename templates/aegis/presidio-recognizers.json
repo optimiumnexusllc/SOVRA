@@ -1,0 +1,18 @@
+[
+  {"name": "IBAN (toutes langues)", "supported_language": "fr", "supported_entity": "IBAN_CODE",
+   "patterns": [{"name": "iban", "regex": "\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\\b", "score": 0.6}],
+   "context": ["iban", "compte", "virement", "rib"]},
+  {"name": "RIB UEMOA / CEMAC", "supported_language": "fr", "supported_entity": "RIB_AFRIQUE",
+   "patterns": [{"name": "rib", "regex": "\\b[A-Z]{2}\\d{3} ?\\d{5} ?\\d{11,12} ?\\d{2}\\b", "score": 0.6}],
+   "context": ["rib", "compte", "relevé", "banque"]},
+  {"name": "Carte bancaire", "supported_language": "fr", "supported_entity": "CREDIT_CARD",
+   "patterns": [{"name": "pan", "regex": "\\b(?:4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2})(?:[ -]?\\d{4}){3}\\b", "score": 0.5}],
+   "context": ["carte", "visa", "mastercard", "pan"]},
+  {"name": "Téléphone Afrique", "supported_language": "fr", "supported_entity": "PHONE_NUMBER",
+   "patterns": [{"name": "indicatif", "regex": "(?:\\+|00)(?:2[0-9]{2}|33)[ .-]?(?:\\d[ .-]?){8,10}\\d", "score": 0.6}],
+   "context": ["téléphone", "tel", "mobile", "msisdn", "whatsapp"]},
+  {"name": "E-mail", "supported_language": "fr", "supported_entity": "EMAIL_ADDRESS",
+   "patterns": [{"name": "email", "regex": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b", "score": 0.7}]},
+  {"name": "Pièce d'identité", "supported_language": "fr", "supported_entity": "ID_DOCUMENT",
+   "patterns": [{"name": "cni_passeport", "regex": "\\b(?:CNI|C\\.N\\.I\\.|passeport|NINA|NIU)\\s*(?:n[°o]\\s*)?:?\\s*[A-Z0-9-]{6,17}\\b", "score": 0.6}]}
+]

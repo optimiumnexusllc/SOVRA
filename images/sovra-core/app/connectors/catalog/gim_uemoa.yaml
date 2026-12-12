@@ -1,0 +1,22 @@
+# ═══ Profil NEXUS : GIM-UEMOA (monétique interbancaire régionale) ═══
+# Les comptes rendus de compensation / règlement transmis par le GIM-UEMOA à la banque sont lus depuis
+# le répertoire où la banque les reçoit. Leur format dépend de la convention d'adhésion : renseignez-le.
+nom: GIM-UEMOA
+editeur: Groupement Interbancaire Monétique de l'UEMOA
+ressource: interbancaire
+description: "Comptes rendus de compensation et transactions cartes interbancaires de la zone UEMOA."
+mode_conseille: fichiers
+roles: [conformite, analyste-risque]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/gim_uemoa}
+    operations:
+      transactions:
+        capacite: carte.transactions
+        description: Transactions interbancaires (comptes rendus)
+        motif: A_RENSEIGNER
+        format: {type: A_RENSEIGNER, separateur: ";", entete: true}
+        parametres: [{nom: carte}, {nom: depuis}]
+        filtres: {carte: {parametre: carte, operateur: contient}, date: {parametre: depuis, operateur: depuis}}
+        correspondance: {transaction_id: A_RENSEIGNER, carte: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER,
+                         devise: A_RENSEIGNER, commercant: A_RENSEIGNER, code_reponse: A_RENSEIGNER}

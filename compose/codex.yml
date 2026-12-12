@@ -1,0 +1,54 @@
+# ═══ L4 · CODEX — Mémoire documentaire (RAG) ════════════════════════════════
+# Extraction fidèle des documents (PDF, Word, scans, tableaux) et base vectorielle.
+# L'orchestration RAG (hybride + reranking + citations) est assurée par SOVRA Core.
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+x-docling: &docling
+  <<: *sovra
+  environment:
+    TZ: ${SOVRA_TZ}
+    DOCLING_SERVE_ENABLE_UI: "true"
+    DOCLING_SERVE_MAX_SYNC_WAIT: "600"
+  labels:
+    traefik.enable: "true"
+    traefik.http.routers.docs.rule: Host(`docs.${SOVRA_DOMAIN}`)
+    traefik.http.routers.docs.entrypoints: websecure
+    traefik.http.routers.docs.middlewares: sovra-admin-auth@file
+    traefik.http.services.docs.loadbalancer.server.port: "5001"
+
+volumes:
+  codex-qdrant: {}
+
+services:
+  codex-qdrant:
+    <<: *sovra
+    image: ${IMG_QDRANT}
+    environment:
+      TZ: ${SOVRA_TZ}
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - codex-qdrant:/qdrant/storage
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.vector.rule: Host(`vector.${SOVRA_DOMAIN}`)
+      traefik.http.routers.vector.entrypoints: websecure
+      traefik.http.routers.vector.middlewares: sovra-admin-auth@file
+      traefik.http.services.vector.loadbalancer.server.port: "6333"
+
+  codex-docling-cpu:
+    <<: *docling
+    profiles: ["codex-docling-cpu"]
+    image: ${IMG_DOCLING_CPU}
+    networks:
+      sovra: { aliases: [codex-docling] }
+
+  codex-docling-gpu:
+    <<: *docling
+    profiles: ["codex-docling-gpu"]
+    image: ${IMG_DOCLING_GPU}
+    networks:
+      sovra: { aliases: [codex-docling] }

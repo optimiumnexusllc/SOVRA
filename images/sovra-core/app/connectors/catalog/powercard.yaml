@@ -1,0 +1,35 @@
+# ═══ Profil NEXUS : HPS PowerCARD (monétique émission / acquisition) ═══
+nom: PowerCARD
+editeur: HPS
+ressource: monetique
+description: "Gestion des cartes, autorisations et transactions (émission, acquisition, switch)."
+mode_conseille: fichiers
+roles: [conformite, analyste-risque, conseiller]
+resilience: {delai_max_s: 30, tentatives: 1}
+modes:
+  fichiers:
+    # Extraits de transactions produits par PowerCARD (batch) et déposés dans un répertoire d'échange.
+    connexion: {type: local, chemin: /data/connecteurs/powercard}
+    operations:
+      transactions:
+        capacite: carte.transactions
+        description: Transactions cartes (extraits batch)
+        motif: A_RENSEIGNER
+        format: {type: A_RENSEIGNER, separateur: ";", entete: true}
+        parametres: [{nom: carte}, {nom: depuis}, {nom: limite, type: entier, defaut: 50}]
+        filtres: {carte: {parametre: carte, operateur: contient}, date: {parametre: depuis, operateur: depuis}}
+        correspondance: {transaction_id: A_RENSEIGNER, carte: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER,
+                         devise: A_RENSEIGNER, commercant: A_RENSEIGNER, mcc: A_RENSEIGNER, pays: A_RENSEIGNER,
+                         statut: A_RENSEIGNER, code_reponse: A_RENSEIGNER}
+  sql:
+    # Lecture d'une réplique de la base PowerCARD (compte en lecture seule fourni par l'exploitant).
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, service: A_RENSEIGNER,
+                utilisateur: "${env:POWERCARD_DB_USER}", mot_de_passe: "${env:POWERCARD_DB_PASSWORD}"}
+    operations:
+      transactions:
+        capacite: carte.transactions
+        parametres: [{nom: carte, obligatoire: true}, {nom: limite, type: entier, defaut: 50}]
+        requete: >-
+          SELECT A_RENSEIGNER AS transaction_id, A_RENSEIGNER AS carte, A_RENSEIGNER AS date,
+          A_RENSEIGNER AS montant, A_RENSEIGNER AS devise, A_RENSEIGNER AS commercant, A_RENSEIGNER AS statut
+          FROM A_RENSEIGNER WHERE A_RENSEIGNER = :carte ORDER BY A_RENSEIGNER DESC

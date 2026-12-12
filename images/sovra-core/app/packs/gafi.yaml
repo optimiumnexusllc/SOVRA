@@ -1,0 +1,127 @@
+# Socle réglementaire universel — normes du GAFI (Groupe d'action financière)
+# Pour les filiales HORS UMOA et CEMAC (Ghana, Nigeria, Guinée, RDC, Kenya…) : les normes du GAFI sont la base
+# commune que chaque pays transpose dans sa loi LBC/FT/FP. Ce socle ne remplace PAS le droit national : il donne
+# la trame des obligations, que la conformité de la filiale rattache à ses textes nationaux (statut « à confirmer »
+# jusqu'à cette confirmation, texte officiel joint). Résumés rédigés par SOVRA, paraphrasés : seul le texte
+# officiel du GAFI (versions anglaise et française publiées sur son site) et la loi nationale font foi.
+id: gafi
+portee: universelle
+nom: "Socle GAFI (normes internationales LBC/FT/FP)"
+zone: "Toutes juridictions — à compléter par le droit national de chaque filiale"
+autorites: ["GAFI (normes internationales)", "Groupe régional de type GAFI de la zone", "Cellule de renseignement financier nationale", "Superviseur bancaire national"]
+version: "2026.12.3"
+veille_le: "2026-12-02"
+devise: ""
+avertissement: >-
+  Trame établie à partir des Recommandations du GAFI (adoptées en février 2012, mises à jour régulièrement). Elle
+  ne remplace ni la loi nationale de la filiale ni l'avis de sa conformité : chaque obligation s'applique telle que
+  le pays l'a transposée (seuils, délais, autorité destinataire). Les références nationales sont à compléter.
+
+references:
+  - {code: GAFI-R1, titre: "Recommandation 1 du GAFI — évaluation des risques et approche fondée sur les risques", autorite: "GAFI", domaine: approche_risques, statut: en_vigueur,
+     note: "Norme internationale : applicable à la banque à travers la loi nationale qui la transpose."}
+  - {code: GAFI-R6, titre: "Recommandation 6 du GAFI — sanctions financières ciblées liées au terrorisme et au financement du terrorisme", autorite: "GAFI", domaine: sanctions, statut: en_vigueur}
+  - {code: GAFI-R10, titre: "Recommandation 10 du GAFI — devoir de vigilance relatif à la clientèle", autorite: "GAFI", domaine: vigilance, statut: en_vigueur}
+  - {code: GAFI-R11, titre: "Recommandation 11 du GAFI — conservation des documents", autorite: "GAFI", domaine: conservation, statut: en_vigueur}
+  - {code: GAFI-R12, titre: "Recommandation 12 du GAFI — personnes politiquement exposées", autorite: "GAFI", domaine: vigilance, statut: en_vigueur}
+  - {code: GAFI-R13, titre: "Recommandation 13 du GAFI — correspondance bancaire", autorite: "GAFI", domaine: vigilance, statut: en_vigueur}
+  - {code: GAFI-R16, titre: "Recommandation 16 du GAFI — transparence des paiements (virements électroniques)", autorite: "GAFI", domaine: paiements, statut: en_vigueur,
+     note: "Révisée lors de la plénière de juin 2025 : vérifier la date d'application retenue par le pays."}
+  - {code: GAFI-R18, titre: "Recommandation 18 du GAFI — contrôles internes, succursales et filiales à l'étranger", autorite: "GAFI", domaine: controle_interne, statut: en_vigueur}
+  - {code: GAFI-R20, titre: "Recommandation 20 du GAFI — déclaration des opérations suspectes", autorite: "GAFI", domaine: declaration, statut: en_vigueur}
+  - {code: GAFI-R21, titre: "Recommandation 21 du GAFI — divulgation et confidentialité", autorite: "GAFI", domaine: declaration, statut: en_vigueur}
+  - {code: NAT-LBC, titre: "Loi nationale LBC/FT/FP de la filiale (à identifier)", autorite: "État de la filiale", domaine: cadre, statut: a_confirmer,
+     note: "La conformité de la filiale complète l'intitulé exact, la date et joint le texte officiel."}
+  - {code: NAT-BANQUE, titre: "Loi bancaire nationale et réglementation prudentielle du superviseur (à identifier)", autorite: "Superviseur bancaire national", domaine: cadre, statut: a_confirmer}
+  - {code: NAT-CRF, titre: "Textes de la cellule de renseignement financier nationale : forme, canal et délai de déclaration (à identifier)", autorite: "Cellule de renseignement financier", domaine: declaration, statut: a_confirmer}
+  - {code: NAT-DONNEES, titre: "Loi nationale de protection des données personnelles et régime des transferts hors du pays (à identifier)", autorite: "Autorité nationale de protection des données", domaine: donnees, statut: a_confirmer,
+     note: "Détermine si les données de la filiale peuvent être traitées sur la plateforme commune du groupe ou exigent une instance nationale (groupe.filiales.<id>.residence: pays)."}
+
+parametres_prudentiels: {}
+
+domaines:
+  - id: approche_risques
+    titre: "Approche fondée sur les risques"
+    references: [GAFI-R1, NAT-LBC]
+    obligations:
+      - "L'établissement identifie, évalue et documente ses risques de blanchiment, de financement du terrorisme et de la prolifération, et proportionne ses mesures à ces risques."
+      - "Les mesures renforcées s'appliquent aux situations de risque élevé ; des mesures simplifiées ne sont admises que si le droit national le permet pour des risques faibles démontrés."
+    apport_sovra:
+      - "Surveillance des flux avec motifs explicables et dossiers d'enquête tracés, cloisonnés par filiale."
+    vigilance:
+      - "Les seuils et cas de mesures simplifiées sont fixés par le droit national : à reporter dans le profil de la filiale."
+
+  - id: vigilance
+    titre: "Vigilance à l'égard de la clientèle (KYC), PPE, correspondance bancaire"
+    references: [GAFI-R10, GAFI-R12, GAFI-R13, NAT-LBC]
+    obligations:
+      - "Pas de compte anonyme ni sous un nom manifestement fictif."
+      - "Identifier le client et vérifier son identité à partir de documents ou de données fiables et indépendants, identifier le bénéficiaire effectif, comprendre l'objet de la relation, et exercer une vigilance constante sur la relation."
+      - "Les personnes politiquement exposées font l'objet de mesures renforcées (approbation hiérarchique, origine des fonds, suivi renforcé)."
+      - "La correspondance bancaire transfrontalière fait l'objet de diligences particulières sur l'établissement correspondant."
+    apport_sovra:
+      - "Assistant KYC sourcé sur les procédures de la filiale ; décisions d'entrée en relation sensibles validées à quatre yeux."
+    vigilance:
+      - "Documents d'identité admis, seuils des opérations occasionnelles et délais de mise à jour : propres à chaque pays."
+
+  - id: conservation
+    titre: "Conservation des documents"
+    references: [GAFI-R11, NAT-LBC]
+    obligations:
+      - "Conserver les pièces d'identification, les dossiers de compte, la correspondance et les données des opérations, nationales et internationales, pendant au moins cinq ans, de façon à répondre rapidement aux autorités."
+    apport_sovra:
+      - "Journal d'audit scellé, chaîné par filiale ; durées de conservation paramétrables."
+    vigilance:
+      - "Le droit national peut imposer une durée supérieure : la reporter dans le profil de la filiale."
+
+  - id: declaration
+    titre: "Déclaration des opérations suspectes et interdiction de divulgation"
+    references: [GAFI-R20, GAFI-R21, NAT-CRF]
+    obligations:
+      - "Déclarer sans délai à la cellule de renseignement financier les opérations dont l'établissement soupçonne qu'elles proviennent d'une activité criminelle ou sont liées au financement du terrorisme."
+      - "Ne pas informer le client ni les tiers d'une déclaration ou d'une information transmise ; les déclarants de bonne foi sont protégés par la loi."
+    apport_sovra:
+      - "Dossiers d'enquête avec qualification et clôture motivée ; les décisions de déclaration restent humaines et à quatre yeux."
+    vigilance:
+      - "Forme, canal et délai de déclaration : fixés par la cellule nationale (référence NAT-CRF à compléter)."
+
+  - id: sanctions
+    titre: "Sanctions financières ciblées"
+    references: [GAFI-R6, NAT-LBC]
+    obligations:
+      - "Geler sans délai les fonds des personnes et entités désignées, ne mettre aucun fonds à leur disposition, et déclarer les mesures prises aux autorités compétentes."
+    apport_sovra:
+      - "Connecteurs de listes et alertes de correspondance ; levée de doute tracée."
+    vigilance:
+      - "Listes applicables (Nations unies, listes nationales) et autorité destinataire : à préciser par pays."
+
+  - id: paiements
+    titre: "Transparence des paiements"
+    references: [GAFI-R16]
+    obligations:
+      - "Les virements sont accompagnés des informations requises sur le donneur d'ordre et le bénéficiaire, contrôlées par les établissements intervenant dans la chaîne."
+    vigilance:
+      - "Norme révisée en 2025 : calendrier national d'application à vérifier."
+
+  - id: controle_interne
+    titre: "Contrôles internes et groupes"
+    references: [GAFI-R18]
+    obligations:
+      - "Programmes LBC/FT/FP adaptés aux risques, avec procédures, formation, contrôle et audit indépendant."
+      - "Les groupes financiers mettent en œuvre des programmes à l'échelle du groupe, y compris des politiques de partage d'informations aux fins de LBC/FT, avec des garanties de confidentialité."
+    apport_sovra:
+      - "Plateforme commune du groupe avec cloisonnement par filiale, vue consolidée en volumes, audit par filiale et par régulateur."
+    vigilance:
+      - "Le partage d'informations intragroupe reste soumis aux lois nationales de protection des données (NAT-DONNEES)."
+
+  - id: donnees
+    titre: "Protection des données et transferts"
+    references: [NAT-DONNEES]
+    obligations:
+      - "Le traitement et le transfert hors du pays des données personnelles suivent la loi nationale ; certaines lois exigent une autorisation préalable de l'autorité de protection."
+    apport_sovra:
+      - "Instance nationale fédérée quand les données doivent rester dans le pays ; chiffrement par filiale sur la plateforme commune."
+
+missions: []
+assistants: []
+obligations: []

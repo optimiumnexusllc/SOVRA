@@ -1,0 +1,81 @@
+# SOVRA — publication : paquet versionné + empreintes + image SOVRA Core signée de provenance
+name: Publication
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Étiquette existante à publier (ex. v3.24.0)"
+        required: true
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+  attestations: write
+
+jobs:
+  paquet:
+    name: Paquet et publication GitHub
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.tag || github.ref }}" }
+      - name: Cohérence étiquette / VERSION
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          test "v$(cat VERSION)" = "$TAG" || { echo "VERSION ($(cat VERSION)) ≠ étiquette ($TAG)"; exit 1; }
+      - name: Paquet
+        run: make package
+      - name: Notes de version (extraites du CHANGELOG)
+        run: |
+          V="$(cat VERSION)"
+          awk -v v="## $V" 'index($0, v) == 1 {p=1; print; next} /^## / && p {exit} p' CHANGELOG.md > /tmp/notes.md
+          test -s /tmp/notes.md || echo "SOVRA $V" > /tmp/notes.md
+          cat >> /tmp/notes.md <<'NOTES'
+
+          ---
+          **Installation en une ligne** (vérification SHA-256 automatique) :
+          ```bash
+          curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/main/bootstrap.sh | sudo bash -s -- --domain ia.banque.local --yes
+          ```
+          NOTES
+      - uses: actions/attest-build-provenance@v2
+        with: { subject-path: "dist/sovra-*.tar.gz" }
+      - name: Publication
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" dist/sovra-*.tar.gz dist/SHA256SUMS --clobber \
+            || gh release create "$TAG" dist/sovra-*.tar.gz dist/SHA256SUMS --title "SOVRA ${TAG#v}" --notes-file /tmp/notes.md
+
+  image:
+    name: Image SOVRA Core (GHCR)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.tag || github.ref }}" }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - id: meta
+        run: |
+          echo "nom=ghcr.io/$(echo '${{ github.repository_owner }}' | tr A-Z a-z)/sovra-core" >> "$GITHUB_OUTPUT"
+          echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: images/sovra-core
+          push: true
+          tags: ${{ steps.meta.outputs.nom }}:${{ steps.meta.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.vendor=Optimium Nexus LLC
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.meta.outputs.nom }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true

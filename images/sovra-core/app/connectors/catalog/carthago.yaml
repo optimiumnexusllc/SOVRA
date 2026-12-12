@@ -1,0 +1,106 @@
+# ═══ Profil NEXUS : CARTHAGO (BFI — Banque Finance Informatique) ═══
+# Ressource : core banking. Toutes les opérations sont en LECTURE.
+# Convention SQL : chaque colonne est renommée (AS) selon le modèle pivot SOVRA.
+# A_RENSEIGNER : nom de table/colonne/API propre à VOTRE version — le connecteur refuse de
+# s'exécuter tant qu'il en reste (voir « sovra connectors check »).
+# Le SGBD dépend de l'installation : renseignez « dialecte » et « port » avec l'équipe BFI / DSI.
+# Si BFI fournit des services web (API) dans votre version, préférez le mode rest.
+nom: CARTHAGO
+editeur: BFI — Banque Finance Informatique
+ressource: core_banking
+description: "Global Banking Carthago : core banking modulaire de BFI (Tunis), déployé en Afrique du Nord, de l'Ouest et centrale."
+mode_conseille: sql
+roles: [conseiller, analyste-risque, conformite]
+resilience: {delai_max_s: 20, tentatives: 2, attente_s: 0.5, disjoncteur: {echecs: 5, pause_s: 60}, debit_max_par_minute: 300}
+modes:
+  sql:
+    # Base de RÉPLIQUE (ou ODS) de préférence, compte dédié en lecture seule.
+    connexion:
+      dialecte: A_RENSEIGNER            # oracle | mssql | postgresql | mysql
+      hote: A_RENSEIGNER
+      port: A_RENSEIGNER
+      service: A_RENSEIGNER           # Oracle : service_name ; autres dialectes : utiliser « base »
+      utilisateur: "${env:CARTHAGO_DB_USER}"
+      mot_de_passe: "${env:CARTHAGO_DB_PASSWORD}"
+      pool: {taille: 3, debordement: 2, recyclage_s: 1800}
+    operations:
+      client:
+        capacite: client.rechercher
+        description: Fiche client (par identifiant ou nom)
+        parametres: [{nom: client_id}, {nom: nom}]
+        max_lignes: 20
+        cache_s: 60
+        requete: >-
+          SELECT A_RENSEIGNER AS client_id, A_RENSEIGNER AS nom, A_RENSEIGNER AS type, A_RENSEIGNER AS segment,
+          A_RENSEIGNER AS agence, A_RENSEIGNER AS date_entree, A_RENSEIGNER AS statut_kyc
+          FROM A_RENSEIGNER
+          WHERE (:client_id IS NULL OR A_RENSEIGNER = :client_id)
+          AND (:nom IS NULL OR UPPER(A_RENSEIGNER) LIKE '%' || UPPER(:nom) || '%')
+      comptes:
+        capacite: compte.consulter
+        description: Comptes et soldes d'un client ou d'un compte
+        parametres: [{nom: client_id}, {nom: compte_id}]
+        max_lignes: 50
+        requete: >-
+          SELECT A_RENSEIGNER AS compte_id, A_RENSEIGNER AS client_id, A_RENSEIGNER AS devise,
+          A_RENSEIGNER AS solde, A_RENSEIGNER AS solde_disponible, A_RENSEIGNER AS produit, A_RENSEIGNER AS statut
+          FROM A_RENSEIGNER
+          WHERE (:client_id IS NULL OR A_RENSEIGNER = :client_id) AND (:compte_id IS NULL OR A_RENSEIGNER = :compte_id)
+      historique:
+        capacite: operations.historique
+        description: Opérations d'un compte sur une période
+        parametres: [{nom: compte_id, obligatoire: true}, {nom: depuis, defaut: "1900-01-01"}, {nom: limite, type: entier, defaut: 50}]
+        max_lignes: 500
+        requete: >-
+          SELECT A_RENSEIGNER AS operation_id, A_RENSEIGNER AS compte_id, A_RENSEIGNER AS date,
+          A_RENSEIGNER AS libelle, A_RENSEIGNER AS montant, A_RENSEIGNER AS devise, A_RENSEIGNER AS sens
+          FROM A_RENSEIGNER
+          WHERE A_RENSEIGNER = :compte_id AND A_RENSEIGNER >= A_RENSEIGNER(:depuis)
+          ORDER BY A_RENSEIGNER DESC
+  rest:
+    # API de l'éditeur ou passerelle d'API de la banque (recommandé si disponible).
+    connexion:
+      url_base: A_RENSEIGNER
+      delai_http_s: 20
+      tls: {verifier: true, ca_fichier: /certs/ca-banque.pem}
+      authentification:
+        type: jeton                   # aucune | basic | bearer | api_key | jeton (OAuth2)
+        url_jeton: A_RENSEIGNER
+        client_id: "${env:CARTHAGO_API_CLIENT_ID}"
+        client_secret: "${env:CARTHAGO_API_CLIENT_SECRET}"
+        corps: {grant_type: client_credentials}
+    operations:
+      client:
+        capacite: client.rechercher
+        parametres: [{nom: client_id, obligatoire: true}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {client_id: A_RENSEIGNER, nom: A_RENSEIGNER, segment: A_RENSEIGNER}
+      comptes:
+        capacite: compte.consulter
+        parametres: [{nom: client_id, obligatoire: true}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {compte_id: A_RENSEIGNER, devise: A_RENSEIGNER, solde: A_RENSEIGNER}
+      historique:
+        capacite: operations.historique
+        parametres: [{nom: compte_id, obligatoire: true}, {nom: limite, type: entier, defaut: 50}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {operation_id: A_RENSEIGNER, date: A_RENSEIGNER, libelle: A_RENSEIGNER, montant: A_RENSEIGNER}
+# Copie continue des changements vers LEDGER (Kafka → lakehouse), via Debezium. Activée par la banque.
+cdc:
+  actif: false
+  connecteur: A_RENSEIGNER   # ex. io.debezium.connector.oracle.OracleConnector
+  configuration:
+    database.hostname: A_RENSEIGNER
+    database.port: "A_RENSEIGNER"
+    database.user: "${env:CARTHAGO_CDC_USER}"
+    database.password: "${env:CARTHAGO_CDC_PASSWORD}"
+    database.dbname: A_RENSEIGNER
+    topic.prefix: carthago
+    table.include.list: A_RENSEIGNER
+    snapshot.mode: initial
+    decimal.handling.mode: string        # montants lisibles (sinon octets encodés)
+    schema.history.internal.kafka.bootstrap.servers: ledger-kafka:9092
+    schema.history.internal.kafka.topic: _sovra_schema_carthago

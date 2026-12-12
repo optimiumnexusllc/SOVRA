@@ -1,0 +1,18 @@
+.env
+generated/
+dist/
+*.tar
+*.tar.gz
+node_modules/
+images/sovra-core/static/
+__pycache__/
+.pytest_cache/
+connecteurs.secrets.env
+# Secrets et artefacts locaux — jamais dans le dépôt
+*.key
+*.pem
+vault-init.json
+*.secrets.env
+!connecteurs.secrets.env.example
+/recette/
+/captures/

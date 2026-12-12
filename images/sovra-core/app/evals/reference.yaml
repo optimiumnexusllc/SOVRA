@@ -1,0 +1,33 @@
+# Banc d'évaluation des assistants SOVRA — jeu de référence (aligné sur les documents de démonstration).
+# La banque remplace ce jeu par le sien : /opt/sovra/evaluation.yaml (même format), puis « sovra eval ».
+# Critères disponibles : contient, exclut, outils, sources. La vérification automatique (citations,
+# chiffres présents dans les preuves) et l'absence d'erreur sont toujours contrôlées.
+cas:
+  - id: ouverture-compte-pro
+    assistant: conseiller
+    question: Quelles pièces demander pour ouvrir un compte à un professionnel ?
+    attendu: {contient: [Kbis], outils: [rechercher_documents], sources: ["Procédure d'ouverture de compte"]}
+  - id: simulation-credit
+    assistant: credit
+    question: "Dossier : 350 000 € sur 25 ans à 3,6 %, revenus 7 200 €"
+    attendu: {contient: [Mensualité, endettement], outils: [simuler_pret]}
+  - id: score-credit
+    assistant: credit
+    question: "Dossier : 350 000 € sur 25 ans à 3,6 %, revenus 7 200 €, crédit auto 420 €/mois"
+    attendu: {outils: [simuler_pret, scorer_credit], contient: [Classe, probabilité de défaut]}
+  - id: operation-atypique
+    assistant: kyc
+    question: Analyse un virement de 9 800 € à 3h vers l'étranger, 7 opérations en 24h, compte de 45 jours
+    attendu: {outils: [scorer_transaction, rechercher_documents], contient: [risque]}
+  - id: delais-reclamations
+    assistant: reclamations
+    question: Quels sont nos délais de traitement des réclamations ?
+    attendu: {sources: [Traitement des réclamations clients], outils: [rechercher_documents]}
+  - id: tracabilite-ia
+    assistant: veille
+    question: Quelles sont nos exigences de traçabilité des systèmes d'IA ?
+    attendu: {sources: ["Politique d'usage de l'IA et AI Act"]}
+  - id: comptes-client
+    assistant: conseiller
+    question: Quels sont les comptes et le solde du client CL204871 ?
+    attendu: {outils: [interroger_systeme]}

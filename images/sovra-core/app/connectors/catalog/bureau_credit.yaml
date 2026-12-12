@@ -1,0 +1,24 @@
+# ═══ Profil NEXUS : bureau d'information sur le crédit ═══
+# UEMOA : BIC (Creditinfo VoLo) ; ailleurs : CRB (Kenya), CRC / FirstCentral (Nigeria)… L'accès se fait
+# selon la convention signée par la banque : URL, authentification et format de réponse à renseigner.
+nom: Bureau de crédit
+editeur: Creditinfo (BIC UEMOA) ou bureau national
+ressource: bureau_credit
+description: "Rapport de crédit d'un client (score, encours, incidents) pour l'instruction des dossiers."
+mode_conseille: rest
+roles: [analyste-risque, conseiller]
+resilience: {delai_max_s: 30, tentatives: 1, debit_max_par_minute: 60}
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      tls: {verifier: true, certificat_client: A_RENSEIGNER, cle_client: A_RENSEIGNER}   # mTLS si exigé
+      authentification: {type: A_RENSEIGNER, utilisateur: "${env:BUREAU_USER}", mot_de_passe: "${env:BUREAU_PASSWORD}"}
+    operations:
+      rapport:
+        capacite: credit.rapport
+        parametres: [{nom: client_id, obligatoire: true}]
+        requete_http: {methode: A_RENSEIGNER, chemin: A_RENSEIGNER}
+        reponse: {format: A_RENSEIGNER, racine: A_RENSEIGNER}
+        correspondance: {client_id: A_RENSEIGNER, score: A_RENSEIGNER, classe: A_RENSEIGNER,
+                         encours_total: A_RENSEIGNER, incidents: A_RENSEIGNER, date_rapport: A_RENSEIGNER}

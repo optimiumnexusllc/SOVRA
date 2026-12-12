@@ -1,0 +1,235 @@
+{
+ "format": "sovra-linear/1",
+ "type": "credit",
+ "nom": "sovra-credit",
+ "version": "20261128-172134",
+ "version_variables": 1,
+ "devise": null,
+ "intercept": -3.81790002,
+ "coefficients": {
+  "taux_endettement": 2.34837083,
+  "depassement_35": 0.91325767,
+  "montant_sur_revenu_annuel": 0.01048753,
+  "apport": -1.54270557,
+  "duree_annees": 0.0067361,
+  "log_anciennete_emploi": -0.21822902,
+  "contrat_precaire": 0.66707445,
+  "contrat_independant": 0.38303112,
+  "incidents_12m": 0.56586205,
+  "credits_en_cours": 0.14719949,
+  "log_anciennete_banque": -0.11117334,
+  "bureau_absent": 0.22226177,
+  "bureau_score": -0.63505157
+ },
+ "moyennes": {
+  "taux_endettement": 0.47427956,
+  "depassement_35": 0.1849692,
+  "montant_sur_revenu_annuel": 1.89469305,
+  "apport": 0.12529386,
+  "duree_annees": 10.30678571,
+  "log_anciennete_emploi": 3.62662576,
+  "contrat_precaire": 0.18764286,
+  "contrat_independant": 0.13185714,
+  "incidents_12m": 0.24782143,
+  "credits_en_cours": 0.59564286,
+  "log_anciennete_banque": 3.81779428,
+  "bureau_absent": 0.3485,
+  "bureau_score": -0.07941857
+ },
+ "seuils": [
+  {
+   "jusqua": 0.01,
+   "niveau": "A",
+   "decision": "favorable"
+  },
+  {
+   "jusqua": 0.03,
+   "niveau": "B",
+   "decision": "favorable"
+  },
+  {
+   "jusqua": 0.07,
+   "niveau": "C",
+   "decision": "à étudier"
+  },
+  {
+   "jusqua": 0.15,
+   "niveau": "D",
+   "decision": "défavorable"
+  },
+  {
+   "jusqua": 1.0,
+   "niveau": "E",
+   "decision": "défavorable"
+  }
+ ],
+ "echelle": {
+  "points_base": 600,
+  "cote_base": 50,
+  "pdo": 20
+ },
+ "reference": {
+  "bornes": [
+   0.00909939,
+   0.01302758,
+   0.01698076,
+   0.02187269,
+   0.02860874,
+   0.03740359,
+   0.05203679,
+   0.08071553,
+   0.16105465
+  ],
+  "proportions": [
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1,
+   0.1
+  ]
+ },
+ "metriques": {
+  "auc": 0.8586,
+  "gini": 0.7172,
+  "ks": 0.566,
+  "brier": 0.04835,
+  "pr_auc": 0.4502,
+  "taux_evenement": 0.06858,
+  "n_test": 12000
+ },
+ "calibration": [
+  {
+   "predit": 0.0064,
+   "observe": 0.0042,
+   "n": 1200
+  },
+  {
+   "predit": 0.0111,
+   "observe": 0.0067,
+   "n": 1200
+  },
+  {
+   "predit": 0.015,
+   "observe": 0.015,
+   "n": 1200
+  },
+  {
+   "predit": 0.0193,
+   "observe": 0.0175,
+   "n": 1200
+  },
+  {
+   "predit": 0.025,
+   "observe": 0.0167,
+   "n": 1200
+  },
+  {
+   "predit": 0.0327,
+   "observe": 0.0317,
+   "n": 1200
+  },
+  {
+   "predit": 0.0439,
+   "observe": 0.035,
+   "n": 1200
+  },
+  {
+   "predit": 0.0645,
+   "observe": 0.0658,
+   "n": 1200
+  },
+  {
+   "predit": 0.1131,
+   "observe": 0.1083,
+   "n": 1200
+  },
+  {
+   "predit": 0.3791,
+   "observe": 0.385,
+   "n": 1200
+  }
+ ],
+ "performance_seuils": [
+  {
+   "niveau": "A",
+   "part_operations": 0.1237,
+   "taux_evenement": 0.0047,
+   "rappel_au_dela": 1.0
+  },
+  {
+   "niveau": "B",
+   "part_operations": 0.3952,
+   "taux_evenement": 0.0152,
+   "rappel_au_dela": 0.9915
+  },
+  {
+   "niveau": "C",
+   "part_operations": 0.2523,
+   "taux_evenement": 0.0419,
+   "rappel_au_dela": 0.904
+  },
+  {
+   "niveau": "D",
+   "part_operations": 0.12,
+   "taux_evenement": 0.1,
+   "rappel_au_dela": 0.7497
+  },
+  {
+   "niveau": "E",
+   "part_operations": 0.1088,
+   "taux_evenement": 0.3622,
+   "rappel_au_dela": 0.5747
+  }
+ ],
+ "equite": {
+  "taux_accord": {
+   "F": 0.773,
+   "H": 0.7693
+  },
+  "ratio_impact": 0.9952,
+  "regle": "ratio ≥ 0,80 (règle des quatre cinquièmes)"
+ },
+ "entrainement": {
+  "donnees": "données synthétiques SOVRA",
+  "synthetique": true,
+  "lignes": 40000,
+  "lignes_rejetees": 0,
+  "test": 0.3,
+  "validation": "hors période : 30 % des observations les plus récentes",
+  "periodes": {
+   "apprentissage": [
+    "2023-11-30",
+    "2025-04-26"
+   ],
+   "test": [
+    "2025-04-26",
+    "2025-11-28"
+   ]
+  },
+  "graine": 42,
+  "algorithme": "régression logistique L2 (scikit-learn)",
+  "date": "2026-11-28T17:21:34.282619+00:00"
+ },
+ "qualite_donnees": {
+  "alertes": [],
+  "stats": {
+   "lignes": 40000,
+   "evenements": 2804,
+   "taux_evenement": 0.0701,
+   "valeurs_manquantes": {
+    "score_bureau": 0.3482
+   },
+   "lignes_rejetees": 0,
+   "doublons": 0,
+   "periode": {
+    "debut": "2023-11-30",
+    "fin": "2025-11-28"
+   }
+  }
+ }
+}

@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+  --color-bg: var(--bg);
+  --color-elev: var(--elev);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-brand: var(--brand);
+  --color-ok: #10b981;
+  --color-warn: #f59e0b;
+  --color-bad: #ef4444;
+}
+
+:root {
+  --accent: #c9a227;
+  --brand: #0b1f3a;
+  --bg: #f5f6fa;
+  --elev: #ffffff;
+  --card: #ffffff;
+  --line: rgb(15 23 42 / 0.08);
+  --ink: #0f172a;
+  --muted: #64748b;
+  --glow: rgb(201 162 39 / 0.10);
+  color-scheme: light;
+}
+.dark {
+  --bg: #060b16;
+  --elev: #0b1324;
+  --card: rgb(255 255 255 / 0.035);
+  --line: rgb(255 255 255 / 0.08);
+  --ink: #e8ecf4;
+  --muted: #8b97ad;
+  --glow: rgb(201 162 39 / 0.14);
+  color-scheme: dark;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+.mesh {
+  background:
+    radial-gradient(1200px 600px at 85% -10%, var(--glow), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgb(59 130 246 / 0.08), transparent 60%),
+    var(--bg);
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-line bg-card backdrop-blur-xl;
+    box-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 8px 30px -12px rgb(0 0 0 / 0.25);
+  }
+  .card-hover { @apply transition duration-300 hover:-translate-y-0.5 hover:border-accent/40; }
+  .btn, .btn-primary, .btn-ghost, .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium
+      transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none cursor-pointer;
+  }
+  .btn-primary { @apply bg-accent text-[#1a1404] hover:brightness-110 shadow-[0_6px_20px_-6px_var(--accent)]; }
+  .btn-ghost { @apply border border-line hover:bg-ink/5; }
+  .btn-danger { @apply bg-bad/15 text-bad hover:bg-bad/25; }
+  .input {
+    @apply w-full rounded-xl border border-line bg-elev/60 px-3.5 py-2.5 text-sm outline-none
+      transition placeholder:text-muted focus:border-accent/60 focus:ring-4 focus:ring-accent/10;
+  }
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-xs text-muted; }
+  .label { @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-muted; }
+  .gradient-text {
+    background: linear-gradient(110deg, var(--ink) 20%, var(--accent) 60%, var(--ink) 95%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: sheen 8s ease-in-out infinite;
+  }
+  .skeleton {
+    @apply rounded-lg;
+    background: linear-gradient(90deg, var(--line) 25%, rgb(255 255 255 / 0.08) 50%, var(--line) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s infinite;
+  }
+}
+
+@keyframes sheen { 0%, 100% { background-position: 100% 0 } 50% { background-position: 0 0 } }
+@keyframes shimmer { to { background-position: -200% 0 } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: none } }
+@keyframes ping-soft { 75%, 100% { transform: scale(2.2); opacity: 0 } }
+@keyframes blink { 50% { opacity: 0 } }
+@keyframes spin-slow { to { transform: rotate(360deg) } }
+
+.rise { animation: rise .5s cubic-bezier(.2, .8, .2, 1) both; }
+.stagger > * { animation: rise .55s cubic-bezier(.2, .8, .2, 1) both; }
+.stagger > *:nth-child(1) { animation-delay: .02s } .stagger > *:nth-child(2) { animation-delay: .06s }
+.stagger > *:nth-child(3) { animation-delay: .10s } .stagger > *:nth-child(4) { animation-delay: .14s }
+.stagger > *:nth-child(5) { animation-delay: .18s } .stagger > *:nth-child(6) { animation-delay: .22s }
+.stagger > *:nth-child(7) { animation-delay: .26s } .stagger > *:nth-child(8) { animation-delay: .30s }
+.stagger > *:nth-child(9) { animation-delay: .34s }
+.caret::after { content: "▍"; margin-left: 2px; color: var(--accent); animation: blink 1s steps(1) infinite; }
+.dot-ping { animation: ping-soft 1.8s cubic-bezier(0, 0, .2, 1) infinite; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+
+/* Rendu Markdown des réponses */
+.prose-sovra { line-height: 1.7; font-size: 0.94rem; }
+.prose-sovra h1, .prose-sovra h2, .prose-sovra h3 { font-weight: 650; margin: 1.1em 0 .45em; letter-spacing: -0.01em; }
+.prose-sovra h3 { font-size: 1.02rem; }
+.prose-sovra p { margin: .55em 0; }
+.prose-sovra ul, .prose-sovra ol { margin: .5em 0; padding-left: 1.3em; }
+.prose-sovra ul { list-style: disc; } .prose-sovra ol { list-style: decimal; }
+.prose-sovra li { margin: .25em 0; }
+.prose-sovra strong { font-weight: 650; }
+.prose-sovra code { font-family: var(--font-mono); font-size: .85em; padding: .1em .35em; border-radius: 6px; background: var(--line); }
+.prose-sovra pre { padding: .9em 1em; border-radius: 12px; background: var(--line); overflow-x: auto; }
+.prose-sovra pre code { background: none; padding: 0; }
+.prose-sovra blockquote { border-left: 3px solid var(--accent); padding: .2em .9em; color: var(--muted); margin: .8em 0; }
+.prose-sovra table { width: 100%; border-collapse: collapse; margin: .8em 0; font-size: .88rem; }
+.prose-sovra th, .prose-sovra td { border-bottom: 1px solid var(--line); padding: .5em .7em; text-align: left; }
+.prose-sovra th { color: var(--muted); font-weight: 600; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; }
+.prose-sovra a { color: var(--accent); }
+.cite {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 1.35em; height: 1.35em;
+  padding: 0 .3em; margin: 0 .1em; border-radius: 6px; font-size: .72em; font-weight: 700; vertical-align: .15em;
+  background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); cursor: pointer;
+}
+.cite:hover { background: var(--accent); color: #1a1404; }

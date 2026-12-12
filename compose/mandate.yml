@@ -1,0 +1,69 @@
+# ═══ L5 · MANDATE — Agents et workflows métier ══════════════════════════════
+# Les agents agissent « par mandat » : workflows durables, reprises sur erreur,
+# étapes de validation humaine (four-eyes) pour toute décision engageante.
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+volumes:
+  mandate-studio: {}
+
+services:
+  # Moteur de workflows durables (orchestration des agents, timers, retries, SLA)
+  mandate-temporal:
+    <<: *sovra
+    image: ${IMG_TEMPORAL}
+    depends_on:
+      bastion-postgres: { condition: service_healthy }
+    environment:
+      TZ: ${SOVRA_TZ}
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: sovra
+      POSTGRES_PWD: ${POSTGRES_PASSWORD}
+      POSTGRES_SEEDS: bastion-postgres
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+
+  mandate-console:
+    <<: *sovra
+    image: ${IMG_TEMPORAL_UI}
+    depends_on: [mandate-temporal]
+    environment:
+      TEMPORAL_ADDRESS: mandate-temporal:7233
+      TEMPORAL_CORS_ORIGINS: https://flow.${SOVRA_DOMAIN}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.flow.rule: Host(`flow.${SOVRA_DOMAIN}`)
+      traefik.http.routers.flow.entrypoints: websecure
+      traefik.http.routers.flow.middlewares: sovra-admin-auth@file
+      traefik.http.services.flow.loadbalancer.server.port: "8080"
+
+  # Studio visuel de conception d'agents (connecté à CORTEX et CODEX)
+  mandate-studio:
+    <<: *sovra
+    image: ${IMG_LANGFLOW}
+    depends_on:
+      bastion-postgres: { condition: service_healthy }
+    environment:
+      TZ: ${SOVRA_TZ}
+      LANGFLOW_DATABASE_URL: postgresql://sovra:${POSTGRES_PASSWORD}@bastion-postgres:5432/langflow
+      LANGFLOW_CONFIG_DIR: /app/langflow
+      LANGFLOW_AUTO_LOGIN: "false"
+      LANGFLOW_SUPERUSER: sovra
+      LANGFLOW_SUPERUSER_PASSWORD: ${SOVRA_ADMIN_PASSWORD}
+      LANGFLOW_SECRET_KEY: ${LANGFLOW_SECRET_KEY}
+      LANGFLOW_NEW_USER_IS_ACTIVE: "false"
+      DO_NOT_TRACK: "true"
+      # Variables globales pré-câblées vers la passerelle souveraine
+      OPENAI_API_BASE: http://cortex-gateway:4000/v1
+      OPENAI_API_KEY: ${LITELLM_KEY_MANDATE}
+      LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT: OPENAI_API_KEY,OPENAI_API_BASE
+    volumes:
+      - mandate-studio:/app/langflow
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.studio.rule: Host(`studio.${SOVRA_DOMAIN}`)
+      traefik.http.routers.studio.entrypoints: websecure
+      traefik.http.services.studio.loadbalancer.server.port: "7860"

@@ -1,0 +1,96 @@
+# ═══ Kit NEXUS : Infosys Finacle (Core Banking 7 / 10 / 11) ═══
+# Ressource : core banking. LECTURE seule, sur réplique ou base de reporting de préférence.
+# Kit PRÉ-REMPLI : tables du schéma TBAADM d'usage courant (GAM : comptes ; DTD : transactions du jour ;
+# HTD : historique). La fiche client complète dépend de la version (CRMUSER.ACCOUNTS en Finacle 10,
+# TBAADM.CMG auparavant) : le kit lit l'identité du client depuis GAM, que la reconnaissance confirme.
+nom: Infosys Finacle
+editeur: Infosys
+ressource: core_banking
+description: "Core banking Infosys, présent dans plusieurs banques anglophones et panafricaines."
+mode_conseille: sql
+roles: [conseiller, analyste-risque, conformite]
+resilience: {delai_max_s: 20, tentatives: 2, attente_s: 0.5, disjoncteur: {echecs: 5, pause_s: 60}, debit_max_par_minute: 300}
+kit:
+  version: "2026.12"
+  signature: [TBAADM.GAM, TBAADM.HTD]
+  sources:
+    - >-
+      Requêtes d'exploitation publiées par des praticiens Finacle : tbaadm.gam (cif_id, sol_id, foracid, acid,
+      acct_opn_date, schm_code, acct_cls_flg, clr_bal_amt), tbaadm.dtd
+  essai: {client_id: A_RENSEIGNER, compte_id: A_RENSEIGNER}
+modes:
+  sql:
+    connexion:
+      dialecte: oracle
+      hote: A_RENSEIGNER
+      port: 1521
+      service: A_RENSEIGNER
+      utilisateur: "${env:FINACLE_DB_USER}"
+      mot_de_passe: "${env:FINACLE_DB_PASSWORD}"
+      pool: {taille: 3, debordement: 2, recyclage_s: 1800}
+    operations:
+      client:
+        capacite: client.rechercher
+        description: Identité du client (depuis ses comptes ; fiche CRM selon la version)
+        parametres: [{nom: client_id}, {nom: nom}]
+        max_lignes: 20
+        cache_s: 60
+        fiabilite: usage_courant
+        schema: {TBAADM.GAM: [CIF_ID, ACCT_NAME, SOL_ID, DEL_FLG]}
+        requete: >-
+          SELECT CIF_ID AS client_id, MAX(ACCT_NAME) AS nom, MIN(SOL_ID) AS agence
+          FROM TBAADM.GAM
+          WHERE DEL_FLG = 'N' AND (:client_id IS NULL OR CIF_ID = :client_id)
+          AND (:nom IS NULL OR UPPER(ACCT_NAME) LIKE '%' || UPPER(:nom) || '%')
+          GROUP BY CIF_ID
+      comptes:
+        capacite: compte.consulter
+        description: Comptes et soldes d'un client ou d'un compte
+        parametres: [{nom: client_id}, {nom: compte_id}]
+        max_lignes: 50
+        fiabilite: usage_courant
+        schema: {TBAADM.GAM: [FORACID, CIF_ID, ACCT_CRNCY_CODE, CLR_BAL_AMT, SCHM_CODE, ACCT_CLS_FLG, ACCT_OPN_DATE, DEL_FLG]}
+        requete: >-
+          SELECT FORACID AS compte_id, CIF_ID AS client_id, ACCT_CRNCY_CODE AS devise, CLR_BAL_AMT AS solde,
+          SCHM_CODE AS produit, CASE WHEN ACCT_CLS_FLG = 'Y' THEN 'clôturé' ELSE 'actif' END AS statut,
+          ACCT_OPN_DATE AS date_ouverture
+          FROM TBAADM.GAM
+          WHERE DEL_FLG = 'N' AND (:client_id IS NULL OR CIF_ID = :client_id) AND (:compte_id IS NULL OR FORACID = :compte_id)
+      historique:
+        capacite: operations.historique
+        description: Transactions validées d'un compte (jour + historique)
+        parametres: [{nom: compte_id, obligatoire: true}, {nom: depuis, defaut: "1900-01-01"}, {nom: limite, type: entier, defaut: 50}]
+        max_lignes: 500
+        fiabilite: usage_courant
+        schema:
+          TBAADM.GAM: [ACID, FORACID]
+          TBAADM.DTD: [TRAN_ID, TRAN_DATE, TRAN_PARTICULAR, TRAN_AMT, TRAN_CRNCY_CODE, PART_TRAN_TYPE, ACID, PSTD_FLG, DEL_FLG]
+          TBAADM.HTD: [TRAN_ID, TRAN_DATE, TRAN_PARTICULAR, TRAN_AMT, TRAN_CRNCY_CODE, PART_TRAN_TYPE, ACID, PSTD_FLG, DEL_FLG]
+        requete: >-
+          WITH T AS (
+            SELECT TRAN_ID, TRAN_DATE, TRAN_PARTICULAR, TRAN_AMT, TRAN_CRNCY_CODE, PART_TRAN_TYPE, ACID FROM TBAADM.DTD
+            WHERE PSTD_FLG = 'Y' AND DEL_FLG = 'N'
+            UNION ALL
+            SELECT TRAN_ID, TRAN_DATE, TRAN_PARTICULAR, TRAN_AMT, TRAN_CRNCY_CODE, PART_TRAN_TYPE, ACID FROM TBAADM.HTD
+            WHERE PSTD_FLG = 'Y' AND DEL_FLG = 'N')
+          SELECT T.TRAN_ID AS operation_id, G.FORACID AS compte_id, T.TRAN_DATE AS "date", T.TRAN_PARTICULAR AS libelle,
+          T.TRAN_AMT AS montant, T.TRAN_CRNCY_CODE AS devise, T.PART_TRAN_TYPE AS sens, T.TRAN_ID AS reference
+          FROM T JOIN TBAADM.GAM G ON G.ACID = T.ACID
+          WHERE G.FORACID = :compte_id AND T.TRAN_DATE >= @DATE(:depuis)
+          ORDER BY T.TRAN_DATE DESC
+# Copie continue des changements vers LEDGER (Kafka → lakehouse), via Debezium. Activée par la banque.
+cdc:
+  actif: false
+  connecteur: io.debezium.connector.oracle.OracleConnector
+  configuration:
+    database.hostname: A_RENSEIGNER
+    database.port: "1521"
+    database.user: "${env:FINACLE_CDC_USER}"
+    database.password: "${env:FINACLE_CDC_PASSWORD}"
+    database.dbname: A_RENSEIGNER
+    topic.prefix: finacle
+    table.include.list: "TBAADM.GAM,TBAADM.DTD,TBAADM.HTD"
+    snapshot.mode: initial
+    decimal.handling.mode: string        # montants lisibles (sinon octets encodés)
+    schema.history.internal.kafka.bootstrap.servers: ledger-kafka:9092
+    schema.history.internal.kafka.topic: _sovra_schema_finacle

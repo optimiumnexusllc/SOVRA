@@ -1,0 +1,18 @@
+# Moteur NLP : anglais + français. Les étiquettes spaCy françaises (PER, LOC, ORG) sont
+# converties en entités Presidio (PERSON, LOCATION, ORGANIZATION).
+nlp_engine_name: spacy
+models:
+  - lang_code: en
+    model_name: en_core_web_lg
+  - lang_code: fr
+    model_name: fr_core_news_lg
+ner_model_configuration:
+  model_to_presidio_entity_mapping:
+    PER: PERSON
+    PERSON: PERSON
+    LOC: LOCATION
+    GPE: LOCATION
+    ORG: ORGANIZATION
+  low_confidence_score_multiplier: 0.4
+  low_score_entity_names: [ORGANIZATION]
+  labels_to_ignore: [MISC, CARDINAL, ORDINAL, QUANTITY, MONEY, PERCENT, DATE, TIME]

@@ -1,0 +1,86 @@
+version: 1
+
+dn: dc=banque,dc=test
+objectClass: dcObject
+objectClass: organization
+dc: banque
+o: Banque Exemple
+
+dn: ou=Utilisateurs,dc=banque,dc=test
+objectClass: organizationalUnit
+ou: Utilisateurs
+
+dn: ou=Groupes,dc=banque,dc=test
+objectClass: organizationalUnit
+ou: Groupes
+
+dn: cn=svc-sovra,ou=Utilisateurs,dc=banque,dc=test
+objectClass: person
+objectClass: inetOrgPerson
+cn: svc-sovra
+sn: service
+uid: svc-sovra
+userPassword: lecture-seule
+
+dn: cn=Awa Kone,ou=Utilisateurs,dc=banque,dc=test
+objectClass: person
+objectClass: inetOrgPerson
+cn: Awa Kone
+sn: Kone
+uid: akone
+
+dn: cn=Paul Mbarga,ou=Utilisateurs,dc=banque,dc=test
+objectClass: person
+objectClass: inetOrgPerson
+cn: Paul Mbarga
+sn: Mbarga
+uid: pmbarga
+
+dn: cn=Fatou Diop,ou=Utilisateurs,dc=banque,dc=test
+objectClass: person
+objectClass: inetOrgPerson
+cn: Fatou Diop
+sn: Diop
+uid: fdiop
+
+dn: cn=Jean Nouveau,ou=Utilisateurs,dc=banque,dc=test
+objectClass: person
+objectClass: inetOrgPerson
+cn: Jean Nouveau
+sn: Nouveau
+uid: jnouveau
+
+dn: cn=Marie Double,ou=Utilisateurs,dc=banque,dc=test
+objectClass: person
+objectClass: inetOrgPerson
+cn: Marie Double
+sn: Double
+uid: mdouble
+
+dn: cn=GG-Agence-Plateau,ou=Groupes,dc=banque,dc=test
+objectClass: groupOfNames
+cn: GG-Agence-Plateau
+member: cn=Awa Kone,ou=Utilisateurs,dc=banque,dc=test
+
+dn: cn=GG-SOVRA-CI,ou=Groupes,dc=banque,dc=test
+objectClass: groupOfNames
+cn: GG-SOVRA-CI
+member: cn=GG-Agence-Plateau,ou=Groupes,dc=banque,dc=test
+member: cn=Marie Double,ou=Utilisateurs,dc=banque,dc=test
+
+dn: cn=GG-SOVRA-CM,ou=Groupes,dc=banque,dc=test
+objectClass: groupOfNames
+cn: GG-SOVRA-CM
+member: cn=Paul Mbarga,ou=Utilisateurs,dc=banque,dc=test
+member: cn=Marie Double,ou=Utilisateurs,dc=banque,dc=test
+
+dn: cn=GG-SOVRA-GROUPE,ou=Groupes,dc=banque,dc=test
+objectClass: groupOfNames
+cn: GG-SOVRA-GROUPE
+member: cn=Fatou Diop,ou=Utilisateurs,dc=banque,dc=test
+
+dn: cn=GG-SOVRA-XX,ou=Groupes,dc=banque,dc=test
+objectClass: groupOfNames
+cn: GG-SOVRA-XX
+member: cn=Jean Nouveau,ou=Utilisateurs,dc=banque,dc=test
+

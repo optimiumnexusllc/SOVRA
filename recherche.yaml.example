@@ -1,0 +1,38 @@
+# EXEMPLE — copiez en recherche.yaml (à côté de sovra.yaml), remplacez par les questions et documents de la banque, puis « sovra apply ».
+# Chaque cas : une question formulée comme un collaborateur la poserait, et le titre (ou une partie
+# du titre) du document qui doit être trouvé. Mesures : hit@1, hit@5, MRR.
+# La banque remplace ce jeu par le sien : /opt/sovra/recherche.yaml (même format).
+cas:
+  - id: pieces-pro
+    question: Quels justificatifs pour une société qui ouvre un compte ?
+    attendu: Procédure d'ouverture de compte
+  - id: kbis
+    question: extrait Kbis bénéficiaires effectifs
+    attendu: Procédure d'ouverture de compte
+  - id: endettement
+    question: Quel est le plafond d'endettement autorisé pour un prêt immobilier ?
+    attendu: Politique de crédit immobilier
+  - id: apport
+    question: apport personnel minimum exigé
+    attendu: Politique de crédit immobilier
+  - id: derogation
+    question: Qui valide une dérogation au seuil de 35 % ?
+    attendu: Politique de crédit immobilier
+  - id: soupcon
+    question: Peut-on prévenir le client qu'une déclaration de soupçon a été faite ?
+    attendu: Dispositif LCB-FT
+  - id: signaux
+    question: Quels signaux d'alerte sur des virements fractionnés vers l'étranger ?
+    attendu: Dispositif LCB-FT
+  - id: delais-reclamation
+    question: En combien de temps doit-on répondre à une réclamation ?
+    attendu: Traitement des réclamations
+  - id: ai-act
+    question: Obligations de traçabilité et de supervision humaine des systèmes d'IA
+    attendu: Politique d'usage de l'IA
+  - id: dora
+    question: Tous les combien teste-t-on la restauration des sauvegardes ?
+    attendu: Résilience opérationnelle
+  - id: delais-reclamation-titre  # régression trouvée en 3.7 : le passage « Délais » ne se comprend qu'avec son titre
+    question: Quels sont nos délais de traitement des réclamations ?
+    attendu: Traitement des réclamations

@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""SOVRA — mises à jour avec point de restauration, contrôle de santé et retour arrière.
+
+  sovra upgrade <paquet.tar.gz> [--sans-retour-auto] [--delai 600]
+      1. vérifie le paquet (VERSION, structure ; refuse une version antérieure : c'est un retour arrière) ;
+      2. crée un POINT DE RESTAURATION : code, configuration, images épinglées (étiquette sovra-retour/…), base ;
+      3. installe le nouveau code SANS toucher à la configuration de la banque ni aux données ;
+      4. redéploie, puis CONTRÔLE DE SANTÉ (SOVRA Core répond ET annonce la nouvelle version) ;
+      5. en cas d'échec : RETOUR ARRIÈRE AUTOMATIQUE au point de restauration.
+  sovra rollback [point] [--avec-donnees]
+      Code, configuration et images d'avant la mise à jour. Les données sont CONSERVÉES par défaut : les
+      migrations de SOVRA sont additives (vérifié par les tests), l'ancienne version fonctionne donc sur la base
+      mise à jour sans rien perdre de l'activité intervenue entre-temps. --avec-donnees restaure aussi la base
+      du point (l'activité postérieure est alors perdue : confirmation exigée).
+  sovra points                Points de restauration et historique des mises à jour.
+
+  sovra k8s upgrade|rollback|points …   Même déroulé sur Kubernetes (options identiques, plus --sans-base) :
+      point de restauration = code + configuration + sauvegarde de la base (pg_dumpall sur l'instance primaire
+      CloudNativePG) ; déploiement = manifestes régénérés + « kubectl apply » + « kubectl rollout status » ;
+      santé = SOVRA Core interrogé DANS le cluster. Le retour arrière ré-applique les manifestes de l'ancienne
+      version, configuration comprise (ce que « kubectl rollout undo » ne fait pas). Les images d'avant doivent
+      rester disponibles dans le registre de la banque (ne pas les purger).
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HOME = Path(os.environ.get("SOVRA_HOME", Path(__file__).resolve().parents[1]))
+POINTS = Path(os.environ.get("SOVRA_POINTS", "/var/backups/sovra/points"))
+# Ce qui appartient à la BANQUE : jamais remplacé par une mise à jour, sauvegardé dans chaque point.
+CONFIG = ["sovra.yaml", ".env", "connecteurs.yaml", "connecteurs.secrets.env", "decisions.yaml", "evaluation.yaml",
+          "recherche.yaml", "donnees.yaml", "generated/certs", "generated/secrets"]
+DONNEES = ["data"]  # jamais touché par une mise à jour ni par un retour arrière (hors --avec-donnees : base seule)
+CODE_EXCLU = {"data", "generated", "dist", "node_modules", ".git", "__pycache__", ".pytest_cache"}
+
+
+def extract(t, dest):
+    try:
+        t.extractall(dest, filter="data")  # Python ≥ 3.10.12 / 3.11.4 : filtre de sécurité de tarfile
+    except TypeError:
+        t.extractall(dest)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def version_tuple(v):
+    try:
+        return tuple(int(x) for x in v.strip().split("."))
+    except ValueError:
+        return (0,)
+
+
+class Ops:
+    """Actions sur la machine (Docker, base, santé). Remplacée par une doublure dans les tests."""
+    cible = "compose"
+
+    def __init__(self, home):
+        self.home = home
+
+    def sh(self, *cmd, check=True):
+        r = subprocess.run(list(cmd), cwd=self.home, capture_output=True, text=True)
+        if check and r.returncode:
+            raise RuntimeError(f"{' '.join(cmd[:3])}… : {r.stderr.strip()[-400:]}")
+        return r.stdout
+
+    def dc(self, *args, check=True):
+        return self.sh("bash", "-c", 'source "$SOVRA_HOME/lib/common.sh"; dc "$@"', "dc", *args, check=check)
+
+    def images(self):
+        """Images de la plateforme actuellement utilisées (nom → identifiant)."""
+        out = {}
+        for line in self.dc("images", "--format", "json", check=False).splitlines() or []:
+            try:
+                rows = json.loads(line)
+            except ValueError:
+                continue
+            for d in rows if isinstance(rows, list) else [rows]:
+                name = f"{d.get('Repository')}:{d.get('Tag')}"
+                if d.get("ID") and "<none>" not in name:
+                    out[name] = d["ID"]
+        return out
+
+    def tag(self, src, dst):
+        self.sh("docker", "tag", src, dst)
+
+    def dump_db(self, dest):
+        with open(dest, "wb") as f:
+            p1 = subprocess.Popen(["bash", "-c", 'source "$SOVRA_HOME/lib/common.sh"; dc exec -T bastion-postgres '
+                                   'pg_dumpall -U sovra'], cwd=self.home, stdout=subprocess.PIPE)
+            p2 = subprocess.Popen(["gzip"], stdin=p1.stdout, stdout=f)
+            p1.stdout.close()
+            p2.wait()
+            if p1.wait() or p2.returncode:
+                raise RuntimeError("sauvegarde PostgreSQL impossible")
+
+    def restore_db(self, src):
+        self.dc("stop", "sovra-core", "sovra-surveillance", check=False)
+        self.sh("bash", "-c", f'gunzip -c "{src}" | (source "$SOVRA_HOME/lib/common.sh"; dc exec -T bastion-postgres '
+                              'psql -U sovra -d postgres -q -v ON_ERROR_STOP=0) >/dev/null')
+
+    def deploy(self):
+        self.sh(str(self.home / "bin/sovra"), "apply")
+
+    def redeploy_no_build(self):
+        self.sh(sys.executable, str(self.home / "lib/render.py"))
+        self.dc("up", "-d", "--no-build", "--remove-orphans")
+
+    def health(self):
+        out = self.dc("exec", "-T", "sovra-core", "python3", "-c",
+                      "import urllib.request;print(urllib.request.urlopen('http://localhost:8080/api/health',"
+                      "timeout=5).read().decode())", check=False)
+        try:
+            return json.loads(out.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return None
+
+    def sleep(self, s):
+        time.sleep(s)
+
+
+class K8sOps(Ops):
+    """Mêmes actions sur Kubernetes, par kubectl (contexte courant, ou SOVRA_KUBE_CONTEXT ; binaire : KUBECTL)."""
+    cible = "kubernetes"
+    APPS = ("sovra-core", "sovra-surveillance")
+
+    def __init__(self, home, rollout_timeout=600):
+        super().__init__(home)
+        import yaml
+        cfg = yaml.safe_load((home / "sovra.yaml").read_text()) or {}
+        self.ns = (cfg.get("kubernetes") or {}).get("namespace", "sovra")
+        self.timeout = rollout_timeout
+
+    def kubectl(self, *args, check=True, inp=None):
+        r = subprocess.run([*self._kubectl_cmd(), "-n", self.ns, *args], cwd=self.home, capture_output=True, text=True, input=inp)
+        if check and r.returncode:
+            raise RuntimeError(f"kubectl {' '.join(args[:2])} : {r.stderr.strip()[-400:]}")
+        return r.stdout
+
+    def images(self):  # images tirées du registre : le retour arrière ré-applique les références d'avant
+        return {}
+
+    def tag(self, src, dst):
+        pass
+
+    def primary(self):
+        pod = self.kubectl("get", "pods", "-l", "cnpg.io/cluster=bastion-postgres,cnpg.io/instanceRole=primary",
+                           "-o", "jsonpath={.items[0].metadata.name}").strip()
+        if not pod:
+            raise RuntimeError("instance primaire PostgreSQL (CloudNativePG) introuvable")
+        return pod
+
+    def _kubectl_cmd(self):
+        c = [os.environ.get("KUBECTL", "kubectl")]
+        return c + (["--context", os.environ["SOVRA_KUBE_CONTEXT"]] if os.environ.get("SOVRA_KUBE_CONTEXT") else [])
+
+    def dump_db(self, dest):
+        pod = self.primary()
+        with open(dest, "wb") as f:
+            p1 = subprocess.Popen([*self._kubectl_cmd(), "-n", self.ns, "exec", pod, "-c", "postgres", "--",
+                                   "pg_dumpall"], cwd=self.home, stdout=subprocess.PIPE)
+            p2 = subprocess.Popen(["gzip"], stdin=p1.stdout, stdout=f)
+            p1.stdout.close()
+            p2.wait()
+            if p1.wait() or p2.returncode:
+                raise RuntimeError("sauvegarde PostgreSQL (kubectl exec pg_dumpall) impossible")
+
+    def restore_db(self, src):
+        import gzip
+        for app in self.APPS:  # plus aucune écriture pendant la restauration ; « deploy » rétablit les réplicas
+            self.kubectl("scale", f"deployment/{app}", "--replicas=0", check=False)
+        self.kubectl("exec", "-i", self.primary(), "-c", "postgres", "--", "psql", "-d", "postgres", "-q",
+                     "-v", "ON_ERROR_STOP=0", inp=gzip.decompress(Path(src).read_bytes()).decode())
+
+    def deploy(self):
+        """Régénère et applique les manifestes, puis attend la fin des déploiements (échec = exception)."""
+        self.sh(sys.executable, str(self.home / "lib/render.py"))
+        self.sh(sys.executable, str(self.home / "lib/k8s.py"))
+        self.kubectl("apply", "-f", str(self.home / "generated/k8s"))
+        for app in self.APPS:
+            self.kubectl("rollout", "status", f"deployment/{app}", f"--timeout={self.timeout}s")
+
+    redeploy_no_build = deploy
+
+    def health(self):
+        out = self.kubectl("exec", "deploy/sovra-core", "--", "python3", "-c",
+                           "import urllib.request;print(urllib.request.urlopen('http://localhost:8080/api/health',"
+                           "timeout=5).read().decode())", check=False)
+        try:
+            return json.loads(out.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return None
+
+
+class Upgrader:
+    def __init__(self, home=HOME, points=POINTS, ops=None, log=print):
+        self.home, self.points, self.ops, self.log = Path(home), Path(points), ops or Ops(Path(home)), log
+
+    # ── Paquet ────────────────────────────────────────────────────────────────
+    def read_package(self, pkg):
+        tmp = Path(tempfile.mkdtemp(prefix="sovra-paquet-"))
+        with tarfile.open(pkg) as t:
+            for m in t.getmembers():  # pas de chemin absolu ni de remontée hors du répertoire
+                if m.name.startswith("/") or ".." in Path(m.name).parts or m.issym() or m.islnk():
+                    raise SystemExit(f"Paquet refusé : entrée suspecte « {m.name} »")
+            extract(t, tmp)
+        roots = [p for p in tmp.iterdir()]
+        src = roots[0] if len(roots) == 1 and roots[0].is_dir() and not (tmp / "VERSION").exists() else tmp
+        for need in ("VERSION", "bin/sovra", "versions.env", "lib/render.py"):
+            if not (src / need).exists():
+                raise SystemExit(f"Paquet invalide : {need} absent")
+        return src, (src / "VERSION").read_text().strip()
+
+    # ── Point de restauration ─────────────────────────────────────────────────
+    def create_point(self, de, vers, with_db=True):
+        pid = f"{time.strftime('%Y%m%d-%H%M%S')}-{de}-vers-{vers}"
+        d = self.points / pid
+        d.mkdir(parents=True)
+        os.chmod(d, 0o700)
+        with tarfile.open(d / "code.tgz", "w:gz") as t:
+            for p in sorted(self.home.iterdir()):
+                if p.name in CODE_EXCLU or p.name in CONFIG:
+                    continue
+                t.add(p, arcname=p.name, filter=lambda ti: None if any(x in CODE_EXCLU for x in Path(ti.name).parts)
+                      else ti)
+        with tarfile.open(d / "config.tgz", "w:gz") as t:
+            for c in CONFIG:
+                if (self.home / c).exists():
+                    t.add(self.home / c, arcname=c)
+        imgs = self.ops.images()
+        pinned = {}
+        for name, iid in imgs.items():  # épinglées : un « docker image prune » ne les supprimera pas
+            repo = name.rsplit(":", 1)[0].replace("/", "_")
+            pin = f"sovra-retour/{repo}:{pid.lower()[:120]}"
+            self.ops.tag(iid, pin)
+            pinned[name] = pin
+        if with_db:
+            self.ops.dump_db(d / "postgres.sql.gz")
+        meta = {"id": pid, "de": de, "vers": vers, "cree_le": now(), "images": pinned, "base": with_db,
+                "cible": getattr(self.ops, "cible", "compose"),
+                "racine_code": sorted(p.name for p in self.home.iterdir() if p.name not in CODE_EXCLU | set(CONFIG))}
+        (d / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+        self.log(f"Point de restauration : {d}")
+        return d
+
+    def list_points(self):
+        if not self.points.exists():
+            return []
+        return [json.loads((p / "meta.json").read_text()) for p in sorted(self.points.iterdir(), reverse=True)
+                if (p / "meta.json").exists()]
+
+    # ── Installation / restauration du code ───────────────────────────────────
+    def _replace_code(self, src_dir=None, code_tgz=None, roots=()):
+        for name in roots:  # retire le code actuel (jamais la configuration de la banque ni les données)
+            p = self.home / name
+            if name in CODE_EXCLU or name in CONFIG or name in DONNEES or not p.exists():
+                continue
+            shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+        if src_dir:
+            for p in src_dir.iterdir():
+                if p.name in CODE_EXCLU or p.name in CONFIG or p.name in DONNEES:
+                    if p.name == "sovra.yaml":  # nouvelles options documentées, sans écraser celles de la banque
+                        shutil.copy2(p, self.home / "sovra.yaml.nouveau")
+                    continue
+                dst = self.home / p.name
+                shutil.copytree(p, dst, symlinks=True) if p.is_dir() else shutil.copy2(p, dst)
+        if code_tgz:
+            with tarfile.open(code_tgz) as t:
+                extract(t, self.home)
+
+    def _healthy(self, version, delai):
+        t0 = time.time()
+        while time.time() - t0 < delai:
+            h = self.ops.health()
+            if h and h.get("status") == "ok" and h.get("version") == version:
+                return True
+            self.ops.sleep(5)
+        return False
+
+    def _history(self, entry):
+        p = self.home / "data" / "mises-a-jour.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a") as f:
+            f.write(json.dumps({**entry, "le": now()}, ensure_ascii=False) + "\n")
+
+    # ── Mise à jour ───────────────────────────────────────────────────────────
+    def upgrade(self, pkg, auto_rollback=True, delai=600, with_db=True):
+        de = (self.home / "VERSION").read_text().strip()
+        src, vers = self.read_package(pkg)
+        if version_tuple(vers) < version_tuple(de):
+            raise SystemExit(f"{vers} est antérieure à {de} : utilisez « sovra rollback » pour revenir en arrière")
+        if vers == de:
+            raise SystemExit(f"SOVRA {de} est déjà installé")
+        self.log(f"Mise à jour {de} → {vers}")
+        point = self.create_point(de, vers, with_db)
+        new_roots = sorted(p.name for p in src.iterdir())
+        try:
+            self._replace_code(src_dir=src, roots=set(new_roots) | set(json.loads((point / "meta.json").read_text())
+                                                                         ["racine_code"]))
+            self.ops.deploy()
+            ok = self._healthy(vers, delai)
+            err = None if ok else f"contrôle de santé en échec : SOVRA Core ne répond pas en {vers} après {delai} s"
+        except Exception as e:  # installation ou déploiement en échec
+            ok, err = False, str(e)[:400]
+        if ok:
+            self._history({"de": de, "vers": vers, "point": point.name, "resultat": "reussie"})
+            self.log(f"SOVRA {vers} est en service. Retour arrière possible : sovra rollback {point.name}")
+            return {"resultat": "reussie", "point": point.name}
+        self.log(f"ÉCHEC : {err}")
+        if not auto_rollback:
+            self._history({"de": de, "vers": vers, "point": point.name, "resultat": "echec", "erreur": err})
+            return {"resultat": "echec", "point": point.name, "erreur": err}
+        r = self.rollback(point.name, with_data=False, reason="retour automatique")
+        self._history({"de": de, "vers": vers, "point": point.name, "resultat": "retour_auto", "erreur": err,
+                       "retour": r["resultat"]})
+        return {"resultat": "retour_auto", "point": point.name, "erreur": err, "retour": r["resultat"]}
+
+    # ── Retour arrière ────────────────────────────────────────────────────────
+    def rollback(self, point=None, with_data=False, reason="manuel", delai=600):
+        pts = self.list_points()
+        cible = getattr(self.ops, "cible", "compose")
+        same = [p for p in pts if p.get("cible", "compose") == cible]
+        meta = next((p for p in pts if p["id"] == point), None) if point else (same[0] if same else None)
+        if not meta:
+            raise SystemExit("Aucun point de restauration" + (f" « {point} »" if point else ""))
+        if meta.get("cible", "compose") != cible:
+            raise SystemExit(f"Le point {meta['id']} a été créé pour {meta.get('cible', 'compose')}, pas pour {cible}")
+        d = self.points / meta["id"]
+        current_roots = [p.name for p in self.home.iterdir()]
+        self.log(f"Retour arrière vers SOVRA {meta['de']} ({reason}) — point {meta['id']}")
+        self._replace_code(code_tgz=d / "code.tgz", roots=current_roots)
+        with tarfile.open(d / "config.tgz") as t:
+            extract(t, self.home)
+        for name, pin in meta["images"].items():  # images exactes d'avant la mise à jour
+            self.ops.tag(pin, name)
+        if with_data:
+            if not (d / "postgres.sql.gz").exists():
+                raise SystemExit("Ce point ne contient pas de sauvegarde de la base")
+            self.ops.restore_db(d / "postgres.sql.gz")
+        self.ops.redeploy_no_build()
+        ok = self._healthy(meta["de"], delai)
+        res = "reussi" if ok else "echec"
+        self._history({"retour_vers": meta["de"], "point": meta["id"], "resultat": f"retour_{res}",
+                       "avec_donnees": with_data, "motif": reason})
+        self.log(f"Retour arrière {res} : SOVRA {meta['de']}" + ("" if ok else " ne répond pas — voir sovra logs sovra-core"))
+        return {"resultat": res, "version": meta["de"]}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    k8s = argv[0] == "--k8s"
+    if k8s:
+        argv = argv[1:]
+    u = Upgrader(ops=K8sOps(HOME) if k8s else None)
+    cmd, args = argv[0], argv[1:]
+    if cmd == "upgrade":
+        if not args or args[0].startswith("-"):
+            raise SystemExit("Usage : sovra upgrade <paquet.tar.gz> [--sans-retour-auto] [--delai s]")
+        delai = int(args[args.index("--delai") + 1]) if "--delai" in args else 600
+        r = u.upgrade(args[0], auto_rollback="--sans-retour-auto" not in args, delai=delai,
+                      with_db="--sans-base" not in args)
+        return 0 if r["resultat"] == "reussie" else 1
+    if cmd == "rollback":
+        with_data = "--avec-donnees" in args
+        if with_data and input("  La base sera remplacée par celle du point : l'activité postérieure sera PERDUE.\n"
+                               "  Tapez RESTAURER pour confirmer : ").strip() != "RESTAURER":
+            raise SystemExit("Annulé.")
+        pos = [a for a in args if not a.startswith("-")]
+        return 0 if u.rollback(pos[0] if pos else None, with_data)["resultat"] == "reussi" else 1
+    if cmd == "points":
+        for p in u.list_points():
+            print(f"  {p['id']:<48} {p['de']} → {p['vers']}  ({p['cree_le']}, {p.get('cible', 'compose')})"
+                  f"{'  [base]' if p['base'] else ''}")
+        h = HOME / "data" / "mises-a-jour.jsonl"
+        if h.exists():
+            print("\nHistorique :")
+            for line in h.read_text().splitlines()[-10:]:
+                e = json.loads(line)
+                print(f"  {e['le']}  {e.get('de', '')}{' → ' + e['vers'] if e.get('vers') else ''}"
+                      f"{' retour vers ' + e['retour_vers'] if e.get('retour_vers') else ''}  {e['resultat']}")
+        return 0
+    raise SystemExit(f"Commande inconnue : {cmd}")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

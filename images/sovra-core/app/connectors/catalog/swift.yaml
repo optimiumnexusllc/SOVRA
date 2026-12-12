@@ -1,0 +1,46 @@
+# ═══ Profil NEXUS : SWIFT (messagerie interbancaire) ═══
+# SOVRA LIT les messages déposés par l'interface SWIFT de la banque (Alliance Access, Alliance Lite2,
+# ou bureau de service) dans un répertoire d'échange ou via SFTP. Aucun accès à SWIFTNet, aucune émission.
+# Formats reconnus nativement : MT (103, 202, 900/910, 940/950) et MX / ISO 20022 (pacs.008, pacs.009,
+# camt.053, camt.054). Le reste est configurable.
+nom: SWIFT
+editeur: SWIFT (interface de la banque)
+ressource: interbancaire
+description: "Messages SWIFT MT et MX (ISO 20022) : virements clients, interbancaires, relevés."
+mode_conseille: fichiers
+roles: [conformite, analyste-risque]
+resilience: {delai_max_s: 60, tentatives: 1}
+modes:
+  fichiers:
+    connexion:
+      type: local                     # local (répertoire monté en lecture seule) | sftp
+      chemin: /data/connecteurs/swift # répertoire vu par SOVRA (cf. chemin_hote dans connecteurs.yaml)
+      recursif: true
+      # Pour SFTP : hote, port, utilisateur, mot_de_passe ou cle_privee ("${env:...}"), repertoire
+    operations:
+      messages_mt:
+        capacite: swift.messages
+        description: Messages MT (FIN) — export RJE / fichiers .fin
+        motif: "*.fin"                # adaptez à la convention de nommage de votre interface (ex. *.out, *.rje)
+        format: {type: swift_mt, encodage: latin-1}
+        fichiers_max: 200
+        max_lignes: 500
+        parametres: [{nom: reference}, {nom: compte}, {nom: type}, {nom: depuis}]
+        filtres:
+          reference: reference
+          compte: {parametre: compte, operateur: contient}
+          type: type
+          date: {parametre: depuis, operateur: depuis}
+      messages_mx:
+        capacite: swift.messages
+        description: Messages MX / ISO 20022 (pacs, camt)
+        motif: "*.xml"
+        format: {type: iso20022}
+        fichiers_max: 200
+        max_lignes: 500
+        parametres: [{nom: reference}, {nom: compte}, {nom: type}, {nom: depuis}]
+        filtres:
+          reference: reference
+          compte: {parametre: compte, operateur: contient}
+          type: type
+          date: {parametre: depuis, operateur: depuis}

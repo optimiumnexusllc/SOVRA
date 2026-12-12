@@ -1,0 +1,42 @@
+# EXEMPLE — copiez en donnees.yaml (à côté de sovra.yaml) avec les tables RÉELLES du lakehouse, puis « sovra apply ».
+# La banque fournit le sien : /opt/sovra/donnees.yaml (même format), puis « sovra apply ».
+# Une table absente de ce catalogue ne peut PAS être interrogée. « roles » : profils autorisés.
+# « sensible: true » : donnée personnelle, réservée aux rôles de « roles_donnees_sensibles ».
+catalogue_par_defaut: iceberg
+limite_lignes: 200          # LIMIT imposé à toute requête
+delai_max_s: 60             # durée maximale d'exécution côté Trino
+roles_donnees_sensibles: [conformite]
+tables:
+  - nom: iceberg.banque.clients
+    description: Référentiel clients (une ligne par client), mis à jour chaque nuit depuis le core banking.
+    roles: [data-scientist, analyste-risque, conformite]
+    colonnes:
+      client_id: {type: texte, description: Identifiant client (clé)}
+      nom: {type: texte, description: Nom du client, sensible: true}
+      segment: {type: texte, description: "grand public, premium ou PME"}
+      pays: {type: texte, description: Code pays ISO de résidence (CI, SN, CM…)}
+      agence: {type: texte, description: Agence de rattachement}
+      date_entree: {type: date, description: Date d'entrée en relation (AAAA-MM-JJ)}
+      niveau_risque: {type: texte, description: "Niveau de risque LCB-FT : faible, moyen, élevé"}
+  - nom: iceberg.banque.comptes
+    description: Comptes (une ligne par compte), solde de fin de journée.
+    roles: [data-scientist, analyste-risque, conformite]
+    colonnes:
+      compte_id: {type: texte, description: Identifiant du compte (clé)}
+      client_id: {type: texte, description: Titulaire (→ clients.client_id)}
+      produit: {type: texte, description: "compte courant, épargne, compte pro"}
+      devise: {type: texte, description: Devise du compte (XOF)}
+      solde: {type: nombre, description: Solde de fin de journée, en devise du compte}
+      date_ouverture: {type: date, description: Date d'ouverture}
+  - nom: iceberg.banque.operations
+    description: Opérations des 120 derniers jours (une ligne par opération).
+    roles: [data-scientist, analyste-risque, conformite]
+    colonnes:
+      operation_id: {type: texte, description: Identifiant de l'opération}
+      compte_id: {type: texte, description: Compte concerné (→ comptes.compte_id)}
+      date: {type: date, description: Date de valeur}
+      montant: {type: nombre, description: Montant (toujours positif ; voir « sens »)}
+      devise: {type: texte, description: Devise}
+      sens: {type: texte, description: "debit ou credit"}
+      canal: {type: texte, description: "agence, mobile, web, dab, mobile money"}
+      contrepartie: {type: texte, description: Nom de la contrepartie, sensible: true}

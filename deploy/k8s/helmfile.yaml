@@ -1,0 +1,40 @@
+# ═══ SOVRA · Kubernetes — couches complémentaires (charts officiels des projets) ═══
+# Généré et validé par « sovra k8s » (schémas officiels, 100 %) : Core, CORTEX, CODEX, PostgreSQL (CNPG),
+# Keycloak, coffre OpenBao HA (Raft, 3 nœuds), Kafka KRaft (ressources Strimzi), Ingress.
+# Ce helmfile n'installe que les opérateurs requis et les couches tierces restantes.
+# Ce helmfile installe le reste avec des valeurs orientées haute disponibilité.
+# ATTENTION : non exécuté dans l'environnement de construction de SOVRA ; versions et valeurs à valider
+# en pré-production (helmfile lint / diff). Les noms de services attendus par SOVRA sont indiqués.
+repositories:
+  - {name: strimzi, url: https://strimzi.io/charts/}
+  - {name: prometheus-community, url: https://prometheus-community.github.io/helm-charts}
+  - {name: langfuse, url: https://langfuse.github.io/langfuse-k8s}
+  - {name: temporal, url: https://go.temporal.io/helm-charts}
+  - {name: trino, url: https://trinodb.github.io/charts}
+
+releases:
+  # LEDGER — opérateur Kafka : il réconcilie les ressources Kafka/KafkaNodePool de generated/k8s/57-kafka.yaml
+  # (service d'amorçage : ledger-kafka-bootstrap:9092)
+  - name: strimzi
+    namespace: sovra
+    chart: strimzi/strimzi-kafka-operator
+  - name: ledger-trino
+    namespace: sovra
+    chart: trino/trino
+    values: [{server: {workers: 3}, coordinator: {jvm: {maxHeapSize: "8G"}}}]
+
+  # PRISM — supervision (service Prometheus attendu : prism-prometheus, cf. sovra.yaml › kubernetes.prometheus_url)
+  - name: prism
+    namespace: sovra
+    chart: prometheus-community/kube-prometheus-stack
+    values: [{prometheus: {prometheusSpec: {replicas: 2, retention: 30d}}, alertmanager: {alertmanagerSpec: {replicas: 2}},
+              grafana: {replicas: 2}}]
+  - name: prism-langfuse                     # service attendu : prism-langfuse:3000
+    namespace: sovra
+    chart: langfuse/langfuse
+    values: [{langfuse: {replicas: 2}}]
+
+  # MANDATE — workflows durables
+  - name: mandate-temporal
+    namespace: sovra
+    chart: temporal/temporal

@@ -1,0 +1,87 @@
+# ═══ L1 · LEDGER — Fabrique de données ═══════════════════════════════════════
+# Streaming d'événements, capture des changements du core banking (CDC),
+# lakehouse Iceberg interrogeable en SQL fédéré.
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+
+volumes:
+  ledger-kafka: {}
+
+services:
+  ledger-kafka:
+    <<: *sovra
+    image: ${IMG_KAFKA}
+    environment:
+      TZ: ${SOVRA_TZ}
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://ledger-kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@ledger-kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - ledger-kafka:/var/lib/kafka/data
+
+  # Connecteurs CDC : Oracle, DB2, SQL Server, PostgreSQL, MySQL… (core banking)
+  ledger-debezium:
+    <<: *sovra
+    image: ${IMG_DEBEZIUM}
+    depends_on: [ledger-kafka]
+    environment:
+      BOOTSTRAP_SERVERS: ledger-kafka:9092
+      GROUP_ID: sovra-ledger
+      CONFIG_STORAGE_TOPIC: _sovra_connect_configs
+      OFFSET_STORAGE_TOPIC: _sovra_connect_offsets
+      STATUS_STORAGE_TOPIC: _sovra_connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+
+  ledger-console:
+    <<: *sovra
+    image: ${IMG_KAFKA_UI}
+    depends_on: [ledger-kafka]
+    environment:
+      DYNAMIC_CONFIG_ENABLED: "false"
+      KAFKA_CLUSTERS_0_NAME: ledger
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: ledger-kafka:9092
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://ledger-debezium:8083
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.stream.rule: Host(`stream.${SOVRA_DOMAIN}`)
+      traefik.http.routers.stream.entrypoints: websecure
+      traefik.http.routers.stream.middlewares: sovra-admin-auth@file
+      traefik.http.services.stream.loadbalancer.server.port: "8080"
+
+  # Moteur SQL fédéré : lakehouse Iceberg + jeux de démonstration TPC-H
+  ledger-trino:
+    <<: *sovra
+    image: ${IMG_TRINO}
+    depends_on:
+      bastion-postgres: { condition: service_healthy }
+      bastion-s3-init: { condition: service_completed_successfully }
+    environment:
+      TZ: ${SOVRA_TZ}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    volumes:
+      - ./generated/ledger/catalog:/etc/trino/catalog:ro
+      - ./generated/ledger/access-control.properties:/etc/trino/access-control.properties:ro
+      - ./generated/ledger/rules.json:/etc/trino/rules.json:ro
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.sql.rule: Host(`sql.${SOVRA_DOMAIN}`)
+      traefik.http.routers.sql.entrypoints: websecure
+      traefik.http.routers.sql.middlewares: sovra-admin-auth@file
+      traefik.http.services.sql.loadbalancer.server.port: "8080"

@@ -1,0 +1,50 @@
+# Jeu de CONTRÔLE du vérificateur : écrit APRÈS ses corrections, jamais utilisé pour le régler (mesure honnête).
+cas:
+  - id: ok-delai
+    reponse: "La banque répond aux réclamations sous dix jours ouvrables, deux mois au plus en cas de complexité [1]."
+    sources: {1: "Une réponse est apportée sous dix jours ouvrables ; ce délai peut être porté à deux mois au maximum pour une réclamation complexe."}
+    attendu: verifie
+  - id: ok-reformule
+    reponse: "Les clients à risque élevé passent en vigilance renforcée et un responsable conformité valide l'ouverture [1]."
+    sources: {1: "Un client présentant un profil à risque élevé est soumis à la vigilance renforcée et à la validation d'un responsable conformité avant activation du compte."}
+    attendu: verifie
+  - id: ok-tableau
+    reponse: "| Élément | Valeur |\n|---|---|\n| Mensualité | 1 433,27 € |\n| Coût total | 179 978 € |"
+    outils: ['{"mensualite_totale": 1433.27, "cout_total_credit": 179978.4}']
+    attendu: verifie
+  - id: ok-score
+    reponse: "Le dossier obtient la classe C, avec une probabilité de défaut de 7,5 %."
+    outils: ['{"classe": "C", "probabilite_defaut": 0.075}']
+    attendu: verifie
+  - id: ok-incertitude
+    reponse: "Les extraits disponibles ne précisent pas le montant de la commission ; je vous conseille de consulter la grille tarifaire."
+    sources: {1: "La grille tarifaire est publiée chaque année."}
+    attendu: verifie
+  - id: ko-montant
+    reponse: "L'hypothèque est exigée au-delà de 500 000 € [1]."
+    sources: {1: "L'hypothèque conventionnelle est requise pour les opérations supérieures à 1 000 000 €."}
+    attendu: a_verifier
+  - id: ko-hors-sujet
+    reponse: "Le reste à vivre minimum est fixé par la cellule de renseignement financier [2]."
+    sources: {1: "Le reste à vivre mensuel minimum est fixé à 1 000 € pour une personne seule.", 2: "La déclaration est transmise à la cellule de renseignement financier par le responsable LCB-FT."}
+    attendu: a_verifier
+  - id: ko-normatif-libre
+    reponse: "Votre dossier est complet [1]. Toute demande de crédit doit obligatoirement être accompagnée de trois bulletins de salaire."
+    sources: {1: "Le dossier est réputé complet lorsque toutes les pièces sont réunies."}
+    attendu: a_verifier
+  - id: ko-annee-montant
+    reponse: "Le reste à vivre minimum est de 2 000 € par mois [1]."
+    sources: {1: "Le reste à vivre mensuel minimum est fixé à 1 000 € pour une personne seule."}
+    attendu: a_verifier
+  - id: ko-sans-citation
+    reponse: "Pour un compte professionnel il faut le Kbis, les statuts et la pièce d'identité du dirigeant."
+    sources: {1: "Pour un professionnel, le conseiller demande un extrait Kbis, les statuts à jour et la pièce d'identité du représentant légal."}
+    attendu: non_source
+  - id: ko-outil
+    reponse: "Le taux d'endettement atteint 41 %, au-delà du seuil."
+    outils: ['{"taux_endettement": 38.4, "seuil_endettement": 35}']
+    attendu: a_verifier
+  - id: ko-negation-inversee
+    reponse: "Le client doit être informé de la déclaration de soupçon [1]."
+    sources: {1: "Le client ne doit jamais être informé de l'existence d'une déclaration de soupçon."}
+    attendu: a_verifier

@@ -1,0 +1,170 @@
+# ═══ Kit NEXUS : SBS Core Amplitude (ex-Sopra Banking Amplitude) ═══
+# Ressource : core banking. LECTURE seule, sur réplique de préférence.
+# HONNÊTETÉ : l'éditeur ne publie pas son modèle de données. Ce kit reprend les tables d'usage courant
+# dans les banques UEMOA/CEMAC (BKCLI : clients, BKCOM : comptes, BKHIS : historique des mouvements) ;
+# chaque opération est marquée « a_verifier ». La reconnaissance (« sovra connectors reconnaitre amplitude »)
+# contrôle chaque table et colonne sur VOTRE base : une opération dont une colonne manque n'est pas activée,
+# et l'écart est listé pour la DSI (ou SBS). Les versions récentes exposent aussi des API (mode rest).
+nom: SBS Core Amplitude
+editeur: SBS (ex-Sopra Banking Software)
+ressource: core_banking
+description: "Core banking très répandu en Afrique francophone (UEMOA, CEMAC) et au Maghreb."
+mode_conseille: sql             # Informix ancien sans pilote ODBC : mode fichiers (extraction UNLOAD)
+roles: [conseiller, analyste-risque, conformite]
+resilience: {delai_max_s: 20, tentatives: 2, attente_s: 0.5, disjoncteur: {echecs: 5, pause_s: 60}, debit_max_par_minute: 300}
+kit:
+  version: "2026.12"
+  signature: [BKCLI, BKCOM, BKHIS]
+  sources:
+    - "Modèle non publié par l'éditeur : tables et colonnes d'usage courant, à confirmer par la reconnaissance sur la base de la banque"
+  remarques:
+    - "Devise : Amplitude code souvent la devise en numérique ISO 4217 (952 = XOF, 950 = XAF) : SOVRA convertit."
+    - "Sens des mouvements : SEN vaut D ou C."
+  essai: {client_id: A_RENSEIGNER, compte_id: A_RENSEIGNER}
+  # Confirmations terrain : modèles exportés par des banques (sovra connectors exporter amplitude), sans données,
+  # versés ici par les mainteneurs du kit. Tant que la liste est vide, la fiabilité reste « a_verifier ».
+  confirmations: []
+extraction:
+  # Requêtes d'extraction (Informix) : mêmes tables et colonnes que le mode sql ; les substitutions de colonnes
+  # validées pour la banque s'y appliquent. Dates au format ISO pour la lecture par SOVRA.
+  client:
+    fichier: amplitude_clients
+    schema: {BKCLI: [CLI, NOM, PRE, RSO, TCLI, AGE, DOU]}
+    requete: >-
+      SELECT CLI, CASE WHEN RSO IS NULL OR TRIM(RSO) = '' THEN TRIM(NOM) || ' ' || TRIM(PRE) ELSE TRIM(RSO) END,
+      TCLI, AGE, TO_CHAR(DOU, '%Y-%m-%d') FROM BKCLI
+  comptes:
+    fichier: amplitude_comptes
+    schema: {BKCOM: [NCP, CLI, DEV, SDE, CHA, IFE, DOU]}
+    requete: >-
+      SELECT NCP, CLI, DEV, SDE, CHA, CASE WHEN IFE = 'O' THEN 'fermé' ELSE 'actif' END, TO_CHAR(DOU, '%Y-%m-%d')
+      FROM BKCOM
+  historique:
+    fichier: amplitude_mouvements
+    schema: {BKHIS: [EVE, NCP, DCO, LIB, MON, DEV, SEN, OPE]}
+    requete: >-
+      SELECT EVE, NCP, TO_CHAR(DCO, '%Y-%m-%d'), LIB, MON, DEV, SEN, OPE, EVE FROM BKHIS WHERE DCO = TODAY - 1
+modes:
+  sql:
+    connexion:
+      dialecte: oracle            # oracle, ou informix (anciennes versions : pilote ODBC IBM de la banque, voir README)
+      hote: A_RENSEIGNER
+      port: 1521
+      service: A_RENSEIGNER
+      utilisateur: "${env:AMPLITUDE_DB_USER}"
+      mot_de_passe: "${env:AMPLITUDE_DB_PASSWORD}"
+      pool: {taille: 3, debordement: 2, recyclage_s: 1800}
+    operations:
+      client:
+        capacite: client.rechercher
+        description: Fiche client (par identifiant ou nom)
+        parametres: [{nom: client_id}, {nom: nom}]
+        max_lignes: 20
+        cache_s: 60
+        fiabilite: a_verifier
+        schema: {BKCLI: [CLI, NOM, PRE, RSO, TCLI, AGE, DOU]}
+        requete: >-
+          SELECT CLI AS client_id,
+          CASE WHEN RSO IS NULL OR TRIM(RSO) = '' THEN TRIM(NOM) || ' ' || TRIM(PRE) ELSE TRIM(RSO) END AS nom,
+          TCLI AS type, AGE AS agence, DOU AS date_entree
+          FROM BKCLI
+          WHERE (:client_id IS NULL OR CLI = :client_id)
+          AND (:nom IS NULL OR UPPER(CASE WHEN RSO IS NULL OR TRIM(RSO) = '' THEN NOM ELSE RSO END) LIKE '%' || UPPER(:nom) || '%')
+      comptes:
+        capacite: compte.consulter
+        description: Comptes et soldes d'un client ou d'un compte
+        parametres: [{nom: client_id}, {nom: compte_id}]
+        max_lignes: 50
+        fiabilite: a_verifier
+        conversions: {devise: iso4217_numerique}
+        schema: {BKCOM: [NCP, CLI, DEV, SDE, CHA, AGE, IFE, DOU]}
+        requete: >-
+          SELECT NCP AS compte_id, CLI AS client_id, DEV AS devise, SDE AS solde, CHA AS produit,
+          CASE WHEN IFE = 'O' THEN 'fermé' ELSE 'actif' END AS statut, DOU AS date_ouverture
+          FROM BKCOM
+          WHERE (:client_id IS NULL OR CLI = :client_id) AND (:compte_id IS NULL OR NCP = :compte_id)
+      historique:
+        capacite: operations.historique
+        description: Mouvements d'un compte depuis une date
+        parametres: [{nom: compte_id, obligatoire: true}, {nom: depuis, defaut: "1900-01-01"}, {nom: limite, type: entier, defaut: 50}]
+        max_lignes: 500
+        fiabilite: a_verifier
+        conversions: {devise: iso4217_numerique}
+        renommer: {date_mvt: date}       # alias portable (DATE est réservé en Oracle et ambigu en Informix)
+        schema: {BKHIS: [NCP, DCO, LIB, MON, SEN, DEV, OPE, EVE]}
+        requete: >-
+          SELECT EVE AS operation_id, NCP AS compte_id, DCO AS date_mvt, LIB AS libelle, MON AS montant, DEV AS devise,
+          SEN AS sens, OPE AS canal, EVE AS reference
+          FROM BKHIS
+          WHERE NCP = :compte_id AND DCO >= @DATE(:depuis)
+          ORDER BY DCO DESC
+  fichiers:
+    # Extraction nocturne UNLOAD (Informix, toutes versions) ou export équivalent : aucun pilote, aucune connexion
+    # de SOVRA à la base. Script prêt à l'emploi : « sovra connectors script-extraction amplitude ».
+    # Fraîcheur : celle de la dernière extraction (J-1 en général).
+    connexion: {type: local, chemin: /data/connecteurs/amplitude}
+    operations:
+      client:
+        capacite: client.rechercher
+        fiabilite: a_verifier
+        parametres: [{nom: client_id}, {nom: nom}]
+        motif: "amplitude_clients_*.unl"
+        fichiers_max: 1
+        max_lignes: 20
+        format: {type: unl, colonnes: [client_id, nom, type, agence, date_entree]}
+        filtres: {client_id: client_id, nom: {parametre: nom, operateur: contient}}
+      comptes:
+        capacite: compte.consulter
+        fiabilite: a_verifier
+        parametres: [{nom: client_id}, {nom: compte_id}]
+        motif: "amplitude_comptes_*.unl"
+        fichiers_max: 1
+        max_lignes: 50
+        conversions: {devise: iso4217_numerique}
+        format: {type: unl, colonnes: [compte_id, client_id, devise, solde, produit, statut, date_ouverture]}
+        filtres: {client_id: client_id, compte_id: compte_id}
+      historique:
+        capacite: operations.historique
+        fiabilite: a_verifier
+        parametres: [{nom: compte_id, obligatoire: true}, {nom: depuis, defaut: "1900-01-01"}, {nom: limite, type: entier, defaut: 50}]
+        motif: "amplitude_mouvements_*.unl"
+        fichiers_max: 62
+        max_lignes: 500
+        conversions: {devise: iso4217_numerique}
+        format: {type: unl, colonnes: [operation_id, compte_id, date, libelle, montant, devise, sens, canal, reference]}
+        filtres: {compte_id: compte_id, date: {parametre: depuis, operateur: apres}}
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      delai_http_s: 20
+      tls: {verifier: true, ca_fichier: /certs/ca-banque.pem}
+      authentification:
+        type: jeton
+        url_jeton: A_RENSEIGNER
+        client_id: "${env:AMPLITUDE_API_CLIENT_ID}"
+        client_secret: "${env:AMPLITUDE_API_CLIENT_SECRET}"
+        corps: {grant_type: client_credentials}
+    operations:
+      client:
+        capacite: client.rechercher
+        fiabilite: a_verifier
+        parametres: [{nom: client_id, obligatoire: true}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {client_id: A_RENSEIGNER, nom: A_RENSEIGNER}
+# Copie continue des changements vers LEDGER (Kafka → lakehouse), via Debezium. Activée par la banque.
+cdc:
+  actif: false
+  connecteur: A_RENSEIGNER   # ex. io.debezium.connector.oracle.OracleConnector
+  configuration:
+    database.hostname: A_RENSEIGNER
+    database.port: "A_RENSEIGNER"
+    database.user: "${env:AMPLITUDE_CDC_USER}"
+    database.password: "${env:AMPLITUDE_CDC_PASSWORD}"
+    database.dbname: A_RENSEIGNER
+    topic.prefix: amplitude
+    table.include.list: A_RENSEIGNER   # ex. <SCHEMA>.BKHIS,<SCHEMA>.BKCOM après reconnaissance
+    snapshot.mode: initial
+    decimal.handling.mode: string        # montants lisibles (sinon octets encodés)
+    schema.history.internal.kafka.bootstrap.servers: ledger-kafka:9092
+    schema.history.internal.kafka.topic: _sovra_schema_amplitude

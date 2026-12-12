@@ -1,0 +1,70 @@
+# ═══ SOVRA · matrice de délégation du circuit de décision (MANDATE) ═══
+# Copiez ce fichier en « decisions.yaml » et adaptez-le à votre politique de délégation, puis : sovra apply
+# Pour chaque type de demande : paliers de montant (« jusqua », en devise de référence, dernier palier sans
+# plafond) et, pour chaque palier, la liste ORDONNÉE des signatures requises (chaque signature : un des rôles).
+# Montant inconnu → palier le plus élevé. Délais selon le risque (heures), raccourcis possibles par palier
+# (« delai_h »). À l'échéance : escalade (niveau 1, puis 2) ; l'escalade élargit les signataires, ne décide jamais.
+# Rôles : conseiller, analyste-risque, conformite, responsable, direction (groupes Keycloak / AD).
+devise: EUR
+taux_conversion: {EUR: 1, XOF: 0.001524, XAF: 0.001524, USD: 0.92}
+delais_h: {critique: 4, eleve: 24, modere: 72, faible: 120}
+escalade:
+- roles: [responsable]
+  delai_facteur: 0.5
+- roles: [direction]
+  delai_facteur: 0.5
+motif_min: 10
+intervalle_escalade_s: 60
+regles:
+  derogation_credit:
+  - jusqua: 50000
+    signatures:
+    - [analyste-risque]
+  - jusqua: 500000
+    signatures:
+    - [responsable]
+  - signatures:
+    - [responsable]
+    - [direction]
+  geste_commercial:
+  - jusqua: 300
+    signatures:
+    - [conseiller, responsable]
+  - jusqua: 5000
+    signatures:
+    - [responsable]
+  - signatures:
+    - [responsable]
+    - [direction]
+  blocage_carte:
+  - signatures:
+    - [conformite, analyste-risque]
+    delai_h: 1
+  declaration_soupcon:
+  - jusqua: 150000
+    signatures:
+    - [conformite]
+  - signatures:
+    - [conformite]
+    - [responsable]
+  mise_a_jour_kyc:
+  - signatures:
+    - [conformite]
+  cloture_dossier:
+  - signatures:
+    - [conformite]
+  promotion_modele:
+  - signatures:
+    - [analyste-risque]
+  mission_etape:
+  - signatures:
+    - [conformite, analyste-risque]
+  publication_assistant:
+  - signatures:
+    - [conformite]
+  retablissement_document:       # remettre en vigueur une version antérieure d'un document (CODEX)
+  - signatures:
+    - [conformite]
+  '*':
+  - signatures:
+    - [conformite, analyste-risque, responsable]

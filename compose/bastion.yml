@@ -1,0 +1,142 @@
+# ═══ L0 · BASTION — Socle souverain ═════════════════════════════════════════
+# Routage TLS unique, base relationnelle + vectorielle, cache, stockage objet S3.
+x-sovra: &sovra
+  restart: unless-stopped
+  networks: [sovra]
+  logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+  environment: &tz { TZ: "${SOVRA_TZ}" }
+
+networks:
+  sovra:
+    name: sovra_net
+    driver: bridge
+
+volumes:
+  bastion-postgres: {}
+  bastion-valkey: {}
+  bastion-s3: {}
+  bastion-traefik-logs: {}
+
+services:
+  bastion-traefik:
+    <<: *sovra
+    image: ${IMG_TRAEFIK}
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls=true
+      - --entrypoints.websecure.http.middlewares=sovra-secure-headers@file
+      - --entrypoints.metrics.address=:8082
+      - --providers.docker=true
+      - --providers.docker.endpoint=tcp://bastion-socket-proxy:2375
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=sovra_net
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --providers.file.watch=true
+      - --metrics.prometheus=true
+      - --metrics.prometheus.entrypoint=metrics
+      - --accesslog=true
+      - --accesslog.filepath=/logs/access.log
+      - --accesslog.format=json
+      - --log.level=INFO
+      - --global.sendanonymoususage=false
+      - --global.checknewversion=false
+    ports:
+      - "${SOVRA_HTTP_PORT}:80"
+      - "${SOVRA_HTTPS_PORT}:443"
+    depends_on: [bastion-socket-proxy]
+    volumes:
+      - ./generated/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./generated/certs:/certs:ro
+      - bastion-traefik-logs:/logs
+    networks:
+      sovra:
+        # Les conteneurs résolvent les URL publiques via Traefik (indispensable pour l'OIDC)
+        aliases:
+          - "${SOVRA_DOMAIN}"
+          - "auth.${SOVRA_DOMAIN}"
+          - "chat.${SOVRA_DOMAIN}"
+          - "llm.${SOVRA_DOMAIN}"
+          - "trace.${SOVRA_DOMAIN}"
+          - "metrics.${SOVRA_DOMAIN}"
+
+  # Proxy en lecture seule du socket Docker : Traefik n'a jamais accès au démon complet
+  bastion-socket-proxy:
+    <<: *sovra
+    image: ${IMG_SOCKET_PROXY}
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      SERVICES: 0
+      TASKS: 0
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  bastion-postgres:
+    <<: *sovra
+    image: ${IMG_POSTGRES}
+    environment:
+      <<: *tz
+      POSTGRES_USER: sovra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: sovra
+      PG_DATABASES: ${PG_DATABASES}
+    command: >
+      postgres -c max_connections=400 -c shared_buffers=1GB
+      -c log_connections=on -c log_disconnections=on -c log_statement=ddl
+    volumes:
+      - bastion-postgres:/var/lib/postgresql/data
+      - ./templates/postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sovra -d sovra"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  bastion-valkey:
+    <<: *sovra
+    image: ${IMG_VALKEY}
+    command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}", "--appendonly", "yes",
+              "--maxmemory-policy", "noeviction"]
+    volumes:
+      - bastion-valkey:/data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$VALKEY_PASSWORD\" ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    environment:
+      <<: *tz
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+
+  bastion-s3:
+    <<: *sovra
+    image: ${IMG_SEAWEEDFS}
+    command: >
+      server -dir=/data -ip=bastion-s3 -ip.bind=0.0.0.0
+      -master.volumeSizeLimitMB=1024 -volume.max=0
+      -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - bastion-s3:/data
+      - ./generated/secrets/s3.json:/etc/seaweedfs/s3.json:ro
+
+  bastion-s3-init:
+    image: ${IMG_SEAWEEDFS}
+    restart: "no"
+    networks: [sovra]
+    depends_on: [bastion-s3]
+    environment:
+      S3_BUCKETS: ${S3_BUCKETS}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          echo "cluster.check" | weed shell -master=bastion-s3:9333 >/dev/null 2>&1 && break; sleep 2;
+        done
+        for b in $$S3_BUCKETS; do
+          echo "s3.bucket.create -name $$b" | weed shell -master=bastion-s3:9333 || true
+        done
+        echo "BASTION : buckets prêts ($$S3_BUCKETS)"

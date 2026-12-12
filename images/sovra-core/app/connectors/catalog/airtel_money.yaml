@@ -1,0 +1,52 @@
+# ═══ Profil NEXUS : Airtel Money (Open API) ═══
+nom: Airtel Money
+editeur: Airtel Africa
+ressource: mobile_money
+description: "Statut des paiements Airtel Money (API Collection)."
+mode_conseille: fichiers
+roles: [conseiller, conformite]
+resilience: {delai_max_s: 15, tentatives: 2, debit_max_par_minute: 120}
+modes:
+  rest:
+    connexion:
+      url_base: https://openapiuat.airtel.africa        # production : https://openapi.airtel.africa
+      entetes: {X-Country: A_RENSEIGNER, X-Currency: A_RENSEIGNER}   # ex. pays et devise du contrat
+      authentification:
+        type: jeton
+        url_jeton: /auth/oauth2/token
+        format_corps: json
+        corps: {client_id: "${env:AIRTEL_CLIENT_ID}", client_secret: "${env:AIRTEL_CLIENT_SECRET}",
+                grant_type: client_credentials}
+    operations:
+      statut_paiement:
+        capacite: wallet.transaction
+        parametres: [{nom: reference, obligatoire: true}]
+        requete_http: {methode: GET, chemin: "/standard/v1/payments/{reference}"}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {reference: A_RENSEIGNER, statut: A_RENSEIGNER}
+  fichiers:
+    # Relevé quotidien de l'opérateur (rapport de règlement / settlement), déposé sur le SFTP ou le partage de la
+    # banque : AUCUNE sortie Internet. Colonnes à aligner sur le relevé de VOTRE contrat (reconnaissance sur fichier).
+    connexion: {type: local, chemin: /data/connecteurs/airtel_money}
+    operations:
+      releve:
+        capacite: wallet.transactions
+        description: Transactions d'une journée selon le relevé de l'opérateur
+        fiabilite: a_verifier
+        apprendre_correspondance: true
+        motif: "*{date_compacte}*.csv"
+        max_lignes: 50000
+        format: {type: csv, separateur: ";", entete: true}
+        parametres: [{nom: date, obligatoire: true}]
+        correspondance: {reference: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER, msisdn: A_RENSEIGNER,
+                         statut: A_RENSEIGNER}
+      transaction:
+        capacite: wallet.transaction
+        description: Statut d'une transaction (référence ou numéro) dans les relevés
+        fiabilite: a_verifier
+        motif: "*.csv"
+        format: {type: csv, separateur: ";", entete: true}
+        parametres: [{nom: reference}, {nom: msisdn}]
+        filtres: {reference: reference, msisdn: {parametre: msisdn, operateur: contient}}
+        correspondance: {reference: A_RENSEIGNER, date: A_RENSEIGNER, montant: A_RENSEIGNER, msisdn: A_RENSEIGNER,
+                         statut: A_RENSEIGNER}

@@ -1,0 +1,116 @@
+# SOVRA — intégration continue : contrôles statiques, tests, rendu CPU/GPU, manifestes Kubernetes, console
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Contrôles statiques
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+      - run: pip install -q yamllint pyflakes pyyaml
+      - run: make lint
+
+  tests-core:
+    name: Tests SOVRA Core et outillage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - name: Dépendances
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq openssl
+          pip install -q -r images/sovra-core/requirements.txt -r images/sovra-core/requirements-tests.txt \
+            -r requirements-outils.txt pytest numpy scikit-learn pandas jsonschema kubernetes-validate trino sqlglot httpx
+          python -m venv /tmp/mlflow && /tmp/mlflow/bin/pip install -q "mlflow>=2.20,<3" "sqlalchemy<2.1" scikit-learn
+      - name: Tests
+        run: SOVRA_TEST_MLFLOW_PY=/tmp/mlflow/bin/python make test-core
+
+  reseau-noyau:
+    name: Fédération sur un réseau du noyau (espaces réseau, routeur, pare-feu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Dépendances
+        run: |
+          python -m venv /tmp/v && /tmp/v/bin/pip install -q -r images/sovra-core/requirements.txt \
+            -r images/sovra-core/requirements-tests.txt -r requirements-outils.txt pytest httpx
+      - name: Laboratoire réseau (root requis)
+        working-directory: images/sovra-core
+        run: sudo -E /tmp/v/bin/python -m pytest -q -rs tests/test_reseau_noyau.py
+
+  rendu:
+    name: Rendu CPU/GPU et validation Compose
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q pyyaml
+      - name: Plans et docker compose config
+        run: |
+          make plan-cpu plan-gpu
+          mkdir -p generated/certs && touch generated/certs/ca.crt
+          for m in cpu gpu; do
+            SOVRA_HW_FAKE=$m bash lib/hwdetect.sh > generated/hardware.json
+            python3 lib/render.py >/dev/null
+            SOVRA_HOME=$PWD bash -c 'source lib/common.sh; dc config -q' && echo "compose $m : OK"
+          done
+      - name: Profil de recette tout-en-un
+        run: |
+          python3 deploy/ci/profil_ci.py > /tmp/sovra-ci.yaml
+          SOVRA_HW_FAKE=cpu bash lib/hwdetect.sh > generated/hardware.json
+          python3 lib/render.py --config /tmp/sovra-ci.yaml
+
+  kubernetes:
+    name: Manifestes Kubernetes (schémas officiels)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q pyyaml kubernetes-validate
+      - run: make k8s-validate
+
+  console:
+    name: Console web (React / Vite)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: images/sovra-core/web/package-lock.json }
+      - run: make web
+
+  image-core:
+    name: Image SOVRA Core (construction et démarrage)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construction
+        run: docker build -t sovra-core:ci images/sovra-core
+      - name: Démarrage en mode démonstration et contrôle de santé
+        run: |
+          docker run -d --name core -p 8080:8080 -e SOVRA_DEMO=1 sovra-core:ci
+          for i in $(seq 1 60); do curl -fsS http://localhost:8080/api/health && break; sleep 2; done
+          curl -fsS http://localhost:8080/api/health | grep -q '"status":"ok"'
+          curl -fsS http://localhost:8080/ | grep -qi '<div id="root">'
+      - if: failure()
+        run: docker logs core
