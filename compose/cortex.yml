@@ -102,7 +102,9 @@ services:
     <<: *tei
     profiles: ["cortex-embed-cpu"]
     image: ${IMG_TEI_CPU}
-    command: ["--model-id", "${CORTEX_EMBED_MODEL}", "--max-client-batch-size", "64"]
+    # Lots plafonnés sur CPU : le préchauffage à 16 384 jetons (défaut) dépassait la mémoire d'un serveur de 16 Go
+    # (arrêt du conteneur par le noyau, constaté lors de la recette tout-en-un 3.24)
+    command: ["--model-id", "${CORTEX_EMBED_MODEL}", "--max-client-batch-size", "64", "--max-batch-tokens", "4096"]
     networks:
       sovra: { aliases: [cortex-embed] }
 
@@ -110,7 +112,7 @@ services:
     <<: *tei
     profiles: ["cortex-rerank-cpu"]
     image: ${IMG_TEI_CPU}
-    command: ["--model-id", "${CORTEX_RERANK_MODEL}"]
+    command: ["--model-id", "${CORTEX_RERANK_MODEL}", "--max-batch-tokens", "4096"]
     networks:
       sovra: { aliases: [cortex-rerank] }
 

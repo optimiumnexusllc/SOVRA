@@ -168,7 +168,10 @@ def vault_init(vault, shares=5, threshold=3, depositaires=None, racine=None):
         corps["pgp_keys"] = depositaires
     if racine:
         corps["root_token_pgp_key"] = racine
-    return vault.call("PUT", "/v1/sys/init", corps)
+    res = vault.call("PUT", "/v1/sys/init", corps)
+    # L'API renvoie « keys » (hexadécimal) et « keys_base64 » : SOVRA garde « keys_b64 » dans son fichier
+    res["keys_b64"] = res.get("keys_base64") or res.get("keys_b64") or []
+    return res
 
 
 def parts_en_clair(init):
@@ -315,7 +318,8 @@ def main(argv):
             print("  ⚠ Production : « sovra vault init --depositaires <dossier de clés PGP> » (parts chiffrées), ou")
             print("    remettez ces parts puis « sovra vault remise » qui vérifie et détruit le fichier.")
     elif cmd == "vault-unseal":
-        keys = json.loads(init_file.read_text())["keys_b64"] if init_file.exists() else \
+        _init = json.loads(init_file.read_text()) if init_file.exists() else {}
+        keys = (_init.get("keys_b64") or _init.get("keys_base64")) if init_file.exists() else \
             [input(f"  Part {i + 1}/3 : ").strip() for i in range(3)]
         vault_unseal(api("vault"), keys)
         print("  ✔ Coffre descellé.")

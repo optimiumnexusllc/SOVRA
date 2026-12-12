@@ -29,9 +29,26 @@ GEN = ROOT / "generated"
 LAYERS = ["bastion", "ledger", "augur", "cortex", "codex", "mandate", "aegis", "prism", "atrium"]
 SOCLE_SOBRE = {"bastion", "cortex", "codex", "aegis"}  # + SOVRA Core (toujours présent)
 
+def mot_de_passe_conforme(n=20):
+    """Mot de passe aléatoire qui respecte la politique du royaume Keycloak (12 caractères, majuscule, minuscule,
+    chiffre, caractère spécial) : un mot de passe généré non conforme faisait échouer l'import du royaume au
+    premier démarrage. Caractères spéciaux limités à « -_.@ » (sûrs dans .env, htpasswd et le shell)."""
+    rng = secrets.SystemRandom()
+    classes = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz", "23456789", "-_.@"]
+    tous = "".join(classes)
+    car = [rng.choice(c) for c in classes] + [rng.choice(tous) for _ in range(max(n, 12) - len(classes))]
+    rng.shuffle(car)
+    return "".join(car)
+
+
+def conforme_politique(m):
+    return (len(m) >= 12 and any(c.isupper() for c in m) and any(c.islower() for c in m)
+            and any(c.isdigit() for c in m) and any(not c.isalnum() for c in m))
+
+
 # Secrets : nom -> générateur. Jamais régénérés s'ils existent déjà dans .env
 SECRETS = {
-    "SOVRA_ADMIN_PASSWORD": lambda: secrets.token_urlsafe(18),
+    "SOVRA_ADMIN_PASSWORD": mot_de_passe_conforme,
     "POSTGRES_PASSWORD": lambda: secrets.token_hex(24),
     "VALKEY_PASSWORD": lambda: secrets.token_hex(24),
     "S3_ACCESS_KEY": lambda: "sovra" + secrets.token_hex(8),
@@ -448,6 +465,10 @@ def render(args):
     env_path = ROOT / ".env"
     old_env = load_env(env_path)
     sec = {k: old_env.get(k) or gen() for k, gen in SECRETS.items()}
+    if not conforme_politique(sec["SOVRA_ADMIN_PASSWORD"]):
+        plan.warnings.append("SOVRA_ADMIN_PASSWORD (.env) ne respecte pas la politique de mots de passe du royaume "
+                             "Keycloak : l'import du royaume échouera à sa création. Supprimez la ligne de .env (un "
+                             "mot de passe conforme sera généré) avant le premier démarrage de Keycloak.")
 
     # ── Images ──────────────────────────────────────────────────────────────
     imgs = {}
