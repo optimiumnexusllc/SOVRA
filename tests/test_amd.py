@@ -24,6 +24,7 @@ def plan(home, hw=None, fake="amd", extra=None):
     if hw is None:
         hw = json.loads(subprocess.run(["bash", "lib/hwdetect.sh"], cwd=home, capture_output=True, text=True,
                                        env={"SOVRA_HW_FAKE": fake, "PATH": "/usr/bin:/bin"}, check=True).stdout)
+    (home / "generated").mkdir(exist_ok=True)
     (home / "generated/hardware.json").write_text(json.dumps(hw))
     if extra:
         cfg = yaml.safe_load((home / "sovra.yaml").read_text())

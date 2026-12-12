@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Profil de configuration « tout-en-un réduit » pour la recette automatique (GitHub Actions, poste de test) :
-socle, moteur LLM sur CPU, mémoire documentaire, sécurité et console ; sans les couches lourdes (données en flux,
-ML, workflows, observabilité, LibreChat). Écrit le sovra.yaml dérivé sur la sortie standard.
+profil « sobre » sur CPU : socle, moteur LLM, mémoire documentaire, sécurité et console ; sans les couches
+lourdes (données en flux, ML, workflows, observabilité, LibreChat), ni reclassement, ni Docling. Écrit le sovra.yaml dérivé sur la sortie standard.
 
 Usage : python3 deploy/ci/profil_ci.py [sovra.yaml] > /tmp/sovra-ci.yaml"""
 import sys
@@ -16,4 +16,9 @@ for couche in ("ledger", "augur", "mandate", "prism"):
 c["platform"]["domain"] = "sovra.ci.local"
 c["hardware"].update({"accelerator": "cpu", "sizing": "s"})
 c.setdefault("atrium", {})["librechat"] = False
+# Machine de recette modeste (4 cœurs, 16 Go) : profil sobre (socle, moteur, mémoire documentaire, sécurité),
+# sans reclassement ni Docling — exactement ce que la sobriété prévoit pour un petit serveur.
+c.setdefault("sobriete", {})["profil"] = "sobre"
+c["sobriete"]["modele_rapide"] = False
+c["cortex"]["chat_model"] = "qwen3:1.7b"  # le plus petit modèle du catalogue : la recette vérifie l'enchaînement
 yaml.safe_dump(c, sys.stdout, allow_unicode=True, sort_keys=False)

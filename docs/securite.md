@@ -25,7 +25,7 @@ Voir [SECURITY.md](../SECURITY.md).
 
 **Vérifié automatiquement à chaque modification** (GitHub Actions) : contrôles statiques, plus de 450 tests (SOVRA Core en mode démonstration, outillage, annuaire LDAP, fédération sur un réseau du noyau), rendu des configurations CPU/GPU, validation Compose et Kubernetes (schémas officiels), construction et démarrage de l'image SOVRA Core.
 
-**Vérifié par la recette tout-en-un** (`aio.yml`) : installation réelle par l'amorçage vérifié sur une machine Ubuntu vierge, sur un profil réduit (CPU, socle, moteur LLM, mémoire documentaire, sécurité, console), mise en service et tests de bout en bout.
+**Vérifié par la recette tout-en-un** (`aio.yml`) : installation réelle par l'amorçage vérifié sur une machine Ubuntu vierge, sur un profil sobre (CPU, `qwen3:1.7b`, socle, moteur LLM, mémoire documentaire, sécurité), mise en service et tests de bout en bout.
 
 **À recetter sur l'infrastructure de la banque** :
 
