@@ -214,7 +214,9 @@ class Client:
             donnees = base64.b64encode(_os.urandom(t)).decode()
             t0 = time.perf_counter()
             try:
-                r = await self._appel(f, "POST", "/api/federation/echo", {"donnees": donnees}, essais=1, delai=delai)
+                # délai proportionné à la taille : un lien lent mais sain ne doit pas passer pour un trou noir
+                r = await self._appel(f, "POST", "/api/federation/echo", {"donnees": donnees}, essais=1,
+                                      delai=delai * (1 + t / 262144))
                 d = time.perf_counter() - t0
                 ok = r.get("empreinte") == hashlib.sha256(donnees.encode()).hexdigest()
                 paliers.append({"octets": t, "ok": ok, "duree_ms": round(d * 1000, 1),
@@ -224,10 +226,12 @@ class Client:
         out["paliers"] = paliers
         oks = [p["ok"] for p in paliers]
         diag = []
-        if any(oks) and not all(oks) and oks.index(False) > 0 and not any(oks[oks.index(False):]):
-            diag.append(f"les échanges jusqu'à {paliers[oks.index(False) - 1]['octets']} octets passent, pas au-delà : "
-                        "MTU du tunnel inter-pays avec ICMP filtré (trou noir) — activer le MSS clamping sur les "
-                        "passerelles (TCPMSS --clamp-mss-to-pmtu) ou réduire le MTU")
+        if not all(oks) and not any(oks[oks.index(False):]) and (any(oks) or lat):
+            # les petits messages passent (échanges courts, ou premiers paliers), les gros n'aboutissent jamais
+            seuil = f"{paliers[oks.index(False) - 1]['octets']} octets" if oks.index(False) > 0 else "quelques centaines d'octets"
+            diag.append(f"les échanges jusqu'à {seuil} passent, pas au-delà : MTU du tunnel inter-pays avec ICMP filtré "
+                        "(trou noir) — activer le MSS clamping sur les passerelles (TCPMSS --clamp-mss-to-pmtu) ou "
+                        "réduire le MTU")
         if out["tcp"] == "ok" and not any(oks) and out["taux_echec"] == 1.0:
             diag.append("connexion TCP établie mais aucun échange n'aboutit (TLS compris) : paquets pleine taille "
                         "perdus — MTU du tunnel avec ICMP filtré (activer le MSS clamping sur les passerelles), ou "

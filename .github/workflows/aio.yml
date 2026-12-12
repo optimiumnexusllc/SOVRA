@@ -1,6 +1,6 @@
 # SOVRA — recette « tout-en-un » RÉELLE : installation complète sur une machine Ubuntu vierge, mise en service,
-# tests de bout en bout et captures de la console déployée. Profil réduit (deploy/ci/profil_ci.py) : socle,
-# moteur LLM sur CPU (qwen3:4b), mémoire documentaire, sécurité, console.
+# tests de bout en bout et captures de la console déployée. Profil sobre (deploy/ci/profil_ci.py) adapté à la
+# machine de recette (4 cœurs, 16 Go) : socle, moteur LLM sur CPU (qwen3:1.7b), mémoire documentaire, sécurité.
 name: Recette tout-en-un
 
 on:

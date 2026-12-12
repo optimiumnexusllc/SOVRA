@@ -105,4 +105,4 @@ sovra demo                   # console complète en mode démonstration : http:/
 
 ## 8. Recette automatique
 
-Le workflow GitHub Actions `aio.yml` installe SOVRA **réellement** sur une machine Ubuntu vierge, par l'amorçage vérifié, sur un profil réduit (`deploy/ci/profil_ci.py`), puis exécute la mise en service et publie le procès-verbal et les journaux comme pièces de recette.
+Le workflow GitHub Actions `aio.yml` installe SOVRA **réellement** sur une machine Ubuntu vierge, par l'amorçage vérifié, sur un profil sobre adapté à une machine de 16 Go (`deploy/ci/profil_ci.py`), puis exécute la mise en service et publie le procès-verbal et les journaux comme pièces de recette.

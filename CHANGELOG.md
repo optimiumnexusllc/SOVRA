@@ -16,11 +16,16 @@ Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque
 - **Publication** (`release.yml`) : sur étiquette `vX.Y.Z`, paquet versionné, `SHA256SUMS`, attestation de provenance, notes extraites de ce journal, et image SOVRA Core sur GHCR.
 - **Paquet** : répertoire racine `sovra-X.Y.Z/`, archive reproductible (ordre et propriétaires fixés), clés et fichiers d'initialisation du coffre exclus.
 
+### Corrections issues des premières exécutions sur GitHub
+- **Recette tout-en-un** : la première exécution a montré que la machine de recette (4 cœurs, 15 Go) ne tient pas le profil réduit d'origine (budget mémoire négatif, refusé par l'installeur, comme prévu). Le profil de recette passe en `sobriete.profil: sobre` avec `qwen3:1.7b`.
+- **Diagnostic MTU de la recette réseau** : quand même les messages de 1 Ko échouent alors que les échanges courts passent, le trou noir n'était pas nommé ; il l'est désormais. Le délai d'un palier est proportionné à sa taille (un lien lent n'est plus pris pour un trou noir).
+- **Tests** : le laboratoire réseau tient compte de la taille de l'ouverture TLS, qui dépend de la version d'OpenSSL (≈ 0,5 Ko avec OpenSSL 3.0, ≈ 1,5 Ko avec 3.5) ; taux de pertes simulé ramené de 15 % à 8 % ; un test GPU AMD supposait un répertoire `generated/` présent.
+
 ### Documentation
 - README refondu, captures de la console, documentation découpée dans `docs/` (installation, architecture, exploitation, sécurité), journal des versions dans ce fichier.
 
 ### Ce qui reste, en toute franchise
-- La recette tout-en-un automatique tourne sur un profil réduit (CPU, sans données en flux, ML, workflows ni observabilité) : les couches lourdes et le GPU se recettent sur le matériel cible avec `sovra mise-en-service`.
+- La recette tout-en-un automatique tourne sur un profil sobre (CPU, `qwen3:1.7b`, sans données en flux, ML, workflows, observabilité, reclassement ni Docling) : les couches lourdes, les modèles de production et le GPU se recettent sur le matériel cible avec `sovra mise-en-service`.
 - Sur la plateforme déployée, la console exige l'authentification : la recette automatique capture la page de connexion et la documentation de l'API, pas les écrans métier.
 
 ## 3.23 — index brouillé et mesuré, mémoire durcie, coffre en grappe, vrai réseau du noyau, limites réelles d'AD
