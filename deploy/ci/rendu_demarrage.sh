@@ -62,6 +62,9 @@ plymouth quit 2>/dev/null || kill "$PD" 2>/dev/null || true
 kill "$XV" 2>/dev/null || true
 
 # ── contrôle : la couleur de la marque est bien à l'écran ───────────────────
+echo "── Plymouth : thème et moteur de rendu retenus"
+grep -iE "renderer|x11|theme|plugin" "$SORTIE/plymouth.log" | head -20 || true
+ls -l /usr/share/plymouth/themes/default.plymouth 2>/dev/null || true
 code=0
 python3 "$ICI/verifier_image.py" "$SORTIE/grub.png" "$ACCENT" "GRUB" || code=1
 python3 "$ICI/verifier_image.py" "$SORTIE/plymouth.png" "$ACCENT" "Plymouth" || code=1
