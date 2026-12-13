@@ -12,8 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Étiquette existante à publier (ex. v3.24.0)"
-        required: true
+        description: "Étiquette existante à publier (ex. v3.24.0) ; vide : version de main (fichier VERSION)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -90,7 +91,9 @@ jobs:
             | sed 's/^v//' | sort -V | tail -1)"
           DERNIERE=--latest; [ "$PLUS_HAUTE" = "${TAG#v}" ] || DERNIERE=--latest=false
           gh release create "$TAG" dist/sovra-*.tar.gz dist/SHA256SUMS --target "$(git rev-parse HEAD)" \
-            --title "SOVRA ${TAG#v}" --notes-file /tmp/notes.md "$DERNIERE"
+            --title "SOVRA ${TAG#v}" --notes-file /tmp/notes.md "$DERNIERE" || {
+            echo "::error::Publication refusée par GitHub. Si l'erreur est « HTTP 403 Resource not accessible by integration » : Settings → Actions → General → Workflow permissions → « Read and write permissions » (et aucune règle d'organisation qui l'interdit), puis Actions → Publication → Run workflow."
+            exit 1; }
 
   image:
     name: Image SOVRA Core (GHCR)
