@@ -237,24 +237,47 @@ sante() {
   [[ -n "$id" ]] && docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id" 2>/dev/null || true
 }
 
+# Services de masquage Presidio : serveur web parfois démarré sans processus de travail (constaté en recette réelle,
+# analyseur comme anonymiseur) → déclarés « unhealthy » par Docker, puis relancés (deux fois au plus chacun).
+PRESIDIO_SERVICES=(aegis-presidio-analyzer aegis-presidio-anonymizer)
+declare -A PRESIDIO_RELANCES=()
+soigner_presidio() {  # une passe : relance les services en mauvaise santé ; code 1 si l'un l'est encore ou démarre
+  local s e reste=0
+  for s in "${PRESIDIO_SERVICES[@]}"; do
+    e="$(sante "$s")"
+    case "$e" in
+      unhealthy)
+        if (( ${PRESIDIO_RELANCES[$s]:-0} < 2 )); then
+          echo; warn "$s sans réponse (masquage obligatoire avant le modèle) : redémarrage"
+          dc restart "$s" >/dev/null 2>&1 || true; PRESIDIO_RELANCES[$s]=$(( ${PRESIDIO_RELANCES[$s]:-0} + 1 ))
+        fi
+        reste=1 ;;
+      starting) reste=1 ;;
+    esac
+  done
+  return "$reste"
+}
+
 cmd_wait() {
-  local minutes="${1:-30}" d deadline code relances=0
+  local minutes="${1:-30}" d deadline code cortex=0
   d="$(env_get SOVRA_DOMAIN)"; deadline=$(( $(date +%s) + minutes * 60 ))
   info "Attente de CORTEX (téléchargement/chargement du modèle, jusqu'à ${minutes} min)…"
   while (( $(date +%s) < deadline )); do
-    code="$(CURL_TIMEOUT=60 https_local "llm.$d" -o /dev/null -w '%{http_code}' \
-      -H "Authorization: Bearer $(env_get LITELLM_MASTER_KEY)" -H 'Content-Type: application/json' \
-      -d '{"model":"sovra-chat","messages":[{"role":"user","content":"ping"}],"max_tokens":1}' \
-      "$(url "llm.$d" /v1/chat/completions)" 2>/dev/null || true)"
-    if [[ "$code" == "200" ]]; then ok "CORTEX répond : la plateforme est opérationnelle."; return 0; fi
-    # Analyseur Presidio bloqué (constaté en recette : serveur démarré sans processus de travail) → relance
-    if (( relances < 2 )) && [[ "$(sante aegis-presidio-analyzer)" == unhealthy ]]; then
-      echo; warn "Analyseur Presidio sans réponse (masquage obligatoire avant le modèle) : redémarrage"
-      dc restart aegis-presidio-analyzer >/dev/null 2>&1 || true; relances=$((relances + 1))
+    if (( ! cortex )); then
+      code="$(CURL_TIMEOUT=60 https_local "llm.$d" -o /dev/null -w '%{http_code}' \
+        -H "Authorization: Bearer $(env_get LITELLM_MASTER_KEY)" -H 'Content-Type: application/json' \
+        -d '{"model":"sovra-chat","messages":[{"role":"user","content":"ping"}],"max_tokens":1}' \
+        "$(url "llm.$d" /v1/chat/completions)" 2>/dev/null || true)"
+      if [[ "$code" == "200" ]]; then ok "CORTEX répond."; cortex=1; fi
     fi
+    # Masquage : l'anonymiseur n'est appelé qu'en présence de données personnelles, une réponse de CORTEX
+    # ne prouve donc pas qu'il fonctionne → on attend aussi la bonne santé des deux services Presidio.
+    if soigner_presidio && (( cortex )); then ok "Masquage Presidio en bonne santé : la plateforme est opérationnelle."; return 0; fi
     printf '.'; sleep 10
   done
-  echo; die "CORTEX ne répond pas encore. Diagnostic : sovra logs cortex-gateway, puis cortex-vllm (ou cortex-ollama-pull) ; le masquage étant obligatoire, un analyseur aegis-presidio-analyzer arrêté bloque aussi toute génération"
+  echo
+  (( cortex )) && die "Masquage Presidio en mauvaise santé malgré les relances : sovra logs aegis-presidio-analyzer et aegis-presidio-anonymizer"
+  die "CORTEX ne répond pas encore. Diagnostic : sovra logs cortex-gateway, puis cortex-vllm (ou cortex-ollama-pull) ; le masquage étant obligatoire, un analyseur aegis-presidio-analyzer arrêté bloque aussi toute génération"
 }
 
 url() { local p; p="$(env_get SOVRA_HTTPS_PORT)"; if [[ "${p:-443}" == "443" ]]; then echo "https://$1$2"; else echo "https://$1:$p$2"; fi; }
