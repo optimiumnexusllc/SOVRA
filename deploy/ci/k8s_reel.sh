@@ -94,6 +94,14 @@ for r in sts/codex-qdrant deploy/sovra-valkey deploy/aegis-presidio-anonymizer d
 done
 
 etape "Preuves de sécurité"
+# 0. images tirées par empreinte (images.lock) quand il existe
+kubectl -n "$NS" get pods -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | sort -u | sed 's/^/    image : /'
+if [[ -f images.lock ]]; then
+  if kubectl -n "$NS" get pods -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' \
+       | grep -v '^sovra/' | grep -v '^ghcr.io/cloudnative-pg' | grep -qv '@sha256:'; then
+    ko "image publique non épinglée par empreinte"
+  else ok "images publiques déployées par empreinte (images.lock)"; fi
+fi
 # 1. aucun conteneur du cœur en root
 kubectl -n "$NS" get pods -o json > /tmp/pods.json
 python3 - <<'PY'

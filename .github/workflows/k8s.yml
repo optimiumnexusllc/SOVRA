@@ -40,5 +40,7 @@ jobs:
           docker build -q -t "$IMG_SOVRA_CORE" images/sovra-core
           docker build -q -t "$IMG_AEGIS_PRESIDIO" --build-arg BASE_IMAGE="$IMG_PRESIDIO_ANALYZER" images/aegis-presidio
           kind load docker-image --name sovra "$IMG_SOVRA_CORE" "$IMG_AEGIS_PRESIDIO"
+      - name: Images épinglées par empreinte (comme à la publication)
+        run: bash deploy/ci/epingler_images.sh versions.env images.lock && grep -c "@sha256:" images.lock
       - name: Recette
         run: bash deploy/ci/k8s_reel.sh
