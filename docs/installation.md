@@ -182,6 +182,8 @@ sudo ./bootstrap.sh
 5. En cas d'échec, le **retour arrière est automatique** vers le point de restauration.
 6. Si la mise à jour réussit, une **recette** est rejouée (disponibilité, marque, sauvegardes, tests de bout en bout, diagnostic) et un nouveau procès-verbal est écrit.
 
+![Mise à jour réelle depuis git, recette puis retour arrière](captures/terminal-mise-a-jour.png)
+
 ```bash
 sudo sovra points                                 # points de restauration et historique
 sudo sovra rollback                               # retour à la version d'avant (données conservées)

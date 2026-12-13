@@ -9,16 +9,26 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 [![CI](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml)
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
-![Version](https://img.shields.io/badge/version-3.27.3-C9A227)
-![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise-0B1F3A)
+[![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
+![Version de main](https://img.shields.io/badge/main-3.27.3-C9A227)
+![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
+![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
-[Démarrage rapide](#démarrage-rapide) · [Captures](#la-console) · [Architecture](docs/architecture.md) · [Installation](docs/installation.md) · [Exploitation](docs/exploitation.md) · [Sécurité](docs/securite.md) · [Versions](CHANGELOG.md)
+[Démarrage rapide](#démarrage-rapide) · [Cycle de vie](#cycle-de-vie-tout-en-un) · [Captures](#la-console) · [Architecture](docs/architecture.md) · [Installation](docs/installation.md) · [Exploitation](docs/exploitation.md) · [Sécurité](docs/securite.md) · [Versions](CHANGELOG.md)
 
 <img src="docs/captures/accueil.png" alt="Console SOVRA — vue d'ensemble" width="100%">
 
 </div>
 
 ---
+
+<div align="center">
+
+| 9 couches activables | 1 commande | 0 donnée sortante | 4 yeux | ≈ 500 tests |
+|:---:|:---:|:---:|:---:|:---:|
+| du socle sécurisé à la console | installer · mettre à jour · mettre en service | modèles, index, secrets et journaux sur site | pour toute action engageante | et une recette tout-en-un réelle à chaque modification |
+
+</div>
 
 ## Pourquoi SOVRA
 
@@ -35,42 +45,72 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 ## Démarrage rapide
 
-**Une seule commande pour tout le cycle de vie** (Ubuntu, Debian, RHEL/Rocky/Alma). Elle installe un serveur vierge et met à jour un serveur déjà installé :
+Systèmes pris en charge : Ubuntu 22.04 / 24.04, Debian 12, RHEL / Rocky / Alma 9 — x86_64 ou aarch64, CPU seul ou GPU NVIDIA / AMD.
+
+**Choisissez votre source** : la même commande installe un serveur vierge et met à jour un serveur déjà installé.
 
 ```bash
-# Dernière publication, empreinte SHA-256 vérifiée avant toute installation
+# A · Dernière publication, empreinte SHA-256 vérifiée avant toute installation (recommandé)
 curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/main/bootstrap.sh \
   | sudo bash -s -- --domain ia.banque.local --yes
 
-# … ou par clonage git (dernière étiquette ; --url pour un miroir interne, --ref pour une version)
+# B · Par clonage git (dernière étiquette ; --url pour le miroir interne de la banque, --ref pour une version)
 curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/main/bootstrap.sh \
   | sudo bash -s -- --source git --domain ia.banque.local --yes
 
-# … ou depuis une copie du dépôt
+# C · Depuis une copie du dépôt
 git clone https://github.com/optimiumnexusllc/SOVRA.git && cd SOVRA
 sudo ./bootstrap.sh --domain ia.banque.local --yes
 ```
 
-L'installation détecte le matériel, installe Docker, puis génère la configuration, les secrets et l'autorité de certification interne. Elle déploie ensuite la plateforme et la **met en service** : coffre à secrets, annuaire, durcissement du serveur, sauvegardes quotidiennes, tests de bout en bout. Un **procès-verbal** liste enfin les actions qui reviennent à une personne (remise des parts du coffre, DNS, certificats des postes…).
-
-**Mettre à jour**. La commande suit toujours le même déroulé : point de restauration, contrôle de santé, retour arrière automatique en cas d'échec, puis recette et procès-verbal.
-
-```bash
-sovra mise-a-jour --verifier          # une version plus récente existe-t-elle ?
-sudo sovra mise-a-jour                # ou : git pull && sudo ./bootstrap.sh
-sudo sovra rollback                   # retour à la version d'avant
-```
+Ajoutez `--marque marque.yaml` pour livrer directement aux couleurs de la banque, `--paquet` et `--offline-bundle` pour un site isolé.
 
 **Découvrir la console en une minute** (Docker seul, données fictives) :
 
 ```bash
-git clone https://github.com/optimiumnexusllc/SOVRA.git && cd SOVRA
-./bin/sovra demo          # → http://localhost:8080
+git clone https://github.com/optimiumnexusllc/SOVRA.git && cd SOVRA && ./bin/sovra demo   # → http://localhost:8080
 ```
 
 **Simuler sans rien installer** : `./install.sh --plan-only` (plan pour ce serveur), `make plan-gpu` (2 × H100), `make plan-cpu`.
 
-→ Guide complet : [docs/installation.md](docs/installation.md) (sources, options, mise à jour programmée, site isolé, Ansible, Kubernetes).
+## Cycle de vie tout-en-un
+
+```mermaid
+flowchart LR
+    S{{"bootstrap.sh<br/>sovra mise-a-jour"}} --> Q{Serveur ?}
+    Q -- vierge --> I["Installation<br/>système · Docker · matériel<br/>configuration · secrets · AC interne"]
+    Q -- version plus ancienne --> P["Point de restauration<br/>code · configuration · images · base"]
+    Q -- même version --> R0([Rien à faire])
+    I --> M["Mise en service<br/>coffre · annuaire · durcissement<br/>marque · sauvegardes"]
+    P --> D["Déploiement<br/>+ contrôle de santé"]
+    D -- échec --> RB([Retour arrière automatique])
+    D -- succès --> T
+    M --> T["Recette de bout en bout"]
+    T --> PV[["Procès-verbal<br/>+ actions humaines restantes"]]
+```
+
+| Étape | Ce que fait SOVRA | Ce qui reste à une personne |
+|---|---|---|
+| **Installer** | Détecte le matériel, installe Docker, génère configuration, secrets et autorité de certification, déploie les couches choisies | Choisir le domaine, fournir la marque |
+| **Mettre en service** | Initialise le coffre, verse les secrets, crée l'accès annuaire, durcit le serveur, programme les sauvegardes, rejoue les tests | Remettre les parts du coffre aux dépositaires, DNS, confiance dans l'AC, premier administrateur |
+| **Mettre à jour** | Point de restauration, déploiement, contrôle de santé, retour arrière automatique, recette, nouveau procès-verbal | Décider de la mise à jour (ou la programmer) |
+| **Revenir en arrière** | `sovra rollback`, données conservées ; base comprise sur confirmation explicite | Confirmer une restauration de la base |
+
+```bash
+sovra mise-a-jour --verifier                         # une version plus récente existe-t-elle ?
+sudo sovra mise-a-jour                               # ou : git pull && sudo ./bootstrap.sh
+sudo sovra mise-a-jour --programmer hebdomadaire     # vérification programmée (application auto en option)
+sudo sovra rollback                                  # retour à la version d'avant
+```
+
+<table>
+<tr>
+<td width="50%"><img src="docs/captures/terminal-mise-en-service.png" alt="Mise en service réelle"><br><b>Mise en service réelle</b> sur une machine Ubuntu vierge (recette GitHub Actions) : procès-verbal et actions humaines restantes.</td>
+<td width="50%"><img src="docs/captures/terminal-mise-a-jour.png" alt="Mise à jour réelle"><br><b>Mise à jour réelle</b> depuis git, recette après mise à jour, puis retour arrière.</td>
+</tr>
+</table>
+
+→ Guide complet : [docs/installation.md](docs/installation.md) (sources, toutes les options, mise à jour programmée, site isolé, Ansible, Kubernetes).
 
 ## La console
 
@@ -104,11 +144,11 @@ git clone https://github.com/optimiumnexusllc/SOVRA.git && cd SOVRA
 |---|---|---|
 | ![](docs/captures/assistant.png) Assistants | ![](docs/captures/agents.png) Agents & missions | ![](docs/captures/dossiers.png) Dossiers d'enquête |
 | ![](docs/captures/qualite.png) Qualité des assistants | ![](docs/captures/supervision.png) Supervision | ![](docs/captures/plateforme.png) Plateforme |
-| ![](docs/captures/palette.png) Palette de commandes | ![](docs/captures/terminal-plan.png) Plan de déploiement | ![](docs/captures/terminal-mise-en-service.png) Mise en service |
+| ![](docs/captures/palette.png) Palette de commandes | ![](docs/captures/accueil.png) Vue d'ensemble | ![](docs/captures/terminal-plan.png) Plan de déploiement |
 
 </details>
 
-> Captures réalisées en mode démonstration, avec des données fictives.
+> Captures de la console réalisées en mode démonstration (version 3.27.3, données fictives). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
 
 ## Marque blanche
 
@@ -116,7 +156,7 @@ Toute la plateforme et le serveur prennent le nom, les couleurs et les logos de 
 
 <table>
 <tr>
-<td width="50%"><img src="docs/captures/marque-console.png" alt="Console aux couleurs de la banque"><br>Console, connexion et chat aux couleurs de la banque.</td>
+<td width="50%"><img src="docs/captures/marque-console.png" alt="Console aux couleurs de la banque"><br>Console aux couleurs de la banque, thème sombre et <a href="docs/captures/marque-console-clair.png">clair</a>.</td>
 <td width="50%"><img src="docs/captures/marque-apercu.png" alt="Aperçu de la marque"><br>Aperçu généré par <code>sovra marque apercu</code> : console, SSO, GRUB, écran de démarrage, accueil et invite du shell.</td>
 </tr>
 <tr>
@@ -126,7 +166,7 @@ Toute la plateforme et le serveur prennent le nom, les couleurs et les logos de 
 </table>
 
 ```bash
-sudo ./install.sh --marque livraison/marque.yaml --domain ia.banque.local --yes   # à l'installation
+sudo ./bootstrap.sh --marque livraison/marque.yaml --domain ia.banque.local --yes # à l'installation
 sovra marque importer livraison/marque.yaml && sovra apply                     # ou plus tard
 sudo sovra marque appliquer | restaurer                                        # serveur : accueil, shell, GRUB, Plymouth
 ```
@@ -188,13 +228,22 @@ TLS de bout en bout, SSO Keycloak (fédération Active Directory), coffre OpenBa
 
 ## Qualité
 
-Chaque modification passe par GitHub Actions : contrôles statiques, plus de 450 tests automatisés, rendu des configurations CPU/GPU, validation Docker Compose et Kubernetes (schémas officiels), construction de l'image SOVRA Core, laboratoire réseau du noyau pour la fédération entre pays. La **recette tout-en-un** installe et met en service SOVRA sur une machine Ubuntu vierge, par le même amorçage vérifié qu'en production.
+Chaque modification passe par GitHub Actions :
+
+| Contrôle | Contenu |
+|---|---|
+| **Intégration continue** | Contrôles statiques, près de 500 tests automatisés, rendu des configurations CPU / GPU, validation Docker Compose et Kubernetes (schémas officiels), image SOVRA Core, laboratoire réseau du noyau pour la fédération entre pays |
+| **Démarrage à la marque** | Menu GRUB réel dans une machine virtuelle et écran Plymouth réel, contrôlés sur la capture (couleur de la marque à l’écran), puis retour à l'état d'origine |
+| **Recette tout-en-un** | Sur une machine Ubuntu vierge : installation par l'amorçage vérifié, mise en service et procès-verbal, marque partout, captures, **mise à jour réelle** depuis git, contrôle d'intégrité du journal d'audit, **retour arrière réel** |
+| **Publication** | Paquet, empreintes SHA-256, attestation de provenance et image GHCR, créés automatiquement à chaque changement de version |
+
+Chaque version du [journal des versions](CHANGELOG.md) indique ce qui a été testé et ce qui reste à vérifier chez la banque.
 
 ## Documentation
 
 | Document | Contenu |
 |---|---|
-| [Installation](docs/installation.md) | Prérequis, installation en une ligne, options, mise en service, site isolé |
+| [Installation](docs/installation.md) | Prérequis, installation et mise à jour tout-en-un (publication, git, copie locale), mise en service, site isolé, Ansible |
 | [Architecture](docs/architecture.md) | Les 9 couches, composants et licences, dimensionnement CPU / GPU |
 | [Exploitation](docs/exploitation.md) | Commande `sovra`, sauvegardes, mises à jour, industrialisation, développement |
 | [Marque blanche](docs/marque-blanche.md) | Habillage de la console, de la connexion et du serveur (accueil, shell, GRUB, démarrage) |
