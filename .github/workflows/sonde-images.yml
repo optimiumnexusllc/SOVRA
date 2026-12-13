@@ -1,0 +1,24 @@
+name: Sonde des images (utilisateurs, digests)
+on:
+  push:
+    branches: ["sonde/**"]
+permissions:
+  contents: read
+jobs:
+  sonde:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Utilisateur, répertoire de travail, points d'écriture et digest de chaque image
+        run: |
+          set -a; . ./versions.env; set +a
+          for v in IMG_VALKEY IMG_QDRANT IMG_OLLAMA IMG_TEI_CPU IMG_LITELLM IMG_PRESIDIO_ANALYZER IMG_PRESIDIO_ANONYMIZER IMG_DOCLING_CPU IMG_OPENBAO IMG_KEYCLOAK IMG_VLLM; do
+            img="${!v:-}"; [ -n "$img" ] || continue
+            echo "=====IMAGE $v $img"
+            docker pull -q "$img" >/dev/null 2>&1 || { echo "  pull impossible"; continue; }
+            docker image inspect -f 'USER={{.Config.User}} WORKDIR={{.Config.WorkingDir}} ENTRYPOINT={{json .Config.Entrypoint}} CMD={{json .Config.Cmd}}' "$img"
+            docker image inspect -f 'DIGEST={{index .RepoDigests 0}}' "$img"
+            docker run --rm --entrypoint sh "$img" -c 'id; for u in presidio valkey qdrant openbao keycloak litellm docling ollama; do id $u 2>/dev/null; done; echo HOME=$HOME' 2>&1 | head -8
+            docker rmi -f "$img" >/dev/null 2>&1 || true
+            df -h / | tail -1
+          done
