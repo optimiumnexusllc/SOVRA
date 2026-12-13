@@ -216,6 +216,16 @@ def controler(docs):
     noms_deploy = {d["metadata"]["name"] for d in par_type.get("Deployment", [])}
     for h in par_type.get("HorizontalPodAutoscaler", []):
         r.verifier(h["spec"]["scaleTargetRef"]["name"] in noms_deploy, 0, "hpa-cible", nom(h), "cible inexistante")
+    for d, spec in gabarits(docs):
+        vols = [v["name"] for v in spec.get("volumes") or []]
+        r.verifier(len(vols) == len(set(vols)), 0, "volumes", nom(d), f"volumes en double : {vols}")
+        noms_vol = set(vols) | {t["metadata"]["name"] for t in d["spec"].get("volumeClaimTemplates") or []}
+        for c in spec.get("containers", []) + spec.get("initContainers", []):
+            chemins = [m["mountPath"] for m in c.get("volumeMounts") or []]
+            r.verifier(len(chemins) == len(set(chemins)), 0, "montages", f"{nom(d)}:{c['name']}",
+                       f"points de montage en double : {chemins}")
+            r.verifier(all(m["name"] in noms_vol for m in c.get("volumeMounts") or []), 0, "montages",
+                       f"{nom(d)}:{c['name']}", "montage d'un volume non déclaré")
     for d, _ in gabarits(docs):
         dep = d["spec"]["template"]["metadata"].get("labels") or {}
         sel = d["spec"]["selector"].get("matchLabels") or {}

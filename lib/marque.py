@@ -105,6 +105,9 @@ def valider(m, base=None):
     for k, v in m["couleurs"].items():
         if not HEX.match(str(v)):
             err.append(f"marque.couleurs.{k} : couleur #RRGGBB attendue (« {v} »)")
+    for k, v in (m.get("typographie") or {}).items():  # injectées dans des feuilles de style (console, connexion)
+        if v and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,47}", str(v)):
+            err.append(f"marque.typographie.{k} : nom de police attendu (lettres, chiffres, espaces, tirets)")
     if m["console"]["theme_defaut"] not in ("sombre", "clair", "systeme"):
         err.append("marque.console.theme_defaut : sombre, clair ou systeme")
     for k, v in m["logos"].items():

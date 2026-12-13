@@ -95,12 +95,14 @@ done
 
 etape "Preuves de sécurité"
 # 1. aucun conteneur du cœur en root
-kubectl -n "$NS" get pods -l app.kubernetes.io/part-of=sovra -o json | python3 -c '
-import json, sys
-for p in json.load(sys.stdin)["items"]:
+kubectl -n "$NS" get pods -o json > /tmp/pods.json
+python3 - <<'PY'
+import json
+for p in json.load(open("/tmp/pods.json"))["items"]:
     sc = p["spec"].get("securityContext") or {}
-    print(f"    {p[\"metadata\"][\"name\"]:44} uid={sc.get(\"runAsUser\")} nonroot={sc.get(\"runAsNonRoot\")} "
-          f"seccomp={(sc.get(\"seccompProfile\") or {}).get(\"type\")} jeton_api={p[\"spec\"].get(\"automountServiceAccountToken\")}")'
+    print(f"    {p['metadata']['name']:46} uid={sc.get('runAsUser')} non_root={sc.get('runAsNonRoot')} "
+          f"seccomp={(sc.get('seccompProfile') or {}).get('type')} jeton_api={p['spec'].get('automountServiceAccountToken')}")
+PY
 # 2. l'admission refuse un pod privilégié dans l'espace de noms (profil « baseline » imposé)
 if kubectl -n "$NS" run intrus --image=busybox:1.36 --restart=Never --dry-run=server \
      --overrides='{"spec":{"containers":[{"name":"intrus","image":"busybox:1.36","securityContext":{"privileged":true}}]}}' \

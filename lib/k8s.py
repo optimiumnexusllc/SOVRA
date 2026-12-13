@@ -118,6 +118,16 @@ def securiser(name, spec, containers):
                 c.setdefault("volumeMounts", []).append({"name": f"ecriture-{i}", "mountPath": chemin})
 
 
+def mio(q):
+    """Quantité mémoire Kubernetes → Mio (512Mi, 4Gi, 1G…)."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(Ki|Mi|Gi|Ti|K|M|G|T)?", str(q).strip())
+    if not m:
+        raise SystemExit(f"quantité mémoire invalide : {q}")
+    f = {"Ki": 1 / 1024, "Mi": 1, "Gi": 1024, "Ti": 1024 ** 2, "K": 1e3 / 2 ** 20, "M": 1e6 / 2 ** 20,
+         "G": 1e9 / 2 ** 20, "T": 1e12 / 2 ** 20, None: 1 / 2 ** 20}[m.group(2)]
+    return int(float(m.group(1)) * f)
+
+
 def compte(name, ns):
     return {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta(name, ns), "automountServiceAccountToken": False}
 
@@ -139,10 +149,10 @@ def deployment(name, ns, image, port, replicas, *, env=None, args=None, command=
             c["startupProbe"] = {"httpGet": {"path": probe_path, "port": port}, "periodSeconds": 10, "timeoutSeconds": 5,
                                  "failureThreshold": demarrage}
     if mounts:
-        c["volumeMounts"] = mounts
+        c["volumeMounts"] = [dict(m) for m in mounts]  # copies : listes partagées entre charges (API, traitement)
     spec = {"containers": [c], "topologySpreadConstraints": spread(name)}
     if volumes:
-        spec["volumes"] = volumes
+        spec["volumes"] = [dict(v) for v in volumes]
     if node_selector:
         spec["nodeSelector"] = node_selector
     if arret:
@@ -351,6 +361,7 @@ def build(cfg, env):
 
     # 10 — PostgreSQL haute disponibilité (CloudNativePG)
     pg = k.get("postgres") or {}
+    pg_res = SURCHARGES.get("bastion-postgres") or {"requests": {"cpu": "1", "memory": "4Gi"}, "limits": {"memory": "4Gi"}}
     dbs = [d for d in env.get("PG_DATABASES", "").split(",") if d]
     docs["10-postgres"] = [{
         "apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": meta("bastion-postgres", ns),
@@ -358,9 +369,10 @@ def build(cfg, env):
                  "storage": {"size": pg.get("volume", "100Gi"), **({"storageClass": sc} if sc else {})},
                  "bootstrap": {"initdb": {"database": "sovra", "owner": "sovra", "secret": {"name": "bastion-postgres-app"},
                                           "postInitSQL": [f'CREATE DATABASE "{d}" OWNER sovra;' for d in dbs]}},
-                 "postgresql": {"parameters": {"max_connections": "400", "shared_buffers": "1GB"}},
-                 "resources": SURCHARGES.get("bastion-postgres") or {"requests": {"cpu": "1", "memory": "4Gi"},
-                                                                       "limits": {"memory": "4Gi"}},
+                 # shared_buffers = 1/4 de la mémoire demandée (CloudNativePG refuse une requête mémoire inférieure)
+                 "postgresql": {"parameters": {"max_connections": "400",
+                                               "shared_buffers": f"{max(128, mio(pg_res['requests']['memory']) // 4)}MB"}},
+                 "resources": pg_res,
                  "monitoring": {"enablePodMonitor": True}}}]
 
     # 20 — CORTEX
@@ -473,6 +485,7 @@ def build(cfg, env):
         *env_list({"SOVRA_BRAND": env["SOVRA_BRAND"], "SOVRA_ORG": env["SOVRA_ORG"], "SOVRA_DOMAIN": dom,
                    "SOVRA_LAYERS": env["SOVRA_LAYERS"], "SOVRA_VERSION": env.get("SOVRA_VERSION", ""),
                    "AUTH_MODE": env.get("CORE_AUTH_MODE", "oidc"), "OIDC_ISSUER": f"https://auth.{dom}/realms/{realm}",
+                   "OIDC_CLIENTS": env.get("OIDC_CLIENTS", "console"),
                    "OIDC_INTERNAL_BASE": f"http://aegis-keycloak-service:8080/realms/{realm}",
                    "QDRANT_REPLICATION": str(q.get("replication", 2)), "PROMETHEUS_URL": k.get("prometheus_url", "http://prism-prometheus:9090"),
                    "PLATFORM_FILE": "/config/platform.json", "CONNECTORS_FILE": "/config/connecteurs.yaml",
