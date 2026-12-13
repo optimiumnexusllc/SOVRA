@@ -63,27 +63,92 @@ def probe(path, port, delay=10, period=10):
 
 SECURE = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
 
+# Identité d'exécution de chaque image (relevée sur les images publiées : utilisateur, groupe, propriétaire des
+# volumes). None : l'image amont s'exécute en root (vLLM, Ollama, TEI) — exception assumée, voir k8s_politique.py.
+IDENTITES = {
+    "sovra-core": (1001, 1001, 1001), "sovra-surveillance": (1001, 1001, 1001), "augur-mlflow": (1001, 1001, 1001),
+    "aegis-presidio-analyzer": (1001, 1001, 1001), "aegis-presidio-anonymizer": (1001, 1001, 1001),
+    "cortex-gateway": (65532, 65532, 65532), "codex-docling": (1001, 0, 0), "codex-qdrant": (1000, 1000, 1000),
+    "sovra-valkey": (999, 1000, 1000), "aegis-vault": (100, 1000, 1000),
+}
+# Racine en lecture seule là où l'image le permet (écritures dirigées vers des volumes éphémères dédiés)
+LECTURE_SEULE = {"sovra-core": ["/tmp"], "sovra-surveillance": ["/tmp"], "sovra-valkey": ["/data"]}
+# requêtes CPU, mémoire, limite mémoire (surchargées par kubernetes.ressources.<charge> dans sovra.yaml)
+RESSOURCES = {
+    "cortex-vllm": ("4", "32Gi", "64Gi"), "cortex-ollama": ("8", "32Gi", "48Gi"),
+    "cortex-embed": ("2", "4Gi", "8Gi"), "cortex-rerank": ("2", "4Gi", "8Gi"), "cortex-gateway": ("500m", "1Gi", "2Gi"),
+    "aegis-presidio-analyzer": ("500m", "2Gi", "4Gi"), "aegis-presidio-anonymizer": ("250m", "512Mi", "1Gi"),
+    "codex-qdrant": ("1", "4Gi", "16Gi"), "codex-docling": ("2", "6Gi", "12Gi"),
+    "sovra-core": ("500m", "1Gi", "4Gi"), "sovra-surveillance": ("500m", "1Gi", "4Gi"),
+    "sovra-valkey": ("100m", "128Mi", "320Mi"), "aegis-vault": ("250m", "256Mi", "1Gi"),
+    "augur-mlflow": ("250m", "512Mi", "2Gi"),
+}
+SURCHARGES = {}  # rempli par build() depuis kubernetes.ressources
+
+
+def ressources(name, extra=None):
+    cpu, mem, lim = RESSOURCES.get(name, ("250m", "512Mi", "1Gi"))
+    r = {"requests": {"cpu": cpu, "memory": mem}, "limits": {"memory": lim, **(extra or {})}}
+    o = SURCHARGES.get(name) or {}
+    for k in ("requests", "limits"):
+        r[k].update(o.get(k) or {})
+    return r
+
+
+def securiser(name, spec, containers):
+    """Contexte de sécurité du pod et des conteneurs : seccomp, non-root si l'image le permet, aucune capacité,
+    aucune escalade, racine en lecture seule là où c'est sûr, jeton de l'API non monté, compte de service dédié."""
+    psc = {"seccompProfile": {"type": "RuntimeDefault"}}
+    ident = IDENTITES.get(name)
+    if ident:
+        uid, gid, fs = ident
+        psc.update(runAsNonRoot=True, runAsUser=uid, runAsGroup=gid, fsGroup=fs, fsGroupChangePolicy="OnRootMismatch")
+    spec["securityContext"] = {**psc, **(spec.get("securityContext") or {})}
+    spec["serviceAccountName"] = name
+    spec["automountServiceAccountToken"] = False
+    for c in containers:
+        c["securityContext"] = {**SECURE, **(c.get("securityContext") or {})}
+        if name in LECTURE_SEULE:
+            c["securityContext"]["readOnlyRootFilesystem"] = True
+    if name in LECTURE_SEULE:
+        spec.setdefault("volumes", [])
+        for i, chemin in enumerate(LECTURE_SEULE[name]):
+            spec["volumes"].append({"name": f"ecriture-{i}", "emptyDir": {"sizeLimit": "1Gi"}})
+            for c in containers:
+                c.setdefault("volumeMounts", []).append({"name": f"ecriture-{i}", "mountPath": chemin})
+
+
+def compte(name, ns):
+    return {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta(name, ns), "automountServiceAccountToken": False}
+
 
 def deployment(name, ns, image, port, replicas, *, env=None, args=None, command=None, res=None, probe_path=None,
-               volumes=None, mounts=None, node_selector=None, secure=True, strategy=None):
+               volumes=None, mounts=None, node_selector=None, strategy=None, demarrage=None, arret=False):
+    """demarrage : nombre de tentatives (période 10 s) laissées au démarrage avant que la sonde de vie ne s'applique.
+    arret : pause avant SIGTERM (le pod sort d'abord des points d'accès du Service : aucune requête coupée)."""
     c = {"name": name, "image": image, "ports": [{"containerPort": port, "name": "http"}],
-         "env": env or [], "resources": res or {"requests": {"cpu": "250m", "memory": "512Mi"}}}
+         "env": env or [], "resources": res or ressources(name)}
     if args:
         c["args"] = args
     if command:
         c["command"] = command
     if probe_path:
-        c["readinessProbe"] = probe(probe_path, port)
-        c["livenessProbe"] = probe(probe_path, port, delay=60, period=20)
+        c["readinessProbe"] = probe(probe_path, port, delay=5)
+        c["livenessProbe"] = probe(probe_path, port, delay=0 if demarrage else 60, period=20)
+        if demarrage:
+            c["startupProbe"] = {"httpGet": {"path": probe_path, "port": port}, "periodSeconds": 10, "timeoutSeconds": 5,
+                                 "failureThreshold": demarrage}
     if mounts:
         c["volumeMounts"] = mounts
-    if secure:
-        c["securityContext"] = SECURE
     spec = {"containers": [c], "topologySpreadConstraints": spread(name)}
     if volumes:
         spec["volumes"] = volumes
     if node_selector:
         spec["nodeSelector"] = node_selector
+    if arret:
+        c["lifecycle"] = {"preStop": {"sleep": {"seconds": 10}}}
+        spec["terminationGracePeriodSeconds"] = 45
+    securiser(name, spec, [c])
     d = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": meta(name, ns),
          "spec": {"replicas": replicas, "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
                   "template": {"metadata": {"labels": {"app.kubernetes.io/name": name, "app.kubernetes.io/part-of": "sovra"}},
@@ -91,8 +156,9 @@ def deployment(name, ns, image, port, replicas, *, env=None, args=None, command=
     # Mise à jour progressive sans perte de capacité ; échec détecté (« rollout status ») au lieu d'attendre
     # indéfiniment ; historique court pour « kubectl rollout undo » en dernier recours.
     d["spec"]["strategy"] = strategy or {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}
-    d["spec"]["progressDeadlineSeconds"] = 600
+    d["spec"]["progressDeadlineSeconds"] = 900 if demarrage else 600
     d["spec"]["revisionHistoryLimit"] = 5
+    d["spec"]["minReadySeconds"] = 5
     return d
 
 
@@ -170,9 +236,85 @@ def theme_keycloak(ns, racine=None):
     return cm, items
 
 
+VERSION_PSS = "v1.30"  # plancher de version du cluster pour lequel les manifestes sont validés
+
+
+def espace_de_noms(ns, k):
+    """Pod Security Standards appliqués par l'admission du cluster : « baseline » imposé (les moteurs d'inférence
+    amont — vLLM, Ollama, TEI — s'exécutent en root), écarts au profil « restricted » signalés et journalisés.
+    kubernetes.securite_pods: restricted l'impose partout (moteur d'inférence hors de cet espace de noms)."""
+    niveau = k.get("securite_pods", "baseline")
+    if niveau not in ("baseline", "restricted"):
+        raise SystemExit("kubernetes.securite_pods : baseline ou restricted")
+    lab = {"app.kubernetes.io/part-of": "sovra"}
+    for mode, prof in (("enforce", niveau), ("warn", "restricted"), ("audit", "restricted")):
+        lab[f"pod-security.kubernetes.io/{mode}"] = prof
+        lab[f"pod-security.kubernetes.io/{mode}-version"] = VERSION_PSS
+    return {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns, "labels": lab}}
+
+
+def limites(ns):
+    """Filet de sécurité : tout conteneur créé sans ressources (par un opérateur, à la main) reçoit des valeurs."""
+    return {"apiVersion": "v1", "kind": "LimitRange", "metadata": meta("limites-par-defaut", ns),
+            "spec": {"limits": [{"type": "Container", "defaultRequest": {"cpu": "100m", "memory": "256Mi"},
+                                 "default": {"memory": "2Gi"}}]}}
+
+
+def reseau(ns, k):
+    """Confiance nulle : tout est refusé, entrant comme sortant, puis seuls les flux nécessaires sont ouverts.
+    Aucun pod ne joint Internet : les sorties (connecteurs, miroir de modèles, S3, SMTP) se déclarent une à une
+    dans kubernetes.reseau.sorties. Nécessite un CNI qui applique les NetworkPolicy (Calico, Cilium…)."""
+    r = k.get("reseau") or {}
+    np = lambda nom, spec: {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",  # noqa: E731
+                            "metadata": meta(nom, ns), "spec": spec}
+    nsel = lambda n: {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": n}}}  # noqa: E731
+    pods = lambda noms: {"matchExpressions": [{"key": "app.kubernetes.io/name", "operator": "In",  # noqa: E731
+                                               "values": sorted(noms)}]}
+    out = [
+        np("refus-par-defaut", {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}),
+        np("flux-internes", {"podSelector": {}, "policyTypes": ["Ingress", "Egress"],
+                             "ingress": [{"from": [{"podSelector": {}}]}], "egress": [{"to": [{"podSelector": {}}]}]}),
+        np("resolution-dns", {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{
+            "to": [nsel(r.get("namespace_dns", "kube-system"))],
+            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}]}),
+        # points d'entrée publiés par l'Ingress : console et API, passerelle LLM, coffre, Keycloak (pods de l'opérateur)
+        np("entree-ingress", {"podSelector": pods(["sovra-core", "cortex-gateway", "aegis-vault"]),
+                              "policyTypes": ["Ingress"],
+                              "ingress": [{"from": [nsel(k.get("ingress_namespace", "ingress-nginx"))]}]}),
+        np("entree-ingress-keycloak", {"podSelector": {"matchLabels": {"app": "keycloak"}}, "policyTypes": ["Ingress"],
+                                       "ingress": [{"from": [nsel(k.get("ingress_namespace", "ingress-nginx"))],
+                                                    "ports": [{"protocol": "TCP", "port": 8080}]}]}),
+    ]
+    admins = list(r.get("namespaces_operateurs", ["cnpg-system", "keycloak-system", "strimzi-system"]))
+    if r.get("namespace_supervision", "monitoring"):
+        admins.append(r.get("namespace_supervision", "monitoring"))
+    out.append(np("entree-operateurs-supervision", {"podSelector": {}, "policyTypes": ["Ingress"],
+                                                    "ingress": [{"from": [nsel(n) for n in admins]}]}))
+    # pods pilotés par un opérateur qui parlent à l'API Kubernetes (gestionnaire d'instance CloudNativePG, Strimzi)
+    api = r.get("api_serveur", "0.0.0.0/0")
+    for nom, cle in (("api-cloudnativepg", "cnpg.io/cluster"), ("api-strimzi", "strimzi.io/cluster")):
+        out.append(np(nom, {"podSelector": {"matchExpressions": [{"key": cle, "operator": "Exists"}]},
+                            "policyTypes": ["Egress"],
+                            "egress": [{"to": [{"ipBlock": {"cidr": api}}],
+                                        "ports": [{"protocol": "TCP", "port": 443}, {"protocol": "TCP", "port": 6443}]}]}))
+    for i, s in enumerate(r.get("sorties") or []):
+        cidrs = s.get("cidr") if isinstance(s.get("cidr"), list) else [s.get("cidr")]
+        if not all(cidrs) or not s.get("ports"):
+            raise SystemExit(f"kubernetes.reseau.sorties[{i}] : cidr et ports obligatoires")
+        if any(c in ("0.0.0.0/0", "::/0") for c in cidrs):
+            raise SystemExit(f"kubernetes.reseau.sorties[{i}] : 0.0.0.0/0 ouvrirait Internet (souveraineté)")
+        out.append(np(f"sortie-{s.get('nom') or i}", {
+            "podSelector": pods(s.get("pods") or ["sovra-core", "sovra-surveillance"]), "policyTypes": ["Egress"],
+            "egress": [{"to": [{"ipBlock": {"cidr": c}} for c in cidrs],
+                        "ports": [{"protocol": "TCP", "port": int(p)} for p in s["ports"]]}]}))
+    return out
+
+
 def build(cfg, env):
     k = cfg.get("kubernetes") or {}
     ns, dom = k.get("namespace", "sovra"), env["SOVRA_DOMAIN"]
+    SURCHARGES.clear()
+    SURCHARGES.update(k.get("ressources") or {})
     sc = k.get("stockage_classe") or None
     if env.get("ORIGINAUX_STOCKAGE") == "s3" and "bastion-s3" in env.get("S3_ENDPOINT", "bastion-s3"):
         raise SystemExit("Kubernetes : le stockage objet de la plateforme (SeaweedFS) n'y est pas déployé — "
@@ -181,13 +323,8 @@ def build(cfg, env):
     pg_host = "bastion-postgres-rw"
     docs = {}
 
-    # 00 — espace de noms et cloisonnement réseau
-    docs["00-namespace"] = [
-        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns, "labels": {"app.kubernetes.io/part-of": "sovra"}}},
-        {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta("isolation", ns),
-         "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [
-             {"from": [{"podSelector": {}}]},
-             {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": k.get("ingress_namespace", "ingress-nginx")}}}]}]}}]
+    # 00 — espace de noms (Pod Security Standards), garde-fous de ressources et cloisonnement réseau
+    docs["00-namespace"] = [espace_de_noms(ns, k), limites(ns), *reseau(ns, k)]
 
     # 01 — secrets (fichier 0600 : ne pas versionner)
     sec = {key: env[key] for key in SECRET_KEYS if env.get(key)}
@@ -222,6 +359,8 @@ def build(cfg, env):
                  "bootstrap": {"initdb": {"database": "sovra", "owner": "sovra", "secret": {"name": "bastion-postgres-app"},
                                           "postInitSQL": [f'CREATE DATABASE "{d}" OWNER sovra;' for d in dbs]}},
                  "postgresql": {"parameters": {"max_connections": "400", "shared_buffers": "1GB"}},
+                 "resources": SURCHARGES.get("bastion-postgres") or {"requests": {"cpu": "1", "memory": "4Gi"},
+                                                                       "limits": {"memory": "4Gi"}},
                  "monitoring": {"enablePodMonitor": True}}}]
 
     # 20 — CORTEX
@@ -237,27 +376,39 @@ def build(cfg, env):
                 env["CORTEX_MAX_CONTEXT"], "--tensor-parallel-size", str(gpu), "--gpu-memory-utilization",
                 env["CORTEX_GPU_MEM_UTIL"], "--enable-prefix-caching", *env.get("CORTEX_VLLM_EXTRA_ARGS", "").split()]
         d = deployment("cortex-vllm", ns, env["IMG_VLLM_ROCM"] if amd else env["IMG_VLLM"], 8000, int(cx.get("replicas", 2)),
-                       args=args, secure=False, res={"limits": {gpu_key: gpu}, "requests": {"cpu": "4", "memory": "32Gi"}},
+                       args=args, res=ressources("cortex-vllm", {gpu_key: gpu}), demarrage=180,  # jusqu'à 30 min
                        probe_path="/health", node_selector=cx.get("selecteur_noeud") or gpu_nodes,
                        volumes=[hf, {"name": "shm", "emptyDir": {"medium": "Memory", "sizeLimit": "16Gi"}}],
                        mounts=[{"name": "hf-cache", "mountPath": "/root/.cache/huggingface/hub"},
                                {"name": "shm", "mountPath": "/dev/shm"}],
                        env=env_list({"VLLM_NO_USAGE_STATS": "1", "HF_HUB_OFFLINE": env.get("SOVRA_OFFLINE", "0")}),
                        strategy={"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 1, "maxSurge": 0}})
-        d["spec"]["template"]["spec"]["containers"][0]["livenessProbe"]["initialDelaySeconds"] = 900
-        cortex += [d, service("cortex-vllm", ns, 8000), pdb("cortex-vllm", ns)]
+        cortex += [compte("cortex-vllm", ns), d, service("cortex-vllm", ns, 8000), pdb("cortex-vllm", ns)]
     else:
-        cortex += [deployment("cortex-ollama", ns, env["IMG_OLLAMA"], 11434, int(cx.get("replicas", 2)), secure=False,
-                              env=env_list({"OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_CONTEXT_LENGTH": env["CORTEX_MAX_CONTEXT"]}),
-                              res={"requests": {"cpu": "8", "memory": "32Gi"}}),
-                   service("cortex-ollama", ns, 11434), pdb("cortex-ollama", ns)]
+        # Modèles tirés au démarrage par un conteneur d'initialisation (miroir interne : kubernetes.reseau.sorties),
+        # sur un volume du pod ; un modèle absent laisserait le moteur répondre « model not found ».
+        modeles = " ".join(m for m in (env.get("CORTEX_CHAT_MODEL"), env.get("CORTEX_RAPIDE_MODEL")) if m)
+        ol = deployment("cortex-ollama", ns, env["IMG_OLLAMA"], 11434, int(cx.get("replicas", 2)), probe_path="/",
+                        env=env_list({"OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_CONTEXT_LENGTH": env["CORTEX_MAX_CONTEXT"]}),
+                        volumes=[{"name": "modeles", "emptyDir": {}}],
+                        mounts=[{"name": "modeles", "mountPath": "/root/.ollama"}], demarrage=60)
+        tpl = ol["spec"]["template"]["spec"]
+        tpl["initContainers"] = [{
+            "name": "tirage-modeles", "image": env["IMG_OLLAMA"], "command": ["/bin/sh", "-c"],
+            "args": ['ollama serve & s=$!; for i in $(seq 1 60); do ollama list >/dev/null 2>&1 && break; sleep 2; done; '
+                     f'for m in {modeles}; do ollama pull "$m" || exit 1; done; kill $s'],
+            "resources": ressources("cortex-ollama"), "securityContext": dict(SECURE),
+            "volumeMounts": [{"name": "modeles", "mountPath": "/root/.ollama"}]}]
+        cortex += [compte("cortex-ollama", ns), ol, service("cortex-ollama", ns, 11434), pdb("cortex-ollama", ns)]
     for name, model in (("cortex-embed", env["CORTEX_EMBED_MODEL"]), ("cortex-rerank", env["CORTEX_RERANK_MODEL"])):
-        cortex += [deployment(name, ns, env["IMG_TEI_CPU"], 80, 2, args=["--model-id", model], probe_path="/health",
+        cortex += [compte(name, ns),
+                   deployment(name, ns, env["IMG_TEI_CPU"], 80, 2, args=["--model-id", model], probe_path="/health",
                               volumes=[{"name": "data", "emptyDir": {}}], mounts=[{"name": "data", "mountPath": "/data"}],
-                              res={"requests": {"cpu": "2", "memory": "4Gi"}}, secure=False),
+                              demarrage=60),
                    service(name, ns, 80), pdb(name, ns)]
     gw = deployment("cortex-gateway", ns, env["IMG_LITELLM"], 4000, int((k.get("passerelle") or {}).get("replicas", 2)),
                     args=["--config", "/app/config.yaml", "--port", "4000"], probe_path="/health/liveliness",
+                    demarrage=30, arret=True,
                     env=[{"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "DATABASE_URL_LITELLM"}}},
                          *secret_env("LITELLM_MASTER_KEY", "LITELLM_SALT_KEY", "CORE_API_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"),
                          *env_list({"STORE_MODEL_IN_DB": "False", "LITELLM_TELEMETRY": "False",
@@ -268,10 +419,13 @@ def build(cfg, env):
                              {"name": "rec", "configMap": {"name": "presidio-recognizers"}}],
                     mounts=[{"name": "cfg", "mountPath": "/app/config.yaml", "subPath": "config.yaml"},
                             {"name": "rec", "mountPath": "/app/presidio-recognizers.json", "subPath": "presidio-recognizers.json"}])
-    cortex += [gw, service("cortex-gateway", ns, 4000), pdb("cortex-gateway", ns), hpa("cortex-gateway", ns, 2, 6)]
+    cortex += [compte("cortex-gateway", ns), gw, service("cortex-gateway", ns, 4000), pdb("cortex-gateway", ns),
+               hpa("cortex-gateway", ns, 2, 6)]
     for name, img in (("aegis-presidio-analyzer", env["IMG_AEGIS_PRESIDIO"]), ("aegis-presidio-anonymizer", env["IMG_PRESIDIO_ANONYMIZER"])):
-        cortex += [deployment(name, ns, img, 3000, 2, env=env_list({"PORT": "3000"}), probe_path="/health",
-                              res={"requests": {"cpu": "500m", "memory": "2Gi"}}),
+        cortex += [compte(name, ns),
+                   deployment(name, ns, img, 3000, int((k.get("presidio") or {}).get("replicas", 2)),
+                              env=env_list({"PORT": "3000"}), probe_path="/health",
+                              demarrage=30 if "analyzer" in name else None),
                    service(name, ns, 3000), pdb(name, ns)]
     docs["20-cortex"] = cortex
 
@@ -286,21 +440,25 @@ def build(cfg, env):
                    "selector": {"matchLabels": {"app.kubernetes.io/name": "codex-qdrant"}},
                    "template": {"metadata": {"labels": {"app.kubernetes.io/name": "codex-qdrant", "app.kubernetes.io/part-of": "sovra"}},
                                 "spec": {"topologySpreadConstraints": spread("codex-qdrant"), "containers": [{
-                                    "name": "qdrant", "image": env["IMG_QDRANT"], "command": ["/bin/bash", "-c", boot],
+                                    "name": "qdrant", "image": env.get("IMG_QDRANT_NONROOT") or env["IMG_QDRANT"], "command": ["/bin/bash", "-c", boot],
                                     "ports": [{"containerPort": 6333, "name": "http"}, {"containerPort": 6335, "name": "p2p"}],
                                     "env": [*env_list({"QDRANT__CLUSTER__ENABLED": "true", "QDRANT__TELEMETRY_DISABLED": "true"}),
                                             {"name": "QDRANT__SERVICE__API_KEY", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "QDRANT_API_KEY"}}}],
-                                    "readinessProbe": probe("/readyz", 6333),
-                                    "resources": {"requests": {"cpu": "1", "memory": "4Gi"}},
-                                    "volumeMounts": [{"name": "storage", "mountPath": "/qdrant/storage"}]}]}},
+                                    "readinessProbe": probe("/readyz", 6333, delay=5),
+                                    "livenessProbe": probe("/livez", 6333, delay=30, period=20),
+                                    "resources": ressources("codex-qdrant"),
+                                    "volumeMounts": [{"name": "storage", "mountPath": "/qdrant/storage"},
+                                                     {"name": "instantanes", "mountPath": "/qdrant/snapshots"}]}],
+                                         "volumes": [{"name": "instantanes", "emptyDir": {}}]}},
                    "volumeClaimTemplates": [{"metadata": {"name": "storage"}, "spec": {
                        "accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": q.get("volume", "50Gi")}},
                        **({"storageClassName": sc} if sc else {})}}]}}
+    securiser("codex-qdrant", qd["spec"]["template"]["spec"], qd["spec"]["template"]["spec"]["containers"])
     headless = service("codex-qdrant-headless", ns, 6333, headless=True, sel="codex-qdrant")
     headless["spec"]["ports"].append({"name": "p2p", "port": 6335, "targetPort": 6335})
-    docs["30-codex"] = [qd, headless, service("codex-qdrant", ns, 6333), pdb("codex-qdrant", ns, max(1, nq - 1)),
-                        deployment("codex-docling", ns, env["IMG_DOCLING_CPU"], 5001, 2, probe_path="/health",
-                                   res={"requests": {"cpu": "2", "memory": "6Gi"}}, secure=False),
+    docs["30-codex"] = [compte("codex-qdrant", ns), qd, headless, service("codex-qdrant", ns, 6333),
+                        pdb("codex-qdrant", ns, max(1, nq - 1)), compte("codex-docling", ns),
+                        deployment("codex-docling", ns, env["IMG_DOCLING_CPU"], 5001, 2, probe_path="/health", demarrage=60),
                         service("codex-docling", ns, 5001), pdb("codex-docling", ns)]
 
     # 40 — SOVRA Core : API (sans surveillance, à l'échelle) + surveillance (instance unique)
@@ -356,8 +514,7 @@ def build(cfg, env):
             for f in grp.get("filiales") or {}]}})
         mnt.append({"name": "cles-filiales", "mountPath": "/run/secrets/sovra-filiales", "readOnly": True})
     api = deployment("sovra-core", ns, env["IMG_SOVRA_CORE"], 8080, int(core.get("replicas", 3)), probe_path="/api/health",
-                     env=[*common_env, {"name": "SOVRA_SURVEILLANCE", "value": "0"}], volumes=vol, mounts=mnt,
-                     res={"requests": {"cpu": "500m", "memory": "1Gi"}, "limits": {"memory": "4Gi"}})
+                     env=[*common_env, {"name": "SOVRA_SURVEILLANCE", "value": "0"}], volumes=vol, mounts=mnt, arret=True)
     # Instance de traitement : surveillance, escalades, scellement périodique du journal d'audit, avec copie
     # des sceaux sur un volume dédié (classe de stockage à rétention / WORM conseillée : kubernetes.audit.classe)
     au = k.get("audit") or {}
@@ -367,7 +524,6 @@ def build(cfg, env):
                     volumes=[*vol, {"name": "sceaux", "persistentVolumeClaim": {"claimName": "audit-sceaux"}}],
                     mounts=[*mnt, {"name": "sceaux", "mountPath": "/audit-sceaux"}],
                     strategy={"type": "Recreate"})  # jamais deux instances simultanées
-    sv["spec"]["template"]["spec"]["securityContext"] = {"fsGroup": 1001}
     seals_pvc = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": meta("audit-sceaux", ns),
                  "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": au.get("volume", "1Gi")}},
                           **({"storageClassName": au["classe"]} if au.get("classe") else ({"storageClassName": sc} if sc else {}))}}
@@ -380,15 +536,18 @@ def build(cfg, env):
     for d in (api, sv):
         d["spec"]["template"]["spec"]["containers"][0]["envFrom"] = [
             {"secretRef": {"name": "sovra-connecteurs", "optional": True}}]
-    docs["40-core"] = [api, service("sovra-core", ns, 8080), pdb("sovra-core", ns, 2),
+    docs["40-core"] = [compte("sovra-core", ns), compte("sovra-surveillance", ns),
+                       api, service("sovra-core", ns, 8080), pdb("sovra-core", ns, 2),
                        hpa("sovra-core", ns, int(core.get("replicas", 3)), int(core.get("max_replicas", 10))), sv, seals_pvc]
     # Valkey de coordination : sans persistance (baux et cache seulement ; perdu = repli local puis reprise)
     vk = deployment("sovra-valkey", ns, env["IMG_VALKEY"], 6379, 1, env=secret_env("VALKEY_PASSWORD"),
                     command=["valkey-server"], args=["--requirepass", "$(VALKEY_PASSWORD)", "--save", "", "--appendonly", "no",
-                                                    "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"],
-                    res={"requests": {"cpu": "100m", "memory": "128Mi"}, "limits": {"memory": "320Mi"}})
-    vk["spec"]["template"]["spec"]["containers"][0]["ports"] = [{"containerPort": 6379, "name": "valkey"}]
-    docs["40-core"] += [vk, service("sovra-valkey", ns, 6379)]
+                                                    "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"])
+    vkc = vk["spec"]["template"]["spec"]["containers"][0]
+    vkc["ports"] = [{"containerPort": 6379, "name": "valkey"}]
+    vkc["readinessProbe"] = {"tcpSocket": {"port": 6379}, "periodSeconds": 5, "failureThreshold": 3}
+    vkc["livenessProbe"] = {"tcpSocket": {"port": 6379}, "initialDelaySeconds": 10, "periodSeconds": 20}
+    docs["40-core"] += [compte("sovra-valkey", ns), vk, service("sovra-valkey", ns, 6379)]
 
     # 50 — Keycloak (opérateur Keycloak) + import du realm SOVRA
     kc = k.get("keycloak") or {}
@@ -396,6 +555,8 @@ def build(cfg, env):
     docs["50-keycloak"] = [
         {"apiVersion": "k8s.keycloak.org/v2alpha1", "kind": "Keycloak", "metadata": meta("aegis-keycloak", ns),
          "spec": {"instances": int(kc.get("instances", 2)), "hostname": {"hostname": f"https://auth.{dom}", "backchannelDynamic": True},
+                  "resources": SURCHARGES.get("aegis-keycloak") or {"requests": {"cpu": "500m", "memory": "1Gi"},
+                                                                     "limits": {"memory": "2Gi"}},
                   "http": {"httpEnabled": True}, "proxy": {"headers": "xforwarded"}, "ingress": {"enabled": False},
                   "db": {"vendor": "postgres", "host": pg_host, "database": "keycloak",
                          "usernameSecret": {"name": "aegis-keycloak-db", "key": "username"},
@@ -432,7 +593,7 @@ def build(cfg, env):
              "spec": {"serviceName": "aegis-vault-internal", "replicas": nv, "podManagementPolicy": "Parallel",
                       "selector": {"matchLabels": {"app.kubernetes.io/name": "aegis-vault"}},
                       "template": {"metadata": {"labels": {"app.kubernetes.io/name": "aegis-vault", "app.kubernetes.io/part-of": "sovra"}},
-                                   "spec": {"topologySpreadConstraints": spread("aegis-vault"), "securityContext": {"fsGroup": 1000},
+                                   "spec": {"topologySpreadConstraints": spread("aegis-vault"),
                                             "containers": [{
                                                 "name": "openbao", "image": env["IMG_OPENBAO"],
                                                 "command": ["bao", "server", "-config=/openbao/config/sovra.hcl"],
@@ -444,21 +605,21 @@ def build(cfg, env):
                                                         {"name": "BAO_ADDR", "value": "http://127.0.0.1:8200"}],
                                                 "readinessProbe": {"httpGet": {"path": "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204", "port": 8200},
                                                                    "periodSeconds": 10},
-                                                "resources": {"requests": {"cpu": "250m", "memory": "256Mi"}},
-                                                "securityContext": {"allowPrivilegeEscalation": False},
+                                                "resources": ressources("aegis-vault"),
                                                 "volumeMounts": [{"name": "data", "mountPath": "/openbao/data"},
                                                                  {"name": "config", "mountPath": "/openbao/config"}]}],
                                             "volumes": [{"name": "config", "configMap": {"name": "aegis-vault-config"}}]}},
                       "volumeClaimTemplates": [{"metadata": {"name": "data"}, "spec": {
                           "accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": vb.get("volume", "10Gi")}},
                           **({"storageClassName": sc} if sc else {})}}]}}
+    securiser("aegis-vault", vault["spec"]["template"]["spec"], vault["spec"]["template"]["spec"]["containers"])
     if hsm.get("actif"):
         cont = vault["spec"]["template"]["spec"]["containers"][0]
         cont["image"] = hsm.get("image") or cont["image"]
         cont["env"].append({"name": "BAO_HSM_PIN", "valueFrom": {"secretKeyRef": {"name": "aegis-vault-hsm", "key": "pin"}}})
     internal = service("aegis-vault-internal", ns, 8200, headless=True, sel="aegis-vault")
     internal["spec"]["ports"].append({"name": "cluster", "port": 8201, "targetPort": 8201})
-    docs["55-coffre"] = [configmap("aegis-vault-config", ns, {"sovra.hcl": hcl}), vault, internal,
+    docs["55-coffre"] = [configmap("aegis-vault-config", ns, {"sovra.hcl": hcl}), compte("aegis-vault", ns), vault, internal,
                          service("aegis-vault", ns, 8200), pdb("aegis-vault", ns, max(1, nv - 1))]
 
     # 56 — AUGUR : registre de modèles MLflow (base « mlflow » de CloudNativePG, artefacts sur volume)
@@ -471,14 +632,12 @@ def build(cfg, env):
                                  "--artifacts-destination /mlartifacts --serve-artifacts --workers 2"],
             env=[{"name": "BACKEND_URI", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "DATABASE_URL_MLFLOW"}}}],
             volumes=[{"name": "artefacts", "persistentVolumeClaim": {"claimName": "augur-mlflow-artefacts"}}],
-            mounts=[{"name": "artefacts", "mountPath": "/mlartifacts"}],
-            res={"requests": {"cpu": "250m", "memory": "512Mi"}, "limits": {"memory": "2Gi"}})
-        mlflow["spec"]["template"]["spec"]["securityContext"] = {"fsGroup": 1001}
+            mounts=[{"name": "artefacts", "mountPath": "/mlartifacts"}], demarrage=30)
         docs["56-augur"] = [
             {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": meta("augur-mlflow-artefacts", ns),
              "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": ag.get("volume", "20Gi")}},
                       **({"storageClassName": sc} if sc else {})}},
-            mlflow, service("augur-mlflow", ns, 5000)]
+            compte("augur-mlflow", ns), mlflow, service("augur-mlflow", ns, 5000)]
 
     # 57 — LEDGER : Kafka en mode KRaft (opérateur Strimzi), 3 nœuds contrôleur + broker
     kf = k.get("kafka") or {}
@@ -487,6 +646,8 @@ def build(cfg, env):
         {"apiVersion": "kafka.strimzi.io/v1beta2", "kind": "KafkaNodePool",
          "metadata": {**meta("ledger-mixte", ns), "labels": {**meta("ledger-mixte", ns)["labels"], "strimzi.io/cluster": "ledger"}},
          "spec": {"replicas": nk, "roles": ["controller", "broker"],
+                  "resources": SURCHARGES.get("ledger-kafka") or {"requests": {"cpu": "500m", "memory": "2Gi"},
+                                                                    "limits": {"memory": "4Gi"}},
                   "storage": {"type": "jbod", "volumes": [{"id": 0, "type": "persistent-claim", "size": kf.get("volume", "100Gi"),
                                                            "deleteClaim": False, "kraftMetadata": "shared",
                                                            **({"class": sc} if sc else {})}]}}},
@@ -582,6 +743,12 @@ def main():
         sys.exit("Lancez d'abord « sovra plan » (génère .env et la configuration des services).")
     cfg = yaml.safe_load((ROOT / "sovra.yaml").read_text())
     env = load_env(ROOT / ".env")
+    verrou = ROOT / "images.lock"
+    if verrou.exists():  # images épinglées par empreinte (produit à la publication) : déploiements reproductibles
+        env.update({c: v for c, v in load_env(verrou).items() if c.startswith("IMG_") and "@sha256:" in v})
+    for c in ("IMG_QDRANT_NONROOT",):  # images propres à Kubernetes, absentes du .env de Docker Compose
+        if c not in env:
+            env[c] = load_env(ROOT / "versions.env").get(c, "")
     OUT.mkdir(parents=True, exist_ok=True)
     os.chmod(OUT, 0o700)
     for name, items in build(cfg, env).items():

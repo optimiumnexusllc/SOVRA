@@ -16,3 +16,4 @@ vault-init.json
 !connecteurs.secrets.env.example
 /recette/
 /captures/
+images.lock

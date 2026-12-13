@@ -34,7 +34,7 @@ test: lint test-core plan-cpu plan-gpu  ## Lint + tests Core + rendu CPU/GPU + v
 	  SOVRA_HOME=$$PWD bash -c 'source lib/common.sh; dc config -q' && echo "compose $$m : OK"; done
 
 k8s-validate: plan-gpu  ## Génère et valide les manifestes Kubernetes (schémas officiels ; CRD exclues)
-	@mkdir -p generated/certs && touch generated/certs/ca.crt && python3 lib/k8s.py --valider
+	@mkdir -p generated/certs && touch generated/certs/ca.crt && python3 lib/k8s.py --valider && python3 lib/k8s_politique.py
 
 package:         ## Archive source versionnée (sans secrets)
 	@mkdir -p $(DIST)
