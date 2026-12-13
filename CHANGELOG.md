@@ -2,6 +2,15 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.30.1 — Captures actualisées, indicateur de focus des champs
+
+- **Captures** : les 18 pages de la console (thème sombre et clair, palette, conversation) et les 3 captures de marque blanche (console aux couleurs d'une banque fictive, sombre et clair, aperçu de la marque) sont refaites sur la 3.30.
+  - Elles montrent les couleurs lisibles du thème clair (3.29), les « seuils internes » du simulateur de prêt et les libellés de décision servis par le serveur (3.30).
+  - Les captures du terminal et celles du GRUB et de l'écran de démarrage réels sont inchangées : ces écrans n'ont pas changé.
+- **Focus des champs** : un seul indicateur, une bordure à l'encre d'accent et un halo. Depuis la 3.29, le champ de saisie de l'assistant affichait un double contour, vu sur les captures.
+- **Script de captures** : il attend le chargement de la page et non plus le « repos réseau », qui n'arrive jamais sur les pages à flux continu.
+- Vérifié : garde d'accessibilité (axe-core, clavier, politique de sécurité du contenu) sans violation ; `tsc`, construction de la console.
+
 ## 3.30.0 — Revue de code par six relecteurs : sécurité, quatre yeux, sauvegardes, preuves
 
 Six relectures indépendantes du code (correction, sécurité, architecture, interfaces, politique du projet, preuves de tests) : 81 constats. Chacun a été relu dans le code avant correction. Les défauts du serveur et de l'outillage Python ont chacun un test de non-régression (`test_revue_330.py`, `test_routes_authentification.py`, nouveaux cas dans `test_pgstore.py`, `test_securite_api.py`, `test_upgrade.py`). `sovra backup` et `sovra restore` sont testés avec un double de Docker (panne de PostgreSQL, rétention, plateforme non relancée : `test_sauvegarde.py`) et, réellement, par la recette tout-en-un (sauvegarde, donnée ajoutée, restauration : la donnée postérieure disparaît, le journal reste intègre). `vault unseal` avec dépositaires n'a pas de test d'exécution : à vérifier chez la banque.

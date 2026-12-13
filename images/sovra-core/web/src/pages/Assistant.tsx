@@ -260,11 +260,11 @@ export default function Assistant() {
         {/* Saisie */}
         <div className="border-t border-line bg-bg/60 px-6 pb-5 pt-4 backdrop-blur-xl">
           <div className="mx-auto max-w-3xl">
-            <div className="card flex items-end gap-2 bg-elev/80 p-2 focus-within:border-accent/50 focus-within:ring-4 focus-within:ring-accent/10">
+            <div className="card flex items-end gap-2 bg-elev/80 p-2 focus-within:!border-[var(--accent-texte)] focus-within:ring-4 focus-within:ring-accent/10">
               <textarea aria-label={`Message à ${asst?.name || "l'assistant"}`} ref={ta} rows={1} value={input} placeholder={`Écrire à ${asst?.name || "l'assistant"}…`}
                 onChange={e => { setInput(e.target.value); e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 200) + 'px' }}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
-                className="max-h-[200px] flex-1 resize-none bg-transparent px-3 py-2.5 text-[15px] outline-none placeholder:text-muted" />
+                className="sans-contour max-h-[200px] flex-1 resize-none bg-transparent px-3 py-2.5 text-[15px] outline-none placeholder:text-muted" />
               {busy
                 ? <button className="btn-ghost !p-2.5" onClick={() => abort.current?.abort()} title="Arrêter"><Square size={16} /></button>
                 : <button className="btn-primary !p-2.5" disabled={!input.trim()} onClick={() => send()} title="Envoyer"><ArrowUp size={17} /></button>}

@@ -159,7 +159,11 @@ body {
 /* ── Accessibilité (WCAG 2.2 AA) ───────────────────────────────────────────── */
 /* Focus toujours visible au clavier (2.4.7, 2.4.11), contrasté (≥ 3:1) dans les deux thèmes. */
 :focus-visible { outline: 2px solid var(--accent-texte); outline-offset: 2px; border-radius: 6px; }
-.input:focus-visible { outline: 2px solid var(--accent-texte); outline-offset: 1px; }
+/* champs : un seul indicateur, net (bordure à l'encre d'accent ≥ 3:1 + halo), pas de double contour */
+.input:focus-visible { outline: none; border-color: var(--accent-texte);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-texte) 22%, transparent); }
+/* champ intégré à un cadre qui porte lui-même l'indicateur de focus (zone de saisie de l'assistant) */
+.sans-contour:focus-visible { outline: none; }
 /* Actions révélées au survol : visibles aussi au clavier. */
 .group:focus-within .group-hover\:opacity-100, .group-hover\:opacity-100:focus-visible { opacity: 1; }
 /* Lien d'évitement : invisible jusqu'au premier Tab. */
