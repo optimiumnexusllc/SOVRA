@@ -435,3 +435,23 @@ def test_previous_versions_run_on_the_current_database(pg_dsn, tmp_path, old):
         assert (await cur.get_object("mission", f"m{tag}"))["statut"] == "en_cours"
         assert (await cur.get_approval(f"a{tag}"))["kind"] == "x"
     asyncio.run(go())
+
+
+def test_une_seule_instance_de_traitement(pg_dsn):
+    """Deux processus (workers, réplicas) : un seul obtient le rôle de traitement (scellement de l'audit,
+    surveillance, envois) ; à son arrêt, l'autre le reprend. Constaté en recette : deux workers scellaient
+    chacun la même tête de chaîne, d'où une anomalie « sceau supprimé en base » au redémarrage suivant."""
+    async def go():
+        a, b = PgStore(pg_dsn), PgStore(pg_dsn)
+        await a.init()
+        await b.init()
+        assert await a.prendre_role_traitement() is True
+        assert await b.prendre_role_traitement() is False
+        assert await a.prendre_role_traitement() is True  # le détenteur le garde
+        await a.pool.release(a._conn_traitement)
+        await a.pool.close()  # l'instance de traitement s'arrête : PostgreSQL libère le verrou
+        assert await b.prendre_role_traitement() is True
+        await b.pool.release(b._conn_traitement)
+        await b.pool.close()
+        assert await MemStore().prendre_role_traitement() is True
+    asyncio.run(go())

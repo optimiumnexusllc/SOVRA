@@ -2,9 +2,16 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
-## 3.27.2 — Presidio surveillé et relancé, publications robustes aux exécutions en retard
+## 3.27.3 — une seule instance de traitement, Presidio surveillé, recette après mise à jour fiable
 
-### Corrigé
+La 3.27.2 a été remplacée par celle-ci avant sa publication.
+
+### Corrigé (constaté par la mise à jour réelle en recette tout-en-un, de la 3.27.1 vers la version suivante)
+- **Journal d'audit : fausse anomalie d'intégrité après tout redémarrage.** SOVRA Core tourne avec deux processus (`--workers 2`). Les **deux** exécutaient les tâches réservées à l'« instance de traitement unique » : scellement de l'audit, surveillance, escalades, envois de notifications, ménage. Ils scellaient donc la même tête de chaîne au même instant. La base n'en gardait qu'un sceau, mais la copie externe en recevait deux. Au redémarrage suivant, la vérification signalait un « sceau supprimé en base » et envoyait une alerte critique à la conformité. Les envois pouvaient aussi partir en double.
+  - L'instance de traitement est désormais **élue** par un verrou consultatif PostgreSQL de session : un seul processus parmi les workers et les réplicas Kubernetes la tient. Si ce processus s'arrête, un autre reprend le rôle dans les 30 s.
+  - Cause établie par lecture du code, le journal ne précisant pas le type d’anomalie ; test sur un vrai PostgreSQL : deux processus, un seul élu, reprise après arrêt.
+  - Les copies externes de sceaux déjà doublées par une version antérieure restent signalées : à examiner avec la conformité (`sovra audit verifier`).
+- **Recette juste après une mise à jour** : SOVRA Core venait de redémarrer et le test du RAG sourcé répondait 500 pendant sa mise en route. En cas d'échec, la recette rejoue désormais les tests une seconde fois après 60 s, et le procès-verbal le mentionne. La ligne de synthèse « N test(s) en échec » n'est plus comptée comme un test (le procès-verbal annonçait 2 échecs pour 1).
 - **Analyseur Presidio bloqué au démarrage** (constaté sur une recette réelle sur trois : serveur web démarré sans processus de travail, donc masquage en échec et aucune génération possible). L'analyseur a désormais un contrôle de santé Docker (`/health`, après 5 min de chargement du modèle français). `sovra wait`, utilisé par la mise en service et la recette après mise à jour, le redémarre s'il est déclaré en mauvaise santé, au plus deux fois. La cause racine dans l'image amont n'est pas établie.
 - **Publication automatique** : une exécution restée en file d'attente ne publie plus une version déjà remplacée sur `main` ; une publication n'est marquée « dernière » que si c'est la plus haute version, pour que l'installation en une ligne et `sovra mise-a-jour` prennent toujours la bonne. Les notes de version indiquent aussi la commande de mise à jour.
 

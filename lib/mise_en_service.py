@@ -267,12 +267,21 @@ WantedBy=timers.target
         return ("deja" if deja else "ok"), f"sauvegarde quotidienne à {heure} vers {rep}, {garder} gardées"
 
     def recette(self):
-        code, out = sovra("test", timeout=900)
-        echecs = [ligne.strip() for ligne in out.splitlines() if ligne.strip().startswith(("⚠", "✘", "!"))]
+        def jouer():
+            code, out = sovra("test", timeout=900)
+            echecs = [ligne.strip() for ligne in out.splitlines() if ligne.strip().startswith(("⚠", "✘", "!"))
+                      and "test(s) en échec" not in ligne]  # la ligne de synthèse n'est pas un test
+            return code, out, echecs
+        code, out, echecs = jouer()
+        reprise = ""
+        if code or echecs:  # services tout juste redémarrés (mise à jour) : un second essai après mise en route
+            time.sleep(int(os.environ.get("SOVRA_RECETTE_REESSAI_S", "60")))
+            code, out, echecs = jouer()
+            reprise = " (au second essai, après mise en route des services)"
         if code or echecs:
             return "ko", f"{len(echecs) or 'des'} test(s) en échec\n" + "\n".join(echecs[:8])
         n = sum(1 for ligne in out.splitlines() if ligne.strip().startswith("✔"))
-        return "ok", f"{n} test(s) de fumée réussis"
+        return "ok", f"{n} test(s) de fumée réussis{reprise}"
 
     def diagnostic(self):
         code, out = sovra("doctor", timeout=300)
