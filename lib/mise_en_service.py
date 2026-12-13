@@ -276,6 +276,7 @@ WantedBy=timers.target
         reprise = ""
         if code or echecs:  # services tout juste redémarrés (mise à jour) : un second essai après mise en route
             time.sleep(int(os.environ.get("SOVRA_RECETTE_REESSAI_S", "60")))
+            sovra("wait", "10", timeout=10 * 60 + 120)  # relance aussi un service de masquage bloqué
             code, out, echecs = jouer()
             reprise = " (au second essai, après mise en route des services)"
         if code or echecs:
