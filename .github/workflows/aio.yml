@@ -92,6 +92,8 @@ jobs:
           curl -fsk https://sovra.ci.local/api/health | python3 -c "import json,sys; h=json.load(sys.stdin); assert h['version']=='$N', h"
           sudo grep -q "^source=git" /opt/sovra/.provenance
           sudo sovra points | tee /tmp/points.txt; grep -q "$V → $N" /tmp/points.txt
+          # journal d'audit intègre après redémarrage (sceaux posés par une seule instance de traitement)
+          sudo sovra audit verifier
           sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md >> "$GITHUB_STEP_SUMMARY" || true
           # même version : rien à faire ; puis retour arrière réel vers la version d'origine
           sudo sovra mise-a-jour --source git --url file:///tmp/depot | grep -q "déjà installé"

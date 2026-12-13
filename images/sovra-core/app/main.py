@@ -198,20 +198,13 @@ async def lifespan(app):
     from . import mcp_client
     if mcp_client.config():  # chaque instance tient sa propre liste d'outils tiers (actualisée toutes les 10 min)
         STATE["mcp_client"] = asyncio.create_task(mcp_client.loop())
-    if settings.SURVEILLANCE_ENABLED:  # instance de traitement unique : surveillance + reprise des missions
-        STATE["surveillance"].start()
-        STATE["missions"].start()  # reprise des missions dont le bail a expiré
-        decisions.start()  # escalade des demandes échues (instance de traitement unique)
-        audit.JOURNAL.start(settings.AUDIT_SEAL_EVERY_S, settings.AUDIT_VERIFY_EVERY_S)  # scellement + vérification
-        STATE["menage"] = asyncio.create_task(_housekeeping(store))
-        STATE["reindex"] = asyncio.create_task(_safe(codex.check_embeddings(), "réindexation"))
-        STATE["slo"] = asyncio.create_task(_slo_loop(store))
-        from . import diffusion
-        STATE["diffusion"] = asyncio.create_task(diffusion.loop(store))
-        if groupe.actif() and any(groupe.distante(f) for f in groupe.filiales()) and not groupe.instance_locale():
-            STATE["federation"] = asyncio.create_task(_federation_loop(store, codex))
+    if settings.SURVEILLANCE_ENABLED:  # instance de traitement unique, élue par verrou PostgreSQL
+        if await store.prendre_role_traitement():
+            _demarrer_traitement(store, codex, decisions)
+        else:
+            STATE["election"] = asyncio.create_task(_election(store, codex, decisions))
     yield
-    for k in ("menage", "slo", "diffusion", "mcp_client", "federation"):
+    for k in ("election", "menage", "slo", "diffusion", "mcp_client", "federation", "reindex"):
         if t := STATE.pop(k, None):
             t.cancel()
     await STATE["surveillance"].stop()
@@ -219,6 +212,35 @@ async def lifespan(app):
     await scoring.REGISTRY.stop()
     await decisions.stop()
     await audit.JOURNAL.stop()
+
+
+def _demarrer_traitement(store, codex, decisions):
+    """Tâches de l'instance de traitement UNIQUE (un seul processus parmi les workers et réplicas)."""
+    STATE["traitement"] = True
+    STATE["surveillance"].start()
+    STATE["missions"].start()  # reprise des missions dont le bail a expiré
+    decisions.start()  # escalade des demandes échues (instance de traitement unique)
+    audit.JOURNAL.start(settings.AUDIT_SEAL_EVERY_S, settings.AUDIT_VERIFY_EVERY_S)  # scellement + vérification
+    STATE["menage"] = asyncio.create_task(_housekeeping(store))
+    STATE["reindex"] = asyncio.create_task(_safe(codex.check_embeddings(), "réindexation"))
+    STATE["slo"] = asyncio.create_task(_slo_loop(store))
+    from . import diffusion
+    STATE["diffusion"] = asyncio.create_task(diffusion.loop(store))
+    if groupe.actif() and any(groupe.distante(f) for f in groupe.filiales()) and not groupe.instance_locale():
+        STATE["federation"] = asyncio.create_task(_federation_loop(store, codex))
+
+
+async def _election(store, codex, decisions, every=30):
+    """Processus en attente : reprend le rôle de traitement si l'instance qui le tenait s'arrête."""
+    while True:
+        await asyncio.sleep(every)
+        try:
+            if await store.prendre_role_traitement():
+                logging.getLogger("sovra.traitement").info("instance de traitement : rôle repris par ce processus")
+                _demarrer_traitement(store, codex, decisions)
+                return
+        except Exception:
+            logging.getLogger("sovra.traitement").exception("élection de l'instance de traitement")
 
 
 async def purge(store):

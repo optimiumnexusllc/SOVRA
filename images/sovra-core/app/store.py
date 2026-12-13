@@ -11,6 +11,9 @@ from datetime import datetime, timedelta, timezone
 from . import settings
 
 VERROU_SCHEMA = 0x534F565241  # « SOVRA » : verrou consultatif des migrations du schéma
+# Verrou de SESSION tenu par l'instance de traitement unique (scellement de l'audit, surveillance, escalades, envois…),
+# même avec plusieurs processus (--workers) ou réplicas : sans lui, chaque processus scellait et notifiait en double.
+VERROU_TRAITEMENT = 0x534F565254
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS core_documents (
@@ -299,6 +302,9 @@ class MemStore:
         self.cases, self.case_events = {}, []
         self.approval_events = []
         self.audit, self.seals, self._audit_lock = [], [], asyncio.Lock()
+
+    async def prendre_role_traitement(self):
+        return True  # un seul processus (démonstration, tests)
 
     async def init(self):
         return None
@@ -772,6 +778,13 @@ class PgStore:
 
     def __init__(self, dsn):
         self.dsn, self.pool = dsn, None
+
+    async def prendre_role_traitement(self):
+        """Tente de devenir l'instance de traitement : verrou consultatif de session sur une connexion gardée
+        pendant toute la vie du processus (libéré par PostgreSQL si le processus meurt : un autre le reprend)."""
+        if getattr(self, "_conn_traitement", None) is None:
+            self._conn_traitement = await self.pool.acquire()
+        return bool(await self._conn_traitement.fetchval("SELECT pg_try_advisory_lock($1)", VERROU_TRAITEMENT))
 
     async def init(self):
         import asyncpg

@@ -35,6 +35,11 @@ elif cmd == "vault unseal":
 elif cmd == "vault remise":
     code = 1 if etat.get("parts_en_clair", True) else 0
 elif cmd == "test":
+    if etat.pop("test_ko_une_fois", False):
+        etat["test_ko"] = True
+        etat["retablir"] = True
+    elif etat.pop("retablir", False):
+        etat["test_ko"] = False
     out = "✔ BASTION · console HTTPS\n✔ CORE · API" + ("\n⚠ CORTEX · génération LLM (obtenu : 502)" if etat.get("test_ko") else "")
     code = 1 if etat.get("test_ko") else 0
 elif cmd == "doctor":
@@ -66,7 +71,7 @@ def site(tmp_path):
     systemd = tmp_path / "systemd"
     systemd.mkdir()
     env = {**os.environ, "SOVRA_HOME": str(home), "SOVRA_BIN": str(faux), "FAUX_ETAT": str(etat),
-           "SOVRA_SYSTEMD_DIR": str(systemd)}
+           "SOVRA_SYSTEMD_DIR": str(systemd), "SOVRA_RECETTE_REESSAI_S": "0"}
     return {"home": home, "etat": etat, "env": env, "systemd": systemd}
 
 
@@ -133,3 +138,18 @@ def test_options(site):
     assert "status" not in e["appels"] and "test" in e["appels"]
     r, _ = lancer(site, "--etapes", "inconnue")
     assert r.returncode == 2
+
+
+def test_recette_reessayee_apres_mise_en_route(site):
+    """Juste après une mise à jour, SOVRA Core redémarre : un test qui échoue une fois est rejoué ; la ligne de
+    synthèse « N test(s) en échec » n'est plus comptée comme un test (constaté en recette réelle)."""
+    e = json.loads(site["etat"].read_text())
+    e["test_ko_une_fois"] = True
+    site["etat"].write_text(json.dumps(e))
+    r, e = lancer(site, "--etapes", "recette")
+    assert r.returncode == 0, r.stdout
+    assert e["appels"].count("test") == 2 and "second essai" in r.stdout
+    e["test_ko"] = True
+    site["etat"].write_text(json.dumps(e))
+    r, e = lancer(site, "--etapes", "recette")
+    assert r.returncode == 1 and "1 test(s) en échec" in r.stdout
