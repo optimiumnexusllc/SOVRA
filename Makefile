@@ -2,7 +2,7 @@
 VERSION := $(shell cat VERSION)
 DIST    := dist
 
-.PHONY: help lint test test-core web demo plan-cpu plan-gpu k8s-validate package bundle clean
+.PHONY: help lint test test-core web demo plan-cpu plan-gpu k8s-validate verrou-python package bundle clean
 
 help:            ## Liste des cibles
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -34,7 +34,13 @@ test: lint test-core plan-cpu plan-gpu  ## Lint + tests Core + rendu CPU/GPU + v
 	  SOVRA_HOME=$$PWD bash -c 'source lib/common.sh; dc config -q' && echo "compose $$m : OK"; done
 
 k8s-validate: plan-gpu  ## Génère et valide les manifestes Kubernetes (schémas officiels ; CRD exclues)
-	@mkdir -p generated/certs && touch generated/certs/ca.crt && python3 lib/k8s.py --valider
+	@mkdir -p generated/certs && touch generated/certs/ca.crt && python3 lib/k8s.py --valider && python3 lib/k8s_politique.py
+
+verrou-python:   ## Fige les dépendances Python de SOVRA Core (versions + empreintes) et les audite
+	cd images/sovra-core && uv pip compile requirements.txt --universal --python-version 3.12 --generate-hashes \
+	  --no-header -o requirements.lock.tmp && { sed -n 1,2p requirements.lock; cat requirements.lock.tmp; } > requirements.lock.new \
+	  && mv requirements.lock.new requirements.lock && rm -f requirements.lock.tmp
+	pip-audit -r images/sovra-core/requirements.lock --vulnerability-service pypi --disable-pip --no-deps
 
 package:         ## Archive source versionnée (sans secrets)
 	@mkdir -p $(DIST)

@@ -1,0 +1,46 @@
+# SOVRA — recette Kubernetes RÉELLE : manifestes générés, appliqués sur un cluster kind avec admission Pod Security
+# et NetworkPolicy, preuves de cloisonnement et triage en lecture seule.
+name: Recette Kubernetes
+
+on:
+  push:
+    branches: [main, "essai/**"]
+    paths: [lib/k8s.py, lib/k8s_politique.py, lib/render.py, deploy/k8s/**, deploy/ci/k8s_reel.sh, versions.env,
+            images/sovra-core/**, images/aegis-presidio/**, .github/workflows/k8s.yml]
+  pull_request:
+    paths: [lib/k8s.py, lib/k8s_politique.py, deploy/k8s/**, deploy/ci/k8s_reel.sh, .github/workflows/k8s.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: k8s-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: Cluster kind — PSS, NetworkPolicy, cœur de la plateforme
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q pyyaml jsonschema kubernetes-validate
+      - name: Outils (kind, kubectl)
+        run: |
+          curl -fsSLo /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64 && sudo install /tmp/kind /usr/local/bin/kind
+          curl -fsSLo /tmp/kubectl "https://dl.k8s.io/release/v1.32.2/bin/linux/amd64/kubectl" && sudo install /tmp/kubectl /usr/local/bin/kubectl
+      - name: Cluster kind (Kubernetes 1.32)
+        run: kind create cluster --name sovra --image kindest/node:v1.32.2 --wait 120s
+      - name: Images construites par SOVRA
+        run: |
+          set -a; . ./versions.env; set +a
+          docker build -q -t "$IMG_SOVRA_CORE" images/sovra-core
+          docker build -q -t "$IMG_AEGIS_PRESIDIO" --build-arg BASE_IMAGE="$IMG_PRESIDIO_ANALYZER" images/aegis-presidio
+          kind load docker-image --name sovra "$IMG_SOVRA_CORE" "$IMG_AEGIS_PRESIDIO"
+      - name: Images épinglées par empreinte (comme à la publication)
+        run: bash deploy/ci/epingler_images.sh versions.env images.lock && grep -c "@sha256:" images.lock
+      - name: Recette
+        run: bash deploy/ci/k8s_reel.sh

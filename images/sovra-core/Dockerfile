@@ -10,8 +10,10 @@ RUN npm run build
 # ── Étape 2 : service Python ─────────────────────────────────────────────────
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STATIC_DIR=/srv/static
-COPY requirements.txt /tmp/
-RUN pip install --no-cache-dir -r /tmp/requirements.txt && useradd -u 1001 -m sovra
+# Versions et empreintes figées (requirements.lock, généré depuis requirements.txt) : une dépendance republiée ou
+# piégée sur l'index est refusée à l'installation.
+COPY requirements.lock /tmp/
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.lock && useradd -u 1001 -m sovra
 WORKDIR /srv
 COPY app/ app/
 COPY --from=web /static/ static/

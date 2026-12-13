@@ -64,7 +64,7 @@ def test_augur_registry_deployed_and_wired_by_default():
     secret = next(d for d in docs["01-secrets"] if d["metadata"]["name"] == "sovra-secrets")
     assert secret["stringData"]["DATABASE_URL_MLFLOW"].endswith("@bastion-postgres-rw:5432/mlflow")
     kinds = {d["kind"]: d for d in docs["56-augur"]}
-    assert set(kinds) == {"PersistentVolumeClaim", "Deployment", "Service"}
+    assert set(kinds) == {"PersistentVolumeClaim", "Deployment", "Service", "ServiceAccount"}
     c = kinds["Deployment"]["spec"]["template"]["spec"]["containers"][0]
     assert "--artifacts-destination /mlartifacts --serve-artifacts" in c["command"][-1]
     assert kinds["Deployment"]["spec"]["strategy"]["type"] == "Recreate"   # volume RWO : jamais deux pods

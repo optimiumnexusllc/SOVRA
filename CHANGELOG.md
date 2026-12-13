@@ -2,6 +2,68 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.28.0 — Kubernetes durci et recetté sur un vrai cluster, audit de sécurité de l'application
+
+### Kubernetes : six modes de défaillance
+Contrôle selon la documentation Kubernetes, le guide NSA/CISA, l'OWASP Kubernetes Top 10, les Pod Security Standards et le CIS Benchmark.
+
+- **Audit de départ** (`lib/k8s_politique.py`, nouveau, hors ligne) : sur les manifestes de la 3.27.3, **79 écarts bloquants**.
+  - Espace de noms sans Pod Security Standards ; aucun profil seccomp ; charges exécutables en root.
+  - Jeton de l'API Kubernetes monté partout, compte de service `default` partagé.
+  - Aucune limite mémoire sur 10 charges.
+  - Aucun refus réseau par défaut : un pod compromis pouvait joindre Internet.
+  - Démarrages lents sans sonde de démarrage (vLLM n'était protégé que par un délai fixe de 15 minutes), Valkey sans sonde, Ollama **sans modèle** (aucun tirage n'était prévu).
+  - Images à étiquette mobile (`latest`, `main-stable`).
+- **Après durcissement : 0 écart bloquant**, avec 13 exceptions assumées, justifiées et affichées (images amont en root : vLLM, Ollama, TEI ; écriture dans l'image : LiteLLM, Presidio, Qdrant, Docling, OpenBao, MLflow).
+  - **Pod Security Standards** : niveau `baseline` imposé, `restricted` signalé et journalisé (`kubernetes.securite_pods`).
+  - seccomp `RuntimeDefault`, capacités retirées et escalade interdite partout.
+  - Non-root avec l'utilisateur relevé sur chaque image publiée (sonde des images en CI) ; Qdrant en image non privilégiée.
+  - Racine en lecture seule pour SOVRA Core et Valkey.
+  - **Réseau en confiance nulle** : refus par défaut entrant et sortant, flux internes, DNS, Ingress vers les seuls points d'entrée, opérateurs et supervision ; aucune sortie vers Internet. Sorties déclarées dans `kubernetes.reseau.sorties`, `0.0.0.0/0` refusé.
+  - **Comptes de service dédiés**, jeton de l'API non monté.
+  - **Ressources** : requêtes et limites partout (`kubernetes.ressources.<charge>`), LimitRange, ressources de PostgreSQL, Keycloak et Kafka déclarées, `shared_buffers` calculé à partir de la mémoire.
+  - **Sondes de démarrage** et arrêt gracieux (`preStop`). Ollama tire ses modèles par un conteneur d'initialisation.
+  - **Images épinglées par empreinte** à la publication (`images.lock`, `deploy/ci/epingler_images.sh`), utilisées par `sovra k8s`.
+- **Recette réelle** (`k8s.yml`, nouveau) : cluster kind avec Kubernetes 1.32 et CloudNativePG.
+  - Le cœur de la plateforme est appliqué et devient disponible sans aucun avertissement `restricted`.
+  - Tous les pods tournent sans root.
+  - Un pod privilégié est refusé par l'admission ; Internet est injoignable depuis un pod ; SOVRA Core est injoignable depuis un autre espace de noms.
+  - Triage final en lecture seule.
+- **Trouvé par la recette réelle, corrigé** :
+  - CloudNativePG refusait une requête mémoire inférieure au `shared_buffers` fixe d'1 Go.
+  - L'API et l'instance de traitement partageaient la même liste de volumes : volume en double, la charge de traitement était refusée par l'API Kubernetes.
+  - La politique contrôle désormais les volumes en double et les montages non déclarés.
+
+### Audit de sécurité de l'application
+Revue des autorisations (170 routes), des injections, de l'affichage dans la console, des dépendances et des risques propres aux LLM.
+
+- **Élevé — exfiltration par une réponse du modèle** : aucune politique de sécurité du contenu, et le Markdown des réponses chargeait les images externes. Un document piégé pouvait faire écrire au modèle une image dont l'adresse emporte la conversation.
+  - Correction : CSP stricte sur toutes les réponses (scripts, connexions et images de la seule plateforme ; encadrement interdit), compatible avec les flux SSE.
+  - Les images externes des réponses ne sont plus jamais chargées.
+  - Vérifiée sans aucune violation sur les 15 pages de la console.
+- **Moyen — reconnaissance avant connexion** : `/api/config` publiait le matériel, les modèles, les adresses internes et l'organisation du groupe. Désormais, avant connexion, seules la marque et l'authentification sont publiées ; le reste est servi à un utilisateur authentifié.
+- **Moyen — jetons d'autres applications acceptés** : l'audience OIDC n'était pas vérifiée. Un jeton émis pour Grafana, Langfuse, LibreChat ou le compte de service de l'annuaire ouvrait l'API. Désormais, seul le client émetteur `console` est accepté (« azp »), plus les clients déclarés dans `aegis.clients_api`.
+- **Moyen — essais de mot de passe** : la connexion locale ne freinait que chaque requête (essais parallèles possibles) et comparait sans temps constant. Désormais : 10 échecs en 15 minutes suspendent la connexion, comparaison en temps constant, longueur bornée.
+- **Moyen — documentation interactive publique** : `/api/docs` et le schéma OpenAPI étaient servis en production et chargeaient des scripts d'un CDN externe. Ils sont désormais réservés à la démonstration (ou `API_DOCS=1`).
+- **Moyen — chaîne d'approvisionnement** : les dépendances de SOVRA Core étaient en plages de versions. Elles sont désormais figées avec leurs empreintes (`requirements.lock`, installation `--require-hashes`, `make verrou-python`). Nouveau contrôle à chaque modification : installation stricte, pip-audit, npm audit (0 vulnérabilité connue à ce jour).
+- **Faible** :
+  - envois de documents lus en entier avant contrôle de taille (lecture bornée, 300 Mo par envoi) ;
+  - noms de police de la marque injectés sans contrôle dans les feuilles de style.
+- **Revu sans écart** :
+  - routes à identifiant : propriétaire, filiale et habilitation vérifiés ;
+  - requêtes SQL : identifiants internes ou validés, valeurs paramétrées ;
+  - aucun `eval`, `pickle` ni commande shell ;
+  - Markdown sans HTML brut, liens `javascript:` neutralisés ;
+  - connecteurs en lecture seule avec habilitation par opération ;
+  - `/metrics` refusé à travers le proxy.
+
+### Ce qui reste, en toute franchise
+- La recette Kubernetes réelle ne couvre pas le moteur d'inférence, Keycloak, Kafka, OpenBao, MLflow ni Docling, faute de place sur la machine de test. Ils sont validés par schéma et par la politique, mais restent à recetter sur le cluster de la banque.
+- `kubernetes.reseau.api_serveur` vaut `0.0.0.0/0` (ports 443 et 6443, pods CloudNativePG et Strimzi seulement) tant que la banque ne précise pas l'adresse de son API ; la politique le signale.
+- Images de base des Dockerfile (`python:3.12-slim`, `node:22-alpine`) désignées par étiquette.
+- `uvicorn --forwarded-allow-ips "*"` : l'adresse cliente n'est utilisée pour aucune décision de sécurité, mais elle peut être falsifiée dans les journaux. Restreindre aux adresses du proxy reste à faire.
+- L'audit n'est pas une preuve d'absence de faille : test d'intrusion indépendant conseillé avant la production.
+
 ## 3.27.3 — une seule instance de traitement, Presidio surveillé, recette après mise à jour fiable
 
 La 3.27.2 a été remplacée par celle-ci avant sa publication.

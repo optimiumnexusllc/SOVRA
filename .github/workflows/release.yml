@@ -61,6 +61,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.tag || github.sha }}" }
+      - name: Images épinglées par empreinte (images.lock, livré dans le paquet)
+        run: bash deploy/ci/epingler_images.sh versions.env images.lock && cat images.lock
       - name: Paquet
         run: make package
       - name: Notes de version (extraites du CHANGELOG)

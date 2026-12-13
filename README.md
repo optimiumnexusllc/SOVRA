@@ -9,8 +9,9 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 [![CI](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/ci.yml)
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
+[![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.27.3-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.28.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
@@ -224,7 +225,7 @@ sudo sovra marque appliquer        # serveur aux couleurs de la banque (restaure
 
 ## Sécurité
 
-TLS de bout en bout, SSO Keycloak (fédération Active Directory), coffre OpenBao (parts de descellement chiffrées pour chaque dépositaire, HSM PKCS#11 en option), masquage des données personnelles avant tout envoi au modèle, connecteurs en lecture seule, chiffrement par filiale, durcissement de la mémoire du serveur. Ce qui est vérifié automatiquement et ce qui reste à recetter chez la banque : [docs/securite.md](docs/securite.md). Signaler une vulnérabilité : [SECURITY.md](SECURITY.md).
+TLS de bout en bout, politique de sécurité du contenu stricte (aucune image ni script externe, même dans une réponse du modèle), SSO Keycloak (fédération Active Directory, jetons limités à la console), coffre OpenBao (parts de descellement chiffrées pour chaque dépositaire, HSM PKCS#11 en option), masquage des données personnelles avant tout envoi au modèle, connecteurs en lecture seule, chiffrement par filiale, durcissement de la mémoire du serveur. Ce qui est vérifié automatiquement et ce qui reste à recetter chez la banque : [docs/securite.md](docs/securite.md). Signaler une vulnérabilité : [SECURITY.md](SECURITY.md).
 
 ## Qualité
 
@@ -234,6 +235,8 @@ Chaque modification passe par GitHub Actions :
 |---|---|
 | **Intégration continue** | Contrôles statiques, près de 500 tests automatisés, rendu des configurations CPU / GPU, validation Docker Compose et Kubernetes (schémas officiels), image SOVRA Core, laboratoire réseau du noyau pour la fédération entre pays |
 | **Démarrage à la marque** | Menu GRUB réel dans une machine virtuelle et écran Plymouth réel, contrôlés sur la capture (couleur de la marque à l’écran), puis retour à l'état d'origine |
+| **Recette Kubernetes** | Cluster kind réel : cœur de la plateforme appliqué sans avertissement Pod Security « restricted », pod privilégié refusé, Internet injoignable depuis un pod, isolation entre espaces de noms, images déployées par empreinte |
+| **Dépendances** | Installation stricte par empreintes, vulnérabilités connues (pip-audit, npm audit) à chaque modification |
 | **Recette tout-en-un** | Sur une machine Ubuntu vierge : installation par l'amorçage vérifié, mise en service et procès-verbal, marque partout, captures, **mise à jour réelle** depuis git, contrôle d'intégrité du journal d'audit, **retour arrière réel** |
 | **Publication** | Paquet, empreintes SHA-256, attestation de provenance et image GHCR, créés automatiquement à chaque changement de version |
 
@@ -248,6 +251,7 @@ Chaque version du [journal des versions](CHANGELOG.md) indique ce qui a été te
 | [Exploitation](docs/exploitation.md) | Commande `sovra`, sauvegardes, mises à jour, industrialisation, développement |
 | [Marque blanche](docs/marque-blanche.md) | Habillage de la console, de la connexion et du serveur (accueil, shell, GRUB, démarrage) |
 | [Sécurité](docs/securite.md) | Mesures intégrées, vérifications, points à recetter |
+| [Kubernetes](docs/kubernetes.md) | Manifestes durcis (six modes de défaillance), réseau en confiance nulle, recette réelle |
 | [Journal des versions](CHANGELOG.md) | Toutes les évolutions, avec ce qui a été testé et ce qui reste à vérifier |
 
 ## Composants tiers
