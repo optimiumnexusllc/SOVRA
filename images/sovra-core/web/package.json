@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "test": "node scripts/test-contraste.ts"
   },
   "dependencies": {
     "lucide-react": "^1.82.0",

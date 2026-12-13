@@ -319,7 +319,7 @@ class DemoLLM:
                    f"| Durée | {fnum(r['duree_annees'])} ans |\n| **Mensualité (assurance incluse)** | "
                    f"**{eur(r['mensualite_totale'])}** |\n| Coût total du crédit | {eur(r['cout_total_credit'], 0)} |\n")
             if r.get("taux_endettement") is not None:
-                ok = "✅ conforme" if r["conforme_hcsf"] else "⚠️ au-delà du seuil"
+                ok = "✅ dans le seuil interne" if r["dans_le_seuil"] else "⚠️ au-delà du seuil interne"
                 txt += (f"| Taux d'endettement | {fnum(r['taux_endettement'])} % ({ok}, seuil {fnum(r['seuil_endettement'])} %) |\n"
                         f"| Reste à vivre | {eur(r['reste_a_vivre'], 0)} |\n")
             return txt

@@ -41,7 +41,7 @@ Pour imposer le niveau `restricted` à tout l'espace de noms (`kubernetes.securi
 ```yaml
 kubernetes:
   reseau:
-    api_serveur: 10.0.0.1/32          # adresse de l'API Kubernetes (CloudNativePG, Strimzi) ; défaut 0.0.0.0/0, à préciser
+    api_serveur: 10.0.0.1/32          # OBLIGATOIRE : adresse de l'API Kubernetes (CloudNativePG, Strimzi)
     namespaces_operateurs: [cnpg-system, keycloak-system, strimzi-system]
     namespace_supervision: monitoring
     sorties:

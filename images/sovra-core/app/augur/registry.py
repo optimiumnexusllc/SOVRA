@@ -189,7 +189,15 @@ class Registry:
             await self._tag(kind, previous, "statut", "retire")
         await self.refresh(kind)
         if self.meta[kind]["version_registre"] != str(version):
-            raise RegistryError(self.meta[kind]["erreur"] or "le modèle promu n'a pas pu être chargé")
+            erreur = self.meta[kind]["erreur"] or "le modèle promu n'a pas pu être chargé"
+            # retour à l'état d'avant : le modèle en production reste celui qui était validé
+            if previous and previous != str(version):
+                await self._req("POST", "/api/2.0/mlflow/registered-models/alias",
+                                json={"name": NOMS[kind], "alias": "champion", "version": str(previous)})
+                await self._tag(kind, previous, "statut", "production")
+            await self._tag(kind, version, "statut", "echec_chargement")
+            await self.refresh(kind)
+            raise RegistryError(erreur)
 
     async def reject(self, kind, version, par):
         await self._tag(kind, version, "statut", "rejete")

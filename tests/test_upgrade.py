@@ -164,3 +164,19 @@ def test_refused_packages(home, tmp_path):
     with pytest.raises(SystemExit, match="VERSION absent"):
         u.upgrade(empty)
     assert u.list_points() == []  # aucun point créé pour un paquet refusé
+
+
+def test_versions_comparees_sans_jamais_valoir_zero():
+    import pytest
+    vt = upgrade.version_tuple
+    assert vt("3.30.0") > vt("3.29.9") and vt("3.29") == vt("3.29.0")
+    assert vt("3.30.0-rc1") < vt("3.30.0") < vt("3.30.1")
+    with pytest.raises(ValueError):
+        vt("bidule")                      # illisible : refus, jamais (0,) qui désarmerait l'anti-retour
+
+
+def test_restauration_seules_les_erreurs_de_roles_sont_tolerees():
+    ok = 'psql:<stdin>:12: ERROR:  role "sovra" already exists\nNOTICE:  ...'
+    ko = ok + "\npsql:<stdin>:90: ERROR:  duplicate key value violates unique constraint \"core_audit_pkey\""
+    assert upgrade.erreurs_restauration(ok) == []
+    assert len(upgrade.erreurs_restauration(ko)) == 1

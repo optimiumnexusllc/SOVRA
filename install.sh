@@ -46,7 +46,8 @@ while [[ $# -gt 0 ]]; do
     --prefix) PREFIX="$2"; shift 2 ;;
     --config) CONFIG="$2"; shift 2 ;;
     --domain) DOMAIN="$2"; shift 2 ;;
-    --accelerator) ACCEL="$2"; shift 2 ;;
+    --accelerator) ACCEL="$2"; shift 2
+                   [[ "$ACCEL" =~ ^(auto|cpu|nvidia|amd)$ ]] || { echo "--accelerator : auto, cpu, nvidia ou amd (reçu : $ACCEL)" >&2; exit 2; } ;;
     --offline-bundle) BUNDLE="$(readlink -f "$2")"; shift 2 ;;
     --with-nvidia-toolkit) NV_TOOLKIT="yes"; shift ;;
     --no-nvidia-toolkit) NV_TOOLKIT="no"; shift ;;
@@ -71,7 +72,14 @@ if (( PLAN_ONLY )); then
   mkdir -p "$SRC/generated"
   bash "$SRC/lib/hwdetect.sh" > "$SRC/generated/hardware.json"
   SOVRA_HOME="$SRC" "$SRC/bin/sovra" hw
-  python3 "$SRC/lib/render.py" ${CONFIG:+--config "$CONFIG"}
+  # le plan simulé tient compte des options passées (accélérateur, domaine) : copie temporaire de la configuration
+  plan_cfg="${CONFIG:-$SRC/sovra.yaml}"
+  if [[ -n "$ACCEL" || -n "$DOMAIN" ]]; then
+    tmp_cfg="$(mktemp --suffix=.yaml)"; cp "$plan_cfg" "$tmp_cfg"; plan_cfg="$tmp_cfg"
+    [[ -n "$ACCEL"  ]] && sed -i -E "s|^(  accelerator: ).*|\1\"$ACCEL\"|" "$plan_cfg"
+    [[ -n "$DOMAIN" ]] && sed -i -E "s|^(  domain: ).*|\1\"$DOMAIN\"|" "$plan_cfg"
+  fi
+  python3 "$SRC/lib/render.py" --config "$plan_cfg"
   exit 0
 fi
 

@@ -267,6 +267,8 @@ def check_params(op, params):
             raise ConnectorError(f"paramètre {name} : {typ} attendu")
         if typ == "texte" and len(v) > 200:
             raise ConnectorError(f"paramètre {name} trop long")
+        if typ == "texte" and "${" in v:  # jamais une référence de secret dans une valeur fournie par l'appelant
+            raise ConnectorError(f"paramètre {name} : séquence « ${{ » refusée")
         clean[name] = v
     return clean
 

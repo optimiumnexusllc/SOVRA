@@ -5,7 +5,7 @@ name: Recette Kubernetes
 on:
   push:
     branches: [main, "essai/**"]
-    paths: [lib/k8s.py, lib/k8s_politique.py, lib/render.py, deploy/k8s/**, deploy/ci/k8s_reel.sh, versions.env,
+    paths: [VERSION, lib/k8s.py, lib/k8s_politique.py, lib/render.py, deploy/k8s/**, deploy/ci/k8s_reel.sh, versions.env,
             images/sovra-core/**, images/aegis-presidio/**, .github/workflows/k8s.yml]
   pull_request:
     paths: [lib/k8s.py, lib/k8s_politique.py, deploy/k8s/**, deploy/ci/k8s_reel.sh, .github/workflows/k8s.yml]
@@ -41,6 +41,6 @@ jobs:
           docker build -q -t "$IMG_AEGIS_PRESIDIO" --build-arg BASE_IMAGE="$IMG_PRESIDIO_ANALYZER" images/aegis-presidio
           kind load docker-image --name sovra "$IMG_SOVRA_CORE" "$IMG_AEGIS_PRESIDIO"
       - name: Images épinglées par empreinte (comme à la publication)
-        run: bash deploy/ci/epingler_images.sh versions.env images.lock && grep -c "@sha256:" images.lock
+        run: EPINGLAGE_TOLERANT=1 bash deploy/ci/epingler_images.sh versions.env images.lock && grep -c "@sha256:" images.lock
       - name: Recette
         run: bash deploy/ci/k8s_reel.sh

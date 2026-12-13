@@ -1,4 +1,5 @@
 """SOVRA Core — persistance (PostgreSQL en production, mémoire en démonstration)."""
+import base64
 import asyncio
 import json
 import math
@@ -94,6 +95,7 @@ ALTER TABLE core_approvals ADD COLUMN IF NOT EXISTS niveau_escalade INT DEFAULT 
 ALTER TABLE core_approvals ADD COLUMN IF NOT EXISTS montant_ref REAL;
 ALTER TABLE core_approvals ADD COLUMN IF NOT EXISTS regle TEXT;
 ALTER TABLE core_approvals ADD COLUMN IF NOT EXISTS signatures JSONB;
+ALTER TABLE core_approvals ADD COLUMN IF NOT EXISTS requested_by_id TEXT;
 CREATE TABLE IF NOT EXISTS core_approval_events (
   id SERIAL PRIMARY KEY, approval_id TEXT NOT NULL, type TEXT NOT NULL, auteur TEXT, contenu JSONB,
   created_at TIMESTAMPTZ DEFAULT now());
@@ -109,6 +111,7 @@ ALTER TABLE core_documents ADD COLUMN IF NOT EXISTS libere_par TEXT;
 ALTER TABLE core_documents ADD COLUMN IF NOT EXISTS retablissement_demande TEXT;
 ALTER TABLE core_connector_calls ADD COLUMN IF NOT EXISTS completude REAL;
 ALTER TABLE core_connector_calls ADD COLUMN IF NOT EXISTS cle TEXT;
+ALTER TABLE core_connector_calls ADD COLUMN IF NOT EXISTS filiale TEXT;
 CREATE INDEX IF NOT EXISTS core_calls_user ON core_connector_calls(utilisateur, created_at);
 CREATE INDEX IF NOT EXISTS core_calls_recent ON core_connector_calls(created_at);
 ALTER TABLE core_documents ADD COLUMN IF NOT EXISTS retabli_par TEXT;
@@ -136,6 +139,14 @@ CREATE TABLE IF NOT EXISTS core_feedback (
 """
 
 
+def _demandeur(a):
+    """Identifiant stable du demandeur (quatre yeux), relevé dans la requête en cours s'il n'est pas fourni."""
+    from . import groupe
+    if not a.get("requested_by_id") and a.get("requested_by") not in (None, "SOVRA"):
+        a["requested_by_id"] = groupe.IDENTITE.get()
+    return a
+
+
 def _fil(x):
     """Filiale d'un objet créé (groupe multi-filiales) : celle de la requête ou de la tâche en cours."""
     from . import groupe
@@ -155,7 +166,9 @@ def _mem_fil(x, filiale):
 
 
 # Contenus chiffrés PAR FILIALE (coffre.py) : ce qu'un administrateur de la base ne doit pas lire
-CHIFFRES = {"trace": ("utilisateur", "question", "reponse", "evenements"), "conversation": ("titre", "messages")}
+CHIFFRES = {"trace": ("utilisateur", "question", "reponse", "evenements"), "conversation": ("titre", "messages"),
+            # copies de la question et de la réponse (file d'examen des avis, lacunes documentaires) : même protection
+            "retour": ("question", "reponse", "commentaire"), "lacune": ("question", "requete")}
 
 
 def _sceller(kind, data):
@@ -167,6 +180,26 @@ def _sceller(kind, data):
         return data
     data = {**data, "filiale": data.get("filiale") or groupe.courante()}
     return COFFRE.sceller(data["filiale"], data, CHIFFRES[kind])
+
+
+def _sceller_texte(filiale, texte):
+    """Texte libre d'un utilisateur (question) : chiffré avec la clé de sa filiale quand elle en a une, comme la trace
+    correspondante — un administrateur de la base ne lit pas en clair ce que la trace protège."""
+    from . import groupe
+    from .coffre import COFFRE, PREFIXE
+    if not texte or not groupe.actif() or not COFFRE.actif(filiale):
+        return texte
+    return PREFIXE + base64.b64encode(COFFRE.chiffrer(filiale, texte.encode())).decode()
+
+
+def _ouvrir_texte(texte):
+    from .coffre import COFFRE, PREFIXE, CleAbsente, CoffreIndisponible
+    if not isinstance(texte, str) or not texte.startswith(PREFIXE):
+        return texte
+    try:
+        return COFFRE.dechiffrer(base64.b64decode(texte[len(PREFIXE):])).decode()
+    except (CleAbsente, CoffreIndisponible):
+        return "[illisible : clé de la filiale indisponible]"
 
 
 def _ouvrir(obj):
@@ -476,14 +509,16 @@ class MemStore:
     # Approbations
     async def create_approval(self, a):
         _fil(a)
+        _demandeur(a)
         a.setdefault("created_at", now_iso())
         a.setdefault("status", "en_attente")
         self.approvals[a["id"]] = a
         return a
 
-    async def list_approvals(self, status=None, filiale=None):
+    async def list_approvals(self, status=None, filiale=None, limit=None):
+        """Sans limite par défaut : l'escalade et les indicateurs doivent voir TOUTES les demandes en attente."""
         out = [a for a in self.approvals.values() if (not status or a["status"] == status) and _mem_fil(a, filiale)]
-        return sorted(out, key=lambda a: a["created_at"], reverse=True)
+        return sorted(out, key=lambda a: a["created_at"], reverse=True)[:limit]
 
     async def get_approval(self, aid):
         return self.approvals.get(aid)
@@ -560,14 +595,14 @@ class MemStore:
     async def log_interaction(self, it):
         _fil(it)
         it.setdefault("created_at", now_iso())
-        self.interactions.append(it)
+        self.interactions.append({**it, "question": _sceller_texte(it.get("filiale"), (it.get("question") or "")[:2000])})
 
     async def add_feedback(self, fb):
         fb.setdefault("created_at", now_iso())
         self.feedback.append(fb)
 
     async def log_connector_call(self, c):
-        self.calls.append({**c, "created_at": now_iso()})
+        self.calls.append(_fil({**c, "created_at": now_iso()}))
 
     async def add_alert(self, a):
         if any(x["source"] == a["source"] and x["reference"] == a["reference"] for x in self.alerts.values()):
@@ -579,6 +614,9 @@ class MemStore:
     async def update_alert(self, aid, **kw):
         self.alerts[aid].update(kw)
         return self.alerts[aid]
+
+    async def get_alert(self, aid):
+        return self.alerts.get(aid)
 
     async def list_alerts(self, statut=None, limit=200, filiale=None):
         out = [a for a in self.alerts.values() if (not statut or a["statut"] == statut) and _mem_fil(a, filiale)]
@@ -625,10 +663,12 @@ class MemStore:
     async def qualified_alerts(self, limit=5000):
         return [dict(a) for a in self.alerts.values() if a.get("qualification")][:limit]
 
-    async def audit_rows(self, kind, since, until):
+    async def audit_rows(self, kind, since, until, filiale=None):
         src = {"interactions": self.interactions, "decisions": list(self.approvals.values()),
                "connecteurs": self.calls, "alertes": list(self.alerts.values())}[kind]
-        return sorted((r for r in src if since <= r["created_at"][:10] <= until), key=lambda r: r["created_at"])
+        rows = sorted((r for r in src if since <= r["created_at"][:10] <= until and _mem_fil(r, filiale)),
+                      key=lambda r: r["created_at"])
+        return [{**r, "question": _ouvrir_texte(r.get("question"))} if kind == "interactions" else r for r in rows]
 
     async def create_eval_run(self, r):
         self.evals[r["id"]] = {**r, "created_at": now_iso()}
@@ -926,11 +966,12 @@ class PgStore:
 
     async def create_approval(self, a):
         _fil(a)
+        _demandeur(a)
         await self.pool.execute(
-            "INSERT INTO core_approvals(id,kind,title,summary,payload,risk,status,requested_by,assistant,filiale)"
-            " VALUES($1,$2,$3,$4,$5::jsonb,$6,'en_attente',$7,$8,$9)", a["id"], a["kind"], a["title"],
-            a.get("summary"), json.dumps(a.get("payload", {})), a.get("risk", "modere"),
-            a.get("requested_by"), a.get("assistant"), a.get("filiale"))
+            "INSERT INTO core_approvals(id,kind,title,summary,payload,risk,status,requested_by,assistant,filiale,"
+            "requested_by_id) VALUES($1,$2,$3,$4,$5::jsonb,$6,'en_attente',$7,$8,$9,$10)", a["id"], a["kind"],
+            a["title"], a.get("summary"), json.dumps(a.get("payload", {})), a.get("risk", "modere"),
+            a.get("requested_by"), a.get("assistant"), a.get("filiale"), a.get("requested_by_id"))
         return await self.get_approval(a["id"])
 
     async def put_object(self, kind, oid, data, owner=None):
@@ -972,11 +1013,12 @@ class PgStore:
                                     kind, datetime.fromisoformat(before_iso))
         return int(r.split()[-1])
 
-    async def list_approvals(self, status=None, filiale=None):
+    async def list_approvals(self, status=None, filiale=None, limit=None):
+        """Sans limite par défaut (LIMIT NULL) : l'escalade et les indicateurs voient TOUTES les demandes."""
         return [_row(r) for r in await self.pool.fetch(
             "SELECT * FROM core_approvals WHERE ($1::text IS NULL OR status=$1) "
-            "AND ($2::text IS NULL OR coalesce(filiale, $3)=$2) ORDER BY created_at DESC LIMIT 200",
-            status, filiale, _sql_fil())]
+            "AND ($2::text IS NULL OR coalesce(filiale, $3)=$2) ORDER BY created_at DESC LIMIT $4",
+            status, filiale, _sql_fil(), limit)]
 
     async def get_approval(self, aid):
         r = await self.pool.fetchrow("SELECT * FROM core_approvals WHERE id=$1", aid)
@@ -1063,7 +1105,8 @@ class PgStore:
         _fil(it)
         await self.pool.execute(
             "INSERT INTO core_interactions(id,user_id,assistant,question,latency_ms,sources,tools,status,filiale)"
-            " VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", it["id"], it["user_id"], it["assistant"], it["question"][:2000],
+            " VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", it["id"], it["user_id"], it["assistant"],
+            _sceller_texte(it.get("filiale"), (it.get("question") or "")[:2000]),
             it.get("latency_ms"), it.get("sources", 0), it.get("tools", 0), it.get("status", "ok"), it.get("filiale"))
 
     async def add_feedback(self, fb):
@@ -1083,6 +1126,10 @@ class PgStore:
     async def update_alert(self, aid, **kw):
         sets = ", ".join(f"{k}=${i + 2}" for i, k in enumerate(kw))
         return _alert(await self.pool.fetchrow(f"UPDATE core_alerts SET {sets} WHERE id=$1 RETURNING *", aid, *kw.values()))
+
+    async def get_alert(self, aid):
+        r = await self.pool.fetchrow("SELECT * FROM core_alerts WHERE id=$1", aid)
+        return _alert(r) if r else None
 
     async def list_alerts(self, statut=None, limit=200, filiale=None):
         return [_alert(r) for r in await self.pool.fetch(
@@ -1137,12 +1184,14 @@ class PgStore:
         return [_alert(r) for r in await self.pool.fetch(
             "SELECT * FROM core_alerts WHERE qualification IS NOT NULL ORDER BY created_at DESC LIMIT $1", limit)]
 
-    async def audit_rows(self, kind, since, until):
+    async def audit_rows(self, kind, since, until, filiale=None):
         table = {"interactions": "core_interactions", "decisions": "core_approvals",
                  "connecteurs": "core_connector_calls", "alertes": "core_alerts"}[kind]
-        rows = await self.pool.fetch(f"SELECT * FROM {table} WHERE created_at::date BETWEEN $1::text::date AND $2::text::date"
-                                     " ORDER BY created_at", since, until)
-        return [_alert(r) if kind == "alertes" else _row(r) for r in rows]
+        rows = await self.pool.fetch(
+            f"SELECT * FROM {table} WHERE created_at::date BETWEEN $1::text::date AND $2::text::date"
+            " AND ($3::text IS NULL OR coalesce(filiale,$4) = $3) ORDER BY created_at", since, until, filiale, _sql_fil())
+        out = [_alert(r) if kind == "alertes" else _row(r) for r in rows]
+        return [{**r, "question": _ouvrir_texte(r.get("question"))} if kind == "interactions" else r for r in out]
 
     async def put_vecteurs(self, lignes):
         await self.pool.executemany(
@@ -1194,10 +1243,11 @@ class PgStore:
         return rows
 
     async def log_connector_call(self, c):
+        c = _fil(dict(c))
         await self.pool.execute(
-            "INSERT INTO core_connector_calls(connecteur,operation,utilisateur,duree_ms,lignes,erreur,completude,cle)"
-            " VALUES($1,$2,$3,$4,$5,$6,$7,$8)", c["connecteur"], c["operation"], c.get("utilisateur"), c["duree_ms"],
-            c["lignes"], c.get("erreur"), c.get("completude"), c.get("cle"))
+            "INSERT INTO core_connector_calls(connecteur,operation,utilisateur,duree_ms,lignes,erreur,completude,cle,"
+            "filiale) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", c["connecteur"], c["operation"], c.get("utilisateur"),
+            c["duree_ms"], c["lignes"], c.get("erreur"), c.get("completude"), c.get("cle"), c.get("filiale"))
 
     async def connector_stats(self):
         rows = await self.pool.fetch("SELECT connecteur, duree_ms, erreur, completude, created_at FROM core_connector_calls"

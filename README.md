@@ -11,7 +11,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 [![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.29.0-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.30.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
@@ -168,7 +168,7 @@ Toute la plateforme et le serveur prennent le nom, les couleurs et les logos de 
 
 ```bash
 sudo ./bootstrap.sh --marque livraison/marque.yaml --domain ia.banque.local --yes # à l'installation
-sovra marque importer livraison/marque.yaml && sovra apply                     # ou plus tard
+sovra marque importer livraison/marque.yaml && sudo sovra apply                  # ou plus tard
 sudo sovra marque appliquer | restaurer                                        # serveur : accueil, shell, GRUB, Plymouth
 ```
 
@@ -210,10 +210,10 @@ Neuf couches activables une à une dans `sovra.yaml`, bâties exclusivement sur 
 
 ```bash
 sovra status | logs <service> | restart <service>
-sovra apply                        # applique sovra.yaml (idempotent)
+sudo sovra apply                   # applique sovra.yaml (idempotent)
 sudo sovra mise-en-service         # rejoue la mise en service, nouveau procès-verbal
 sovra test && sovra doctor         # tests de bout en bout, diagnostic
-sovra backup | restore <dossier>   # sauvegardes vérifiées par SHA-256
+sudo sovra backup | restore <dossier>  # sauvegardes vérifiées (échec signalé, jamais effacées)
 sudo sovra mise-a-jour             # mise à jour (point de retour, santé, retour auto, recette)
 sudo sovra rollback | points       # retour arrière, historique
 sovra codex ingest procedures/*.pdf --espace conformite
@@ -238,8 +238,8 @@ Chaque modification passe par GitHub Actions :
 | **Recette Kubernetes** | Cluster kind réel : cœur de la plateforme appliqué sans avertissement Pod Security « restricted », pod privilégié refusé, Internet injoignable depuis un pod, isolation entre espaces de noms, images déployées par empreinte |
 | **Accessibilité** | Console contrôlée sur l'image construite : axe-core (WCAG 2.2 AA) sur les 15 pages dans les deux thèmes, palette, dialogues, tiroir, réponse de l'assistant ; parcours clavier (lien d'évitement, focus au changement de page, focus piégé et rendu). Bloquant |
 | **Dépendances** | Installation stricte par empreintes, vulnérabilités connues (pip-audit, npm audit) à chaque modification |
-| **Recette tout-en-un** | Sur une machine Ubuntu vierge : installation par l'amorçage vérifié, mise en service et procès-verbal, marque partout, captures, **mise à jour réelle** depuis git, contrôle d'intégrité du journal d'audit, **retour arrière réel** |
-| **Publication** | Paquet, empreintes SHA-256, attestation de provenance et image GHCR, créés automatiquement à chaque changement de version |
+| **Recette tout-en-un** | Sur une machine Ubuntu vierge : installation par l'amorçage vérifié, mise en service et procès-verbal, marque partout, captures, **mise à jour réelle** depuis git, contrôle d'intégrité du journal d'audit, **retour arrière réel**, **sauvegarde puis restauration réelles** (la donnée postérieure disparaît, le journal reste intègre) |
+| **Publication** | Seulement si CI, recette tout-en-un et recette Kubernetes sont vertes sur le même commit ; paquet, empreintes SHA-256, attestation de provenance et image GHCR |
 
 Chaque version du [journal des versions](CHANGELOG.md) indique ce qui a été testé et ce qui reste à vérifier chez la banque.
 

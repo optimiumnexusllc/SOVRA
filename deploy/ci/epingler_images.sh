@@ -15,7 +15,8 @@ tmp="$(mktemp)"; n=0; echecs=0
 while IFS='=' read -r cle valeur; do
   [[ "$cle" =~ ^IMG_[A-Z0-9_]+$ && "$cle" != *_VERSION ]] || continue
   valeur="${valeur%%#*}"; valeur="$(echo "$valeur" | tr -d '[:space:]')"
-  [[ -n "$valeur" && "$valeur" != sovra/* && "$valeur" != *'${'* && "$valeur" != *@sha256:* ]] || continue
+  [[ -n "$valeur" && "$valeur" != sovra/* && "$valeur" != *@sha256:* ]] || continue
+  if [[ "$valeur" == *'${'* ]]; then echo "  ! non épinglable (variable) : $cle=$valeur" >&2; echecs=$((echecs + 1)); continue; fi
   if d="$(docker buildx imagetools inspect "$valeur" --format '{{json .Manifest}}' 2>/dev/null \
           | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')" && [[ "$d" == sha256:* ]]; then
     echo "$cle=$valeur@$d" >> "$tmp"; n=$((n + 1))
@@ -24,4 +25,6 @@ while IFS='=' read -r cle valeur; do
   fi
 done < "$src"
 mv "$tmp" "$out"
-echo "  ✔ $n image(s) épinglée(s) dans $out$( ((echecs)) && echo " · $echecs introuvable(s)")"
+echo "  ✔ $n image(s) épinglée(s) dans $out$( ((echecs)) && echo " · $echecs non épinglée(s)")"
+# une publication ne part jamais avec un verrou partiel (sauf EPINGLAGE_TOLERANT=1, recette Kubernetes)
+(( echecs == 0 )) || [[ "${EPINGLAGE_TOLERANT:-0}" == 1 ]] || { echo "  ✘ verrou incomplet : publication refusée" >&2; exit 1; }

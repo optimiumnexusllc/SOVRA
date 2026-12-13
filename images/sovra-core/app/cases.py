@@ -180,7 +180,9 @@ class Cases:
         """Décision quatre yeux sur une demande de clôture."""
         p = approval.get("payload") or {}
         case = await self.store.get_case(p.get("dossier_id"))
-        if not case or case["statut"] != "validation_cloture":
+        # la décision ne vaut que pour la demande de clôture EN COURS de ce dossier (jamais pour une demande créée
+        # ailleurs avec le même identifiant de dossier)
+        if not case or case["statut"] != "validation_cloture" or case.get("demande_id") != approval.get("id"):
             return
         if approval["status"] == "approuvee":
             await self._close(case, p["qualification"], p["motif"], approval.get("requested_by"), approval.get("decided_by"))

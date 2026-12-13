@@ -308,9 +308,14 @@ mettre_a_jour() {
   local paquet="$PAQUET_VERIFIE"
   if [[ -z "$paquet" ]]; then  # git ou copie locale : paquet construit comme « make package » (sans secrets ni .git)
     paquet="$TMP/sovra-$VERSION.tar.gz"
-    tar -C "$DEST" --exclude='./.git' --exclude='./generated' --exclude='./.env' --exclude='./connecteurs.secrets.env' \
-        --exclude='./dist' --exclude='node_modules' --exclude='./images/sovra-core/static' --exclude='__pycache__' \
-        --exclude='.pytest_cache' --exclude='*.key' --exclude='vault-init.json' --exclude='./data' \
+    local excl="$DEST/deploy/exclusions-paquet.txt"
+    if [[ ! -f "$excl" ]]; then  # version antérieure à 3.30 : même liste, écrite ici
+      excl="$TMP/exclusions-paquet.txt"
+      printf '%s\n' ./.git ./.github ./generated ./.env ./dist ./data ./recette ./captures \
+        ./images/sovra-core/static node_modules __pycache__ .pytest_cache '*.key' '*.pem' '*.p12' '*.secrets.env' \
+        vault-init.json > "$excl"
+    fi
+    tar -C "$DEST" --exclude-from="$excl" \
         --transform "s,^\.,sovra-$VERSION," -czf "$paquet" .
   fi
   local ignorees=()

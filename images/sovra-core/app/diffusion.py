@@ -83,7 +83,8 @@ async def remember(store, user):
         old = await store.get_object("annuaire", sub) or {}
         await store.put_object("annuaire", sub, {**{k: old[k] for k in ("source", "synchro_le") if k in old},
                                                  "nom": user.get("name"), "email": user.get("email"),
-                                                 "roles": user.get("roles") or [], "vu_le": now_iso()}, owner=sub)
+                                                 "roles": user.get("roles") or [], "vu_le": now_iso(),
+                                                 "perimetre": user.get("perimetre")}, owner=sub)
     except Exception:
         log.exception("annuaire")
 
@@ -101,6 +102,11 @@ async def set_prefs(store, sub, courriel, niveaux):
 
 
 # ── Mise en file ──────────────────────────────────────────────────────────────
+def _groupe_actif():
+    from . import groupe
+    return groupe.actif()
+
+
 async def enqueue(store, n):
     """Calcule les destinataires d'une notification et crée les envois (courriel, webhooks)."""
     cfg = config()
@@ -111,8 +117,12 @@ async def enqueue(store, n):
             # connu de Keycloak (synchronisé) ou connecté à la console au cours des 90 derniers jours
             if (p.get("source") != "keycloak" and (p.get("vu_le") or "") < since) or (n.get("exclure") and n["exclure"] == p.get("nom")):
                 continue
+            # par rôle : seulement dans la filiale de la notification (périmètre relevé à la dernière connexion ;
+            # inconnu tant que la personne ne s'est pas connectée : pas d'envoi par rôle)
+            meme_filiale = (not n.get("filiale") or not _groupe_actif()
+                            or n["filiale"] in (p.get("perimetre") or []))
             vise = (n.get("utilisateur") == p["id"] or (n.get("nom") and n["nom"] == p.get("nom"))
-                    or set(n.get("roles") or []) & set(p.get("roles") or []))
+                    or (meme_filiale and set(n.get("roles") or []) & set(p.get("roles") or [])))
             pr = await prefs(store, p["id"])
             if vise and pr["courriel"] and n["niveau"] in pr["niveaux"]:
                 await _add(store, n, "courriel", p["email"])

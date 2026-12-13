@@ -6,7 +6,12 @@ from pathlib import Path
 E = os.environ.get
 
 DEMO = E("SOVRA_DEMO", "0") == "1"
-VERSION = E("SOVRA_VERSION", "3.29.0")
+# La démonstration désactive l'authentification et les quatre yeux : elle ne démarre jamais sur une instance
+# branchée à une vraie base ou à un vrai annuaire (variable oubliée sur un serveur de production).
+if DEMO and (os.environ.get("DATABASE_URL") or os.environ.get("OIDC_ISSUER")) and E("SOVRA_DEMO_FORCE", "0") != "1":
+    raise SystemExit("SOVRA_DEMO=1 sur une instance configurée (DATABASE_URL / OIDC_ISSUER) : démarrage refusé — "
+                     "retirez SOVRA_DEMO (la démonstration n'a ni authentification ni quatre yeux)")
+VERSION = E("SOVRA_VERSION", "3.30.0")
 
 BRAND = E("SOVRA_BRAND", "SOVRA")
 ORG = E("SOVRA_ORG", "Banque Exemple")
@@ -77,6 +82,7 @@ OIDC_CLIENT_ID = E("OIDC_CLIENT_ID", "console")
 # compte de service de l'annuaire) sont refusés : un jeton dérobé ailleurs n'ouvre pas SOVRA Core.
 OIDC_CLIENTS = [c.strip() for c in (E("OIDC_CLIENTS", "") or OIDC_CLIENT_ID).split(",") if c.strip()]
 CORE_API_KEY = E("CORE_API_KEY", "")
+CORE_GATEWAY_KEY = E("CORE_GATEWAY_KEY", "")  # passerelle de conversation : droits d'utilisateur simple
 ADMIN_PASSWORD = E("SOVRA_ADMIN_PASSWORD", "")
 SESSION_SECRET = E("SESSION_SECRET", "change-me")
 

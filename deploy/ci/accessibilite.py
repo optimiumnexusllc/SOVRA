@@ -9,6 +9,8 @@ Deux volets, exécutés contre une console en mode démonstration :
 2. Comportements clavier qu'axe ne voit pas : lien d'évitement en premier arrêt de tabulation,
    focus déplacé sur le contenu au changement de page, focus piégé dans une boîte de dialogue,
    Échap qui la ferme et focus rendu au déclencheur.
+3. Politique de sécurité du contenu réelle (navigateur SANS contournement) : aucune violation sur les pages ni
+   sur une réponse de l'assistant.
 
 Sortie non nulle à la première violation : la garde bloque la CI.
 Usage : accessibilite.py URL_CONSOLE CHEMIN_AXE_MIN_JS [rapport.json]
@@ -31,6 +33,7 @@ REGLES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 
 violations: dict = defaultdict(lambda: {"impact": "", "aide": "", "pages": set(), "noeuds": 0, "exemples": []})
 echecs_clavier: list[str] = []
+violations_csp: list[str] = []
 
 
 async def axe(pg, nom: str) -> None:
@@ -135,8 +138,10 @@ async def main() -> int:
             await axe(pg, f"palette/{theme}")
             await pg.keyboard.press("Escape")
             await ouvrir(pg, "connecteurs")
-            carte = pg.locator("[aria-haspopup=dialog], [data-connecteur]").first
-            if await carte.count():
+            carte = pg.locator("[aria-haspopup=dialog]").first
+            if not await carte.count():  # l'état n'est jamais sauté en silence
+                echecs_clavier.append("tiroir de connecteur introuvable : état non contrôlé")
+            else:
                 await carte.click()
                 await pg.wait_for_timeout(500)
                 await axe(pg, f"tiroir-connecteur/{theme}")
@@ -146,21 +151,36 @@ async def main() -> int:
             await pg.wait_for_timeout(8000)
             await axe(pg, f"conversation/{theme}")
         await clavier(pg)
+        # 3. Politique de sécurité du contenu RÉELLE (sans contournement) : aucune violation sur aucune page,
+        #    y compris une réponse de l'assistant (images externes du Markdown bloquées sans erreur de CSP).
+        ctx2 = await nav.new_context(viewport={"width": 1400, "height": 900}, locale="fr-FR")
+        pg2 = await ctx2.new_page()
+        pg2.on("console", lambda m: violations_csp.append(f"{pg2.url} : {m.text[:200]}")
+               if "Content Security Policy" in m.text else None)
+        for route in PAGES:
+            await ouvrir(pg2, route)
+        await ouvrir(pg2, "assistant")
+        await pg2.get_by_text("Simule un prêt").first.click()
+        await pg2.wait_for_timeout(6000)
         await nav.close()
 
     sortie = {k: {**v, "pages": sorted(v["pages"])} for k, v in violations.items()}
     if RAPPORT:
-        json.dump({"violations": sortie, "clavier": echecs_clavier}, open(RAPPORT, "w"), ensure_ascii=False, indent=1)
+        json.dump({"violations": sortie, "clavier": echecs_clavier, "csp": violations_csp}, open(RAPPORT, "w"),
+                  ensure_ascii=False, indent=1)
     for k, v in sorted(sortie.items(), key=lambda x: -x[1]["noeuds"]):
         print(f"✗ {v['impact']:9} {k:30} {v['noeuds']:4} nœuds sur {len(v['pages'])} vue(s) — {v['aide']}")
         for ex in v["exemples"]:
             print(f"    {ex['page']}: {ex['cible']}\n      {ex['detail'].splitlines()[-1] if ex['detail'] else ''}")
     for m in echecs_clavier:
         print(f"✗ clavier : {m}")
-    if sortie or echecs_clavier:
+    for m in violations_csp:
+        print(f"✗ CSP : {m}")
+    if sortie or echecs_clavier or violations_csp:
         return 1
     print(f"✓ Accessibilité : 0 violation WCAG 2.2 AA (axe-core, {len(PAGES)} pages × 2 thèmes + états) "
           "et parcours clavier conforme.")
+    print(f"✓ Politique de sécurité du contenu : aucune violation sur {len(PAGES)} pages et une réponse de l'assistant.")
     return 0
 
 

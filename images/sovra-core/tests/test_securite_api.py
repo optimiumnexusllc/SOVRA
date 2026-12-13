@@ -20,14 +20,20 @@ def c():
         yield client
 
 
+def _frein(echecs):
+    """Compteur d'échecs PARTAGÉ (dans la base) : remis à l'état voulu pour le test."""
+    import asyncio
+    asyncio.run(main.S["store"].put_object(*main.FREIN, {"echecs": echecs}))
+
+
 @pytest.fixture
 def mode_local(monkeypatch):
     monkeypatch.setattr(settings, "AUTH_MODE", "local")
     monkeypatch.setattr(settings, "ADMIN_PASSWORD", "Motdepasse-tres-long-42")
     monkeypatch.setattr(settings, "SESSION_SECRET", "secret-de-session-de-test-0123456789")
-    main.ECHECS_CONNEXION.clear()
+    _frein([])
     yield
-    main.ECHECS_CONNEXION.clear()
+    _frein([])
 
 
 def test_entetes_de_securite_partout(c):
@@ -67,7 +73,7 @@ def test_frein_aux_essais_de_mot_de_passe(c, mode_local, monkeypatch):
         assert c.post("/api/login", json={"password": "mauvais"}).status_code == 401
     r = c.post("/api/login", json={"password": "Motdepasse-tres-long-42"})
     assert r.status_code == 429 and r.headers["retry-after"] == "900"  # même le bon mot de passe attend
-    main.ECHECS_CONNEXION[:] = [time.time() - 901] * 10  # fenêtre de 15 min écoulée
+    _frein([time.time() - 901] * 10)  # fenêtre de 15 min écoulée
     assert c.post("/api/login", json={"password": "Motdepasse-tres-long-42"}).status_code == 200
     assert c.post("/api/login", json={"password": "x" * 300}).status_code == 422  # longueur bornée
 
@@ -100,3 +106,47 @@ def test_envoi_de_documents_borne(c, monkeypatch):
     monkeypatch.setattr(main, "MAX_FICHIER", 10)
     r = c.post("/api/documents", files=[("files", ("gros.txt", b"y" * 11, "text/plain"))], data={"espace": "general"})
     assert r.status_code == 413
+
+
+def test_frein_commun_a_tous_les_processus(c, mode_local, monkeypatch):
+    """Le compteur vit dans la base : un AUTRE processus (même base) voit les échecs du premier."""
+    async def sans_pause(_):
+        return None
+    monkeypatch.setattr(main.asyncio, "sleep", sans_pause)
+    import asyncio
+    for _ in range(10):
+        assert c.post("/api/login", json={"password": "mauvais"}).status_code == 401
+    vus = asyncio.run(main._echecs_recents(time.time()))     # lecture directe, comme le ferait l'autre processus
+    assert len(vus) == 10
+
+
+def test_jeton_oidc_falsifie_expire_ou_d_un_autre_royaume_refuse(monkeypatch):
+    """Vérification réelle de la signature, de l'émetteur, de l'expiration et de l'algorithme (revue 3.30)."""
+    cle, autre_cle = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
+
+    class Jwks:
+        def get_signing_key_from_jwt(self, _):
+            return type("K", (), {"key": cle.public_key()})()
+    monkeypatch.setattr(auth, "_jwk_client", lambda: Jwks())
+    monkeypatch.setattr(settings, "OIDC_ISSUER", "https://auth.banque.local/realms/sovra")
+    monkeypatch.setattr(settings, "OIDC_CLIENTS", ["console"])
+    now = int(time.time())
+    base = {"iss": settings.OIDC_ISSUER, "azp": "console", "exp": now + 300, "iat": now, "sub": "uuid-1",
+            "preferred_username": "a.diallo", "name": "A. Diallo", "realm_access": {"roles": ["conformite"]}}
+    bon = auth._verify_oidc(jwt.encode(base, cle, algorithm="RS256"))
+    assert bon["id"] == "uuid-1" and bon["sub"] == "a.diallo"          # identifiant stable distinct du nom affiché
+    assert auth._verify_oidc(jwt.encode(base, autre_cle, algorithm="RS256")) is None            # autre clé
+    assert auth._verify_oidc(jwt.encode({**base, "iss": "https://auth.banque.local/realms/autre"}, cle,
+                                        algorithm="RS256")) is None                              # autre royaume
+    assert auth._verify_oidc(jwt.encode({**base, "exp": now - 10}, cle, algorithm="RS256")) is None  # expiré
+    assert auth._verify_oidc(jwt.encode(base, "secret-symetrique", algorithm="HS256")) is None  # HS256 refusé
+    assert auth._verify_oidc(jwt.encode(base, None, algorithm="none")) is None                  # alg=none refusé
+
+
+def test_envoi_refuse_ne_laisse_aucune_trace(c, monkeypatch):
+    monkeypatch.setattr(main, "MAX_FICHIER", 10)
+    monkeypatch.setattr(main, "MAX_ENVOI", 15)
+    avant = len(c.get("/api/jobs").json()["jobs"])
+    fichiers = [("files", (f"f{i}.txt", b"x" * 8, "text/plain")) for i in range(3)]   # 24 octets > 15
+    assert c.post("/api/documents", files=fichiers, data={"espace": "general"}).status_code == 413
+    assert len(c.get("/api/jobs").json()["jobs"]) == avant                             # aucune tâche orpheline

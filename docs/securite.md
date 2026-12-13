@@ -10,7 +10,14 @@
 - **Secrets** générés aléatoirement, stockés dans `.env` (0600) et `generated/secrets/` (0700). Ils ne sont jamais régénérés une fois créés.
 - **Aucune télémétrie** : elle est désactivée sur tous les composants qui en ont une.
 - **Actions engageantes** (virement, blocage, déclaration…) : jamais exécutées par l'IA ; validation humaine « quatre yeux » obligatoire, sans approbation automatique.
+  - Le demandeur et chaque signataire sont reconnus par leur **identifiant stable** (revendication `sub` du jeton), jamais par leur nom affiché, que l'utilisateur peut modifier.
+  - Un assistant ne peut proposer que des actions métier (blocage de carte, déclaration de soupçon, dérogation, geste commercial, mise à jour KYC) : jamais une demande système (mise en production d'un modèle, activation d'un outil, clôture de dossier).
+  - L'effet de bord d'une décision (mise en production d'un modèle) n'est exécuté qu'après la réservation de la signature : deux signataires simultanés ne peuvent pas le déclencher chacun.
+  - Besoin d'en connaître : une demande n'est visible que de son demandeur, de ses signataires possibles et du contrôle (conformité, administration).
 - **Connecteurs en lecture seule** vers les systèmes de la banque ; secrets jamais dans les fichiers YAML (`${env:NOM}`, fichier 0600 ou coffre OpenBao).
+  - REST : méthode `GET` seulement ; `POST` uniquement pour une opération de consultation déclarée `lecture_post: true` (validée à la mise en service, quatre yeux).
+  - SQL : `SELECT`/`WITH` seulement, sans `INTO` ni fonction à effet de bord (séquences, arrêt de session, paquets système).
+  - Une valeur fournie par un utilisateur ou un modèle n'est jamais développée en secret (`${env:…}` refusé) et ne change jamais de ressource (valeurs encodées dans le chemin, `..` refusé).
 - **Souveraineté réseau** : toutes les adresses sont internes ; une adresse externe n'est acceptée que par une surcharge validée.
 - **Groupes multi-filiales** : cloisonnement par filiale et par régulateur, chiffrement par filiale (clés dans le coffre, mode `transit` : aucune clé dans SOVRA Core), index de recherche brouillé, vecteurs tournés et texte chiffré en mémoire.
 - **Mémoire du serveur** : `sovra securite memoire [--appliquer]` mesure et ferme les accès de root à la mémoire (ptrace, kexec, BPF, vidages) et détecte les VM confidentielles.
@@ -20,7 +27,9 @@
   - encadrement par un autre site interdit, en-têtes `nosniff`, `no-referrer`, HSTS ;
   - avant connexion, seules la marque et le mode d'authentification sont publiés ;
   - seuls les jetons émis pour la console (et les clients déclarés dans `aegis.clients_api`) ouvrent l'API ;
-  - connexion locale freinée (10 échecs en 15 minutes) ;
+  - la passerelle de conversation (LibreChat via LiteLLM) a sa propre clé, aux droits d'un utilisateur simple : elle n'ouvre ni les assistants KYC, crédit et données, ni l'administration ; la clé de service (tous les rôles) reste réservée à la commande `sovra` sur le serveur et ne passe jamais sur la ligne de commande ;
+  - connexion locale freinée (10 échecs en 15 minutes, compteur commun à tous les processus et répliques) ;
+  - exports CSV protégés contre l'injection de formules ; questions et retours chiffrés avec la clé de leur filiale ;
   - documentation interactive de l'API désactivée en production.
 - **Dépendances** : celles de SOVRA Core sont figées avec leurs empreintes (`requirements.lock`, installation `--require-hashes`) ; vulnérabilités connues contrôlées à chaque modification (pip-audit, npm audit) ; images publiques épinglées par empreinte à la publication (`images.lock`).
 - **Kubernetes** : Pod Security Standards, réseau en confiance nulle (aucune sortie vers Internet), comptes de service dédiés sans jeton, ressources bornées, contrôle des six modes de défaillance : [kubernetes.md](kubernetes.md).
@@ -49,3 +58,12 @@ Voir [SECURITY.md](../SECURITY.md).
 6. Kubernetes : le moteur d'inférence, Keycloak, Kafka, OpenBao, MLflow et Docling sur le cluster retenu (`sovra k8s recette`), le CNI qui applique les NetworkPolicy, et l'adresse de l'API (`kubernetes.reseau.api_serveur`). Restent aussi à recetter le GPU AMD (ROCm) et le catalogue Iceberg.
 7. Groupes multi-filiales : `sovra groupe sonde --recette` sur le vrai réseau entre pays, `sovra groupe annuaire --ldap --diagnostic` et `--keycloak-verifier` sur l'annuaire de la banque.
 8. Le scellement du coffre par HSM (configuration générée et testée, non exécutée faute de HSM).
+
+**Limites connues** (revue de code 3.30, à traiter) :
+
+- **Sorties réseau sous Docker Compose** : le réseau des conteneurs n'est pas encore `internal` ; la souveraineté repose sur le pare-feu de la banque. Sous Kubernetes, le refus sortant par défaut est appliqué et recetté.
+- **Signature des paquets** : l'intégrité est vérifiée par SHA-256 et l'attestation de provenance GitHub, pas encore par une signature à clé épinglée sur le serveur (minisign/cosign).
+- **Images de base** (`FROM` des images construites par SOVRA) et actions GitHub épinglées par étiquette, pas encore par empreinte.
+- **Documentation interactive de l'API** (`API_DOCS=1`, désactivée par défaut) : chargée depuis un CDN externe.
+- **CDC Debezium (Oracle LogMiner)** : le connecteur écrit dans une table technique de la base source ; à valider par le DBA comme exception à la lecture seule.
+- **Instance de traitement unique** : la perte de connexion de l'instance élue n'est pas encore détectée par elle-même (deux instances pourraient sceller un court moment).

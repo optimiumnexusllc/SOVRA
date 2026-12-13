@@ -167,13 +167,22 @@ EXPORTS = {
 }
 
 
+def _neutre(v):
+    """Injection de formule (CSV ouvert dans un tableur) : un texte qui commence par = + - @ tabulation ou retour
+    chariot est préfixé d'une apostrophe, il reste du texte. Les nombres ne sont pas touchés."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
 def _cell(k, v):
     if k == "signatures" and isinstance(v, list):  # « rôles → signataire (décision, date) » pour chaque signature
-        return " | ".join(f"{' ou '.join(s.get('roles', []))} → {s.get('par') or 'en attente'}"
-                          + (f" ({s.get('decision')}, {str(s.get('le'))[:16]})" if s.get("par") else "") for s in v)
+        return _neutre(" | ".join(f"{' ou '.join(s.get('roles', []))} → {s.get('par') or 'en attente'}"
+                                  + (f" ({s.get('decision')}, {str(s.get('le'))[:16]})" if s.get("par") else "")
+                                  for s in v))
     if isinstance(v, list):
-        return ", ".join(str(x) for x in v)
-    return v
+        return _neutre(", ".join(str(x) for x in v))
+    return _neutre(v)
 
 
 def to_csv(kind, rows):

@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 GEN = ROOT / "generated"
 OUT = GEN / "k8s"
 SECRET_KEYS = ["POSTGRES_PASSWORD", "LITELLM_MASTER_KEY", "LITELLM_SALT_KEY", "LITELLM_KEY_CORE", "QDRANT_API_KEY",
-               "CORE_API_KEY", "CORE_SESSION_SECRET", "SOVRA_ADMIN_PASSWORD", "KEYCLOAK_ADMIN_PASSWORD",
+               "CORE_API_KEY", "CORE_GATEWAY_KEY", "CORE_SESSION_SECRET", "SOVRA_ADMIN_PASSWORD", "KEYCLOAK_ADMIN_PASSWORD",
                "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "AUDIT_SIGNING_KEY",
                "S3_ACCESS_KEY", "S3_SECRET_KEY", "OIDC_ANNUAIRE_SECRET", "VALKEY_PASSWORD"]
 
@@ -301,7 +301,7 @@ def reseau(ns, k):
     out.append(np("entree-operateurs-supervision", {"podSelector": {}, "policyTypes": ["Ingress"],
                                                     "ingress": [{"from": [nsel(n) for n in admins]}]}))
     # pods pilotés par un opérateur qui parlent à l'API Kubernetes (gestionnaire d'instance CloudNativePG, Strimzi)
-    api = r.get("api_serveur", "0.0.0.0/0")
+    api = r.get("api_serveur") or "0.0.0.0/0"  # « sovra k8s » refuse l'absence ; validation hors ligne seulement
     for nom, cle in (("api-cloudnativepg", "cnpg.io/cluster"), ("api-strimzi", "strimzi.io/cluster")):
         out.append(np(nom, {"podSelector": {"matchExpressions": [{"key": cle, "operator": "Exists"}]},
                             "policyTypes": ["Egress"],
@@ -422,7 +422,7 @@ def build(cfg, env):
                     args=["--config", "/app/config.yaml", "--port", "4000"], probe_path="/health/liveliness",
                     demarrage=30, arret=True,
                     env=[{"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "DATABASE_URL_LITELLM"}}},
-                         *secret_env("LITELLM_MASTER_KEY", "LITELLM_SALT_KEY", "CORE_API_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"),
+                         *secret_env("LITELLM_MASTER_KEY", "LITELLM_SALT_KEY", "CORE_GATEWAY_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"),
                          *env_list({"STORE_MODEL_IN_DB": "False", "LITELLM_TELEMETRY": "False",
                                     "LANGFUSE_HOST": "http://prism-langfuse:3000",
                                     "PRESIDIO_ANALYZER_API_BASE": "http://aegis-presidio-analyzer:3000",
@@ -478,7 +478,7 @@ def build(cfg, env):
     common_env = [
         {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "DATABASE_URL_CORE"}}},
         {"name": "LLM_API_KEY", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "LITELLM_KEY_CORE"}}},
-        *secret_env("QDRANT_API_KEY", "CORE_API_KEY", "CORE_SESSION_SECRET", "SOVRA_ADMIN_PASSWORD", "AUDIT_SIGNING_KEY",
+        *secret_env("QDRANT_API_KEY", "CORE_API_KEY", "CORE_GATEWAY_KEY", "CORE_SESSION_SECRET", "SOVRA_ADMIN_PASSWORD", "AUDIT_SIGNING_KEY",
                     "S3_ACCESS_KEY", "S3_SECRET_KEY"),
         {"name": "ANNUAIRE_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets",
                                                                           "key": "OIDC_ANNUAIRE_SECRET", "optional": True}}},
@@ -490,8 +490,10 @@ def build(cfg, env):
                    "QDRANT_REPLICATION": str(q.get("replication", 2)), "PROMETHEUS_URL": k.get("prometheus_url", "http://prism-prometheus:9090"),
                    "PLATFORM_FILE": "/config/platform.json", "CONNECTORS_FILE": "/config/connecteurs.yaml",
                    "VAULT_ADDR": "http://aegis-vault:8200", "KAFKA_BOOTSTRAP": "ledger-kafka-bootstrap:9092",
+                   # comme Docker Compose : registre MLflow si la couche AUGUR est active dans le plan (SOVRA_LAYERS)
                    "AUGUR_REGISTRY_URL": (cfg.get("augur") or {}).get("registre") or (
-                       "http://augur-mlflow:5000" if (k.get("augur") or {}).get("actif", True) else ""),
+                       "http://augur-mlflow:5000" if "augur" in env.get("SOVRA_LAYERS", "").split(",")
+                       and (k.get("augur") or {}).get("actif", True) else ""),
                    "AUGUR_REFRESH_S": str((cfg.get("augur") or {}).get("rechargement_s", 300)),
                    "AUDIT_TRUSTED_KEYS": env.get("AUDIT_TRUSTED_KEYS", ""),
                    "CONVERSATIONS_RETENTION_DAYS": env.get("CONVERSATIONS_RETENTION_DAYS", "90"),
@@ -503,7 +505,10 @@ def build(cfg, env):
                    "S3_ENDPOINT": env.get("S3_ENDPOINT", ""), "S3_BUCKET": env.get("S3_BUCKET", "codex"),
                    "S3_REGION": env.get("S3_REGION", "us-east-1"),
                    "INJECTION_JUDGE": env.get("INJECTION_JUDGE", "tous"), "VERIFY_JUDGE": env.get("VERIFY_JUDGE", "citations"),
-                   "CORTEX_CONCURRENCE": env.get("CORTEX_CONCURRENCE", "32"),
+                   "CORTEX_CONCURRENCE": env.get("CORTEX_CONCURRENCE", "8"),  # même défaut que Compose
+                   # mêmes réglages que Docker Compose (compose/core.yml) : jusqu'en 3.29, ignorés sous Kubernetes
+                   "TZ": env.get("SOVRA_TZ", "UTC"), "RAG_MULTIQUERY": env.get("CORE_RAG_MULTIQUERY", "1"),
+                   "CORTEX_RERANK": env.get("CORTEX_RERANK", "1"), "CODEX_DOCLING": env.get("CODEX_DOCLING", "1"),
                    "SOBRIETE_CACHE": env.get("SOBRIETE_CACHE", ""),
                    "CLES_SOURCE": env.get("CLES_SOURCE", "fichiers"), "CLES_EXIGEES": env.get("CLES_EXIGEES", "0"),
                    # mode transit : chaque nœud de la grappe OpenBao est une adresse de bascule
@@ -755,6 +760,12 @@ def main():
     if not (ROOT / ".env").exists() or not (GEN / "cortex/litellm.yaml").exists():
         sys.exit("Lancez d'abord « sovra plan » (génère .env et la configuration des services).")
     cfg = yaml.safe_load((ROOT / "sovra.yaml").read_text())
+    api = (((cfg.get("kubernetes") or {}).get("reseau") or {}).get("api_serveur"))
+    if not api and "--valider" not in sys.argv and os.environ.get("SOVRA_K8S_API_FACULTATIVE") != "1":
+        # sans cette adresse, les pods CloudNativePG et Strimzi recevraient une sortie vers 0.0.0.0/0 (Internet)
+        sys.exit("  ✘ kubernetes.reseau.api_serveur requis dans sovra.yaml : adresse de l'API Kubernetes, par ex.\n"
+                 "    kubectl get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}'  → 10.0.0.1/32\n"
+                 "    (« 0.0.0.0/0 » explicite pour l'ouvrir à tout le réseau, déconseillé)")
     env = load_env(ROOT / ".env")
     verrou = ROOT / "images.lock"
     if verrou.exists():  # images épinglées par empreinte (produit à la publication) : déploiements reproductibles

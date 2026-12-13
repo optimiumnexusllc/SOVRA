@@ -2,6 +2,100 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.30.0 — Revue de code par six relecteurs : sécurité, quatre yeux, sauvegardes, preuves
+
+Six relectures indépendantes du code (correction, sécurité, architecture, interfaces, politique du projet, preuves de tests) : 81 constats. Chacun a été relu dans le code avant correction. Les défauts du serveur et de l'outillage Python ont chacun un test de non-régression (`test_revue_330.py`, `test_routes_authentification.py`, nouveaux cas dans `test_pgstore.py`, `test_securite_api.py`, `test_upgrade.py`). `sovra backup` et `sovra restore` sont testés avec un double de Docker (panne de PostgreSQL, rétention, plateforme non relancée : `test_sauvegarde.py`) et, réellement, par la recette tout-en-un (sauvegarde, donnée ajoutée, restauration : la donnée postérieure disparaît, le journal reste intègre). `vault unseal` avec dépositaires n'a pas de test d'exécution : à vérifier chez la banque.
+
+### Critique et élevé — corrigés
+- **Passerelle de conversation à droits complets (critique).** LiteLLM appelait SOVRA Core avec la clé de service, qui porte tous les rôles. Tout utilisateur de LibreChat pouvait donc lancer les assistants KYC, crédit et données (requêtes SQL sur colonnes sensibles, connecteurs SWIFT et LCB-FT).
+  - Nouvelle clé `CORE_GATEWAY_KEY`, propre à la passerelle, aux droits d'un utilisateur simple, au siège seulement.
+  - La passerelle n'expose plus que les assistants ouverts à tous ; la clé de service reste réservée à la commande `sovra` sur le serveur.
+  - Le champ `user` d'une requête ne remplace plus l'identité (contournement du quota anti-aspiration) ; pour la passerelle, il sépare seulement les quotas et les traces (`conversation:<id>`).
+- **Secrets du serveur extractibles par un paramètre de connecteur.** Une valeur `${env:AUDIT_SIGNING_KEY}` passée en paramètre était développée puis envoyée au système distant. Les secrets sont désormais résolus dans le modèle de requête AVANT d'y placer les valeurs, et `${` est refusé dans un paramètre.
+- **Quatre yeux contournables par changement de nom.** Le demandeur et les signataires étaient comparés sur le nom affiché, modifiable par l'utilisateur dans Keycloak. La comparaison porte désormais sur l'identifiant stable (`sub` OIDC). Les demandes antérieures, sans identifiant, restent comparées sur le nom. Deux homonymes ne se bloquent plus.
+- **Demandes système créées par un assistant.** `proposer_action` acceptait n'importe quel type, dont `promotion_modele`, qui contournait les contrôles de mise en production d'un modèle. Seuls les six types métier sont acceptés. La clôture d'un dossier vérifie aussi que la décision porte sur SA demande.
+- **Effet de bord avant réservation de la signature.** Deux signataires simultanés pouvaient chacun mettre un modèle en production. La signature est maintenant réservée d'abord (écriture conditionnelle), puis l'effet est exécuté, puis annulé avec la signature s'il échoue. Une mise en production dont le modèle ne se charge pas rétablit le modèle précédent.
+- **Exports et journaux non cloisonnés par filiale.** Étaient concernés l'export de conformité (questions, décisions, alertes), le journal d'audit détaillé, la file des avis négatifs et les lacunes documentaires : tous sont désormais filtrés par filiale. Les questions et les avis sont aussi chiffrés avec la clé de leur filiale : ils étaient en clair dans la table des interactions alors que la trace correspondante était chiffrée.
+- **Sauvegarde en échec présentée comme réussie.** `sovra backup` sortait en 0 même si PostgreSQL échouait, puis supprimait les anciennes sauvegardes.
+  - Chaque élément est maintenant contrôlé ; en cas d'échec : code 1, marqueur `INCOMPLETE`, pas de `SHA256SUMS`, aucune ancienne sauvegarde supprimée.
+  - Qdrant est sauvegardé collection par collection et restauré automatiquement.
+- **Restauration incomplète annoncée réussie.** `sovra restore` et `sovra rollback --avec-donnees` rejouaient le vidage sur la base en place : les erreurs étaient ignorées et les données postérieures restaient.
+  - Les bases sont maintenant supprimées puis recréées. Toute erreur autre que « rôle déjà existant » fait échouer l'opération, et la plateforme n'est pas relancée.
+- **`sovra vault unseal` inutilisable avec des dépositaires.** Les parts chiffrées étaient envoyées telles quelles au coffre. Chaque dépositaire saisit maintenant sa part déchiffrée, sans écho à l'écran.
+- **Paquet hors ligne avec secrets.** `sovra bundle` emportait `connecteurs.secrets.env`, les clés et le journal. Une liste d'exclusions unique (`deploy/exclusions-paquet.txt`) sert désormais à `make package`, `sovra bundle` et l'amorçage.
+- **Rotation de clé de filiale.** Après une rotation, les documents déjà indexés devenaient introuvables. La clé d'index et la rotation des vecteurs dérivent maintenant de la première clé, jamais tournée.
+  - Une rotation faite AVANT 3.30 demande une réindexation des documents de la filiale.
+- **Sceaux de filiale lus comme « illisibles ».** En mode groupe, la vérification du journal signalait une anomalie à chaque sceau de filiale de la copie externe, et une alerte partait chaque heure. Ces sceaux sont maintenant relus dans leur format et leur signature est vérifiée.
+- **Demandes au-delà de 200 jamais escaladées.** PostgreSQL limitait en silence la liste à 200 demandes, ce que le stockage de démonstration ne faisait pas. Plus de limite cachée ; l'historique affiché est limité explicitement à 500.
+
+### Moyen — corrigés
+- **Besoin d'en connaître** : une déclaration de soupçon n'est plus visible de tout le personnel de la filiale, seulement de son demandeur, de ses signataires possibles et du contrôle.
+- **Notifications** cloisonnées par filiale, dans la console comme par courriel. Les escalades sont journalisées dans la sous-chaîne d'audit de la filiale de la demande.
+- **Connecteurs en lecture seule** :
+  - REST : seulement `GET`, ou `POST` déclaré `lecture_post: true` (M-Pesa, Vneuron) ;
+  - SQL : `INTO`, séquences et fonctions système refusés ;
+  - chemins : valeurs encodées et `..` refusé.
+- **Évaluations** : les réponses produites avec tous les rôles ne sont plus montrées qu'à l'administration et à la conformité.
+- **Simulateur de prêt** :
+  - bornes de saisie (une durée de 10⁸ ans bloquait un processus) ;
+  - la norme française HCSF n'est plus présentée comme verdict : « seuils internes » paramétrables.
+- **Frein à la connexion locale** : le compteur était propre à chaque processus. Il est désormais commun à tous les processus et répliques (stocké dans la base).
+- **Mode démonstration** : il refuse de démarrer sur une instance configurée (`DATABASE_URL` ou `OIDC_ISSUER`), car il désactive l'authentification.
+- **Désactivation d'un outil MCP** : une validation en cours ne la défait plus.
+- **Divers serveur** :
+  - entrée de quota nettoyée à l'abandon d'une demande ;
+  - alerte retrouvée par identifiant (au-delà de 5 000 alertes, elle devenait introuvable) ;
+  - motif minimal lu dans la matrice de la filiale ;
+  - envoi de documents refusé : plus aucune tâche orpheline.
+- **Kubernetes** :
+  - `sovra k8s` exige l'adresse de l'API (`kubernetes.reseau.api_serveur`) au lieu d'ouvrir `0.0.0.0/0` aux pods des opérateurs ;
+  - réglages de SOVRA Core alignés sur Docker Compose (fuseau horaire, multi-requêtes, reclassement, Docling, registre).
+- **Images** : `images.lock` sert aussi sous Docker Compose. La publication échoue si une image n'est pas épinglée.
+- **Jeton Hugging Face** : lu dans `connecteurs.secrets.env`. Une valeur en clair dans `sovra.yaml` est refusée.
+- **Ligne de commande** :
+  - les commandes `codex ingest`, `connectors test`, `recette` et `importer`, ainsi que `eval`, sortent en erreur quand l'API échoue ;
+  - `codex ask --collection` fonctionne ;
+  - un accélérateur inconnu (`--accelerator gpu`) est refusé au lieu de basculer sur le processeur ;
+  - `--plan-only` tient compte de `--accelerator` et `--domain` ;
+  - aide complétée ; `rollback --avec-donnees --oui` sans terminal ;
+  - messages d'erreur lisibles (configuration non générée, `db ensure`) ;
+  - jeton jamais visible dans la liste des processus ;
+  - `dynamic.yml` (empreinte du mot de passe) en 0600.
+- **Console** :
+  - les GPU AMD ne s'affichent plus « CPU » ;
+  - libellés des 16 types de demande servis par le serveur (6 manquaient) ;
+  - connecteur inconnu : 404 au lieu de 422.
+- **Exports CSV** protégés contre l'injection de formules.
+- **Packs réglementaires** : la mention « ce n'est pas un avis juridique » est imposée sur tout pack affiché.
+
+### Preuves renforcées
+- **Publication** : seulement si CI, recette tout-en-un et recette Kubernetes sont vertes sur le même commit. L'amorçage des notes de version pointe l'étiquette publiée, plus `main`.
+- **Recette Kubernetes** : chaque preuve « injoignable » exige un témoin positif depuis la même sonde, et un conteneur pouvant tourner en root fait échouer la recette (avant : simple affichage). L'opérateur CloudNativePG non prêt compte comme un échec.
+- **CI** :
+  - PostgreSQL est installé et exigé : les tests du stockage de production échouent au lieu d'être sautés ;
+  - la validation Compose échoue dès le premier plan invalide (avant : seul le dernier comptait).
+- **Garde navigateur** : la politique de sécurité du contenu est contrôlée sans contournement, sur les 15 pages et sur une réponse de l'assistant ; un état d'interface introuvable compte comme un échec.
+- **Nouveaux tests** :
+  - authentification de toutes les routes de l'API (161 routes : 401 sans jeton) ;
+  - jetons OIDC falsifiés, expirés, d'un autre royaume, `HS256` et `none` refusés ;
+  - stockage mémoire et PostgreSQL comparés sur les mêmes cas ;
+  - lisibilité de 11 couleurs de marque (`npm test`) ;
+  - cohérence du numéro de version partout.
+
+### Vérifié
+- Lint complet ; 138 tests de l'outillage ; 414 tests de SOVRA Core (2 sautés), y compris sur un vrai PostgreSQL 16.
+- Garde navigateur : 0 violation WCAG 2.2 AA, parcours clavier conforme, aucune violation de la politique de sécurité du contenu.
+- `tsc`, construction de la console, test de contraste de marque.
+
+### Reste à traiter (documenté dans docs/securite.md)
+- Réseau Docker Compose non `internal`.
+- Signature des paquets à clé épinglée.
+- Images de base et actions GitHub épinglées par empreinte.
+- Documentation interactive de l'API via un CDN.
+- Écriture technique de Debezium sur Oracle.
+- Détection, par l'instance de traitement élue, de la perte de sa connexion.
+- Fenêtre d'arrêt brutal entre la dernière signature et l'enregistrement de la décision.
+
 ## 3.29.0 — Console accessible (WCAG 2.2 AA), contrôlée à chaque modification
 
 ### Audit de départ (console 3.28.0)

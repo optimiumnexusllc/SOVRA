@@ -25,6 +25,7 @@ modes:
       filtrage:
         capacite: lcbft.filtrage
         parametres: [{nom: nom, obligatoire: true}]
+        lecture_post: true     # filtrage d'un nom : consultation, aucune écriture
         requete_http: {methode: POST, chemin: A_RENSEIGNER, corps_json: {A_RENSEIGNER: "{nom}"}}
         reponse: {racine: A_RENSEIGNER}
         correspondance: {nom: A_RENSEIGNER, liste: A_RENSEIGNER, score: A_RENSEIGNER, reference: A_RENSEIGNER}

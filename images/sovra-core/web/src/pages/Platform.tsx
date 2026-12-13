@@ -20,7 +20,8 @@ export default function Platform() {
         <Card className="p-5 rise">
           <div className="label mb-4 flex items-center gap-2"><Cpu size={13} /> Matériel détecté</div>
           <dl className="space-y-3 text-sm">
-            {[['Accélérateur', config.plan.accelerator === 'nvidia' ? `${config.plan.gpu_count} GPU NVIDIA` : 'CPU'],
+            {[['Accélérateur', ['nvidia', 'amd'].includes(config.plan.accelerator)
+              ? `${config.plan.gpu_count} GPU ${config.plan.accelerator === 'amd' ? 'AMD (ROCm)' : 'NVIDIA'}` : 'CPU'],
               ['GPU', hw.gpu_names || '—'], ['VRAM totale', hw.vram_total_gb ? `${num(hw.vram_total_gb)} Go` : '—'],
               ['CPU', hw.cpu_model || '—'], ['Cœurs', hw.cpu_cores ?? '—'], ['Mémoire', hw.ram_gb ? `${num(hw.ram_gb)} Go` : '—']].map(([k, v]) => (
               <div key={k as string} className="flex justify-between gap-3"><dt className="text-muted">{k}</dt><dd className="text-right font-medium">{v}</dd></div>

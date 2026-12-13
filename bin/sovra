@@ -27,7 +27,7 @@ ${C_GOLD}Cycle de vie${C_0}
   mise-a-jour [--version X.Y.Z | --source git [--ref R]]  Télécharge (SHA-256) ou clone, met à jour, recette + PV
   mise-a-jour --verifier | --programmer quotidien|hebdomadaire|aucun [--appliquer-auto]
   upgrade <paquet.tar.gz> Mise à jour : point de restauration, contrôle de santé, retour arrière automatique
-  rollback [point] [--avec-donnees]  Revient à la version d'avant (code, configuration, images ; base en option)
+  rollback [point] [--avec-donnees [--oui]]  Revient à la version d'avant (code, configuration, images ; base en option)
   points                  Points de restauration et historique des mises à jour
 
 ${C_GOLD}Matériel & configuration${C_0}
@@ -41,6 +41,7 @@ ${C_GOLD}Matériel & configuration${C_0}
 ${C_GOLD}Opérations métier${C_0}
   demo [port]                                            Console de démonstration autonome (sans GPU)
   codex ingest <fichier…> [--espace e]                   Ingestion documentaire (lot possible)
+  codex jobs                                             Suivi des ingestions
   codex ask "<question>" [--collection c]                Question sourcée
   atrium create-user <email> <nom>                       Compte local (si SSO désactivé)
   securite memoire [--appliquer]                         Qui peut lire la mémoire de SOVRA Core et d'OpenBao ? (et fermeture)
@@ -75,6 +76,7 @@ ${C_GOLD}Industrialisation${C_0}
   sobriete simuler 16 32  Plan de sobriété pour d'autres tailles de RAM (aide à l'achat de matériel)
   groupe annuaire [login] Recette du rattachement des collaborateurs aux filiales (lecture seule de Keycloak)
   groupe cle-federation F Clé partagée avec l'instance nationale d'une filiale (résidence des données)
+  groupe sonde            Sonde de la fédération entre instances (lecture seule)
   pack modele <zone> …    Modèle de pack réglementaire pour une zone hors UMOA/CEMAC (socle GAFI, textes à confirmer)
   k8s                     Manifestes Kubernetes haute disponibilité (generated/k8s/)
   k8s upgrade <paquet>    Mise à jour sur Kubernetes : point de restauration, rollout, santé, retour automatique
@@ -83,10 +85,12 @@ ${C_GOLD}Industrialisation${C_0}
   eval                    Banc d'évaluation des assistants (score par cas)
   bundle <fichier.tar>    Paquet hors-ligne (air-gap) : code + images [+ --with-models]
   load <fichier.tar>      Charge un paquet hors-ligne sur la machine cible
-  mise-en-service [--depositaires D]  Coffre, secrets, annuaire, durcissement, sauvegardes, recette + procès-verbal
-  marque plan|generer|apercu|appliquer|restaurer|etat   Marque blanche : console, connexion, GRUB, démarrage, accueil, shell
-  backup [répertoire]     Sauvegarde (PostgreSQL, Mongo, Qdrant, coffre, config)
-  restore <répertoire>    Restaure une sauvegarde (PostgreSQL, Qdrant, coffre, config)
+  mise-en-service [--depositaires D] [--etapes e1,e2] [--sans-<étape>]  Coffre, secrets, annuaire, durcissement,
+                          sauvegardes, recette + procès-verbal (étapes choisies ou exclues)
+  marque importer <marque.yaml> | plan|generer|apercu|appliquer|restaurer|etat   Marque blanche : console, connexion,
+                          GRUB, démarrage, accueil, shell
+  backup [répertoire]     Sauvegarde (PostgreSQL, Mongo, Qdrant, coffre, S3, config) ; échec = code 1, rien d'effacé
+  restore <répertoire> [--oui]  Restaure une sauvegarde complète (bases recréées ; échec = plateforme non relancée)
   uninstall [--purge]     Désinstalle (--purge : supprime aussi les données)
   version
 EOF
@@ -423,8 +427,11 @@ cmd_codex() {
       (( ${#files[@]} )) || die "Usage : sovra codex ingest <fichier…> [--espace e]"
       local args=()
       for f in "${files[@]}"; do [[ -f "$f" ]] || die "Fichier introuvable : $f"; args+=(-F "files=@$f"); done
-      CURL_TIMEOUT=300 https_local "$d" -H "Authorization: Bearer $key" "${args[@]}" -F "espace=$esp" \
-        "$(url "$d" /api/documents)"; echo
+      local res code
+      res="$(CURL_TIMEOUT=300 https_local "$d" -H "Authorization: Bearer $key" "${args[@]}" -F "espace=$esp" \
+        -w '\n%{http_code}' "$(url "$d" /api/documents)")" || die "SOVRA Core injoignable"
+      code="${res##*$'\n'}"; echo "${res%$'\n'*}"
+      [[ "$code" == 2* ]] || die "Ingestion refusée (HTTP $code)"
       ok "Ingestion lancée : suivi dans la console (Connaissance) ou 'sovra codex jobs'." ;;
     jobs)
       https_local "$d" -H "Authorization: Bearer $key" "$(url "$d" /api/jobs)" | python3 -c '
@@ -432,9 +439,13 @@ import json,sys
 for j in json.load(sys.stdin)["jobs"][:20]:
     print("  %-12s %3s%%  %s  %s" % (j["status"], j["progress"], j["filename"], j.get("message") or ""))' ;;
     ask)
-      local q="${1:?Usage : sovra codex ask \"question\"}"
+      local q="" col=""
+      while [[ $# -gt 0 ]]; do
+        case "$1" in --collection) col="${2:?--collection <nom>}"; shift 2 ;; *) q="$1"; shift ;; esac
+      done
+      [[ -n "$q" ]] || die "Usage : sovra codex ask \"question\" [--collection c]"
       CURL_TIMEOUT=300 https_local "$d" -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
-        -d "$(python3 -c 'import json,sys;print(json.dumps({"model":"sovra-knowledge","messages":[{"role":"user","content":sys.argv[1]}]}))' "$q")" \
+        -d "$(python3 -c 'import json,sys;print(json.dumps({"model":"sovra-knowledge","messages":[{"role":"user","content":sys.argv[1]}],**({"metadata":{"collection":sys.argv[2]}} if sys.argv[2] else {})}))' "$q" "$col")" \
         "$(url "$d" /v1/chat/completions)" | python3 -c 'import json,sys;print(json.load(sys.stdin)["choices"][0]["message"]["content"])' ;;
     *) die "Usage : sovra codex ingest <fichier…> | jobs | ask \"<question>\"" ;;
   esac
@@ -456,34 +467,68 @@ cmd_demo() {
     uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
 }
 
+# Rejeu d'un pg_dumpall dans des bases vidées : seules ces erreurs sont attendues (rôles communs déjà présents)
+_pg_erreurs() { grep -E '(^|: )(ERROR|ERREUR)' "$1" | grep -Ev 'role "[^"]+" already exists|current user cannot be dropped' || true; }
+
+_qdrant_url() { echo "http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' sovra-codex-qdrant-1):6333"; }
+
 cmd_restore() {
   need_root
-  local dir="${1:?Usage : sovra restore <répertoire de sauvegarde>}"
+  local dir="${1:?Usage : sovra restore <répertoire de sauvegarde> [--oui]}" echecs=0
   [[ -f "$dir/SHA256SUMS" ]] || die "Sauvegarde invalide : $dir"
+  [[ -f "$dir/INCOMPLETE" ]] && die "Sauvegarde incomplète (voir $dir/INCOMPLETE) : restauration refusée."
   ( cd "$dir" && sha256sum -c --quiet SHA256SUMS ) || die "Intégrité de la sauvegarde compromise."
   warn "La restauration REMPLACE les données actuelles."
-  read -r -p "  Tapez RESTAURER pour confirmer : " c; [[ "$c" == "RESTAURER" ]] || die "Annulé."
-  tar -C "$SOVRA_HOME" -xzf "$dir/config.tgz" && ok "Configuration et secrets"
-  dc up -d bastion-postgres
+  if [[ "${2:-}" != "--oui" ]]; then
+    read -r -p "  Tapez RESTAURER pour confirmer : " c; [[ "$c" == "RESTAURER" ]] || die "Annulé."
+  fi
+  tar -C "$SOVRA_HOME" -xzf "$dir/config.tgz" || die "Configuration illisible : rien n'a été modifié dans les bases."
+  ok "Configuration et secrets"
+  dc stop >/dev/null 2>&1 || true            # plus aucune écriture pendant la restauration
+  dc up -d bastion-postgres >/dev/null
   for _ in $(seq 1 60); do dc exec -T bastion-postgres pg_isready -U sovra >/dev/null 2>&1 && break; sleep 2; done
-  gunzip -c "$dir/postgres.sql.gz" | dc exec -T bastion-postgres psql -U sovra -d postgres -q >/dev/null && ok "PostgreSQL"
+  local log; log="$(mktemp)"
+  # bases supprimées puis recréées par le rejeu : sans cela, le rejeu échoue en silence sur les objets existants
+  echo "SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE);', datname) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' \gexec" \
+    | dc exec -T bastion-postgres psql -U sovra -d postgres -q >/dev/null 2>"$log" || echo "ERROR: suppression des bases impossible" >> "$log"
+  if gunzip -c "$dir/postgres.sql.gz" | dc exec -T bastion-postgres psql -U sovra -d postgres -q >/dev/null 2>>"$log" \
+     && [[ -z "$(_pg_erreurs "$log")" ]]; then
+    ok "PostgreSQL"
+  else
+    err "PostgreSQL : restauration en échec"; _pg_erreurs "$log" | head -5 >&2; echecs=$((echecs + 1))
+  fi
+  rm -f "$log"
   if [[ -f "$dir/vault.tgz" ]]; then
-    dc stop aegis-vault >/dev/null 2>&1 || true
-    docker run --rm -v sovra_aegis-vault:/v -v "$dir:/in:ro" "$(env_get IMG_NGINX)" sh -c 'rm -rf /v/* && tar -C /v -xzf /in/vault.tgz' && ok "Coffre OpenBao"
+    if docker run --rm -v sovra_aegis-vault:/v -v "$dir:/in:ro" "$(env_get IMG_NGINX)" sh -c 'rm -rf /v/* && tar -C /v -xzf /in/vault.tgz'; then
+      ok "Coffre OpenBao"; else err "Coffre OpenBao : restauration en échec"; echecs=$((echecs + 1)); fi
   fi
   if [[ -f "$dir/s3.tgz" ]]; then
-    dc stop bastion-s3 >/dev/null 2>&1 || true
-    docker run --rm -v sovra_bastion-s3:/v -v "$dir:/in:ro" "$(env_get IMG_NGINX)" sh -c 'rm -rf /v/* && tar -C /v -xzf /in/s3.tgz' && ok "Stockage objet S3"
-    dc up -d bastion-s3 >/dev/null
+    if docker run --rm -v sovra_bastion-s3:/v -v "$dir:/in:ro" "$(env_get IMG_NGINX)" sh -c 'rm -rf /v/* && tar -C /v -xzf /in/s3.tgz'; then
+      ok "Stockage objet S3"; else err "Stockage objet S3 : restauration en échec"; echecs=$((echecs + 1)); fi
   fi
   if [[ -f "$dir/mongo.archive.gz" ]]; then
-    dc up -d atrium-mongo; sleep 5
-    dc exec -T atrium-mongo sh -c 'mongorestore --quiet --drop --archive --gzip -u sovra -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < "$dir/mongo.archive.gz" && ok "MongoDB"
+    dc up -d atrium-mongo >/dev/null; sleep 5
+    if dc exec -T atrium-mongo sh -c 'mongorestore --quiet --drop --archive --gzip -u sovra -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < "$dir/mongo.archive.gz"; then
+      ok "MongoDB"; else err "MongoDB : restauration en échec"; echecs=$((echecs + 1)); fi
   fi
-  for snap in "$dir"/qdrant-*; do
-    [[ -f "$snap" ]] || continue
-    warn "Instantané Qdrant disponible ($snap) : restauration via l'API Qdrant (POST /snapshots/upload) — voir README."
-  done
+  if compgen -G "$dir/qdrant-col-*.snapshot" >/dev/null; then   # instantanés par collection (3.30 et suivantes)
+    dc up -d codex-qdrant >/dev/null
+    for _ in $(seq 1 30); do curl -fs "$(_qdrant_url)/readyz" >/dev/null 2>&1 && break; sleep 2; done
+    local snap col
+    for snap in "$dir"/qdrant-col-*.snapshot; do
+      col="$(basename "$snap" .snapshot)"; col="${col#qdrant-col-}"
+      if curl -fsS -X POST -H "api-key: $(env_get QDRANT_API_KEY)" -F "snapshot=@$snap" \
+           "$(_qdrant_url)/collections/$col/snapshots/upload?priority=snapshot" >/dev/null; then
+        ok "Qdrant : collection $col"
+      else err "Qdrant : collection $col non restaurée"; echecs=$((echecs + 1)); fi
+    done
+  elif compgen -G "$dir/qdrant-*" >/dev/null; then
+    warn "Instantané Qdrant d'avant 3.30 (instance entière) : à restaurer manuellement — docs/exploitation.md, « Restaurer l'index Qdrant »."
+  fi
+  if (( echecs )); then
+    err "$echecs élément(s) non restauré(s) : la plateforme N'EST PAS relancée (corrigez, puis relancez sovra restore)."
+    exit 1
+  fi
   dc up -d --remove-orphans && ok "Plateforme relancée."
 }
 
@@ -505,7 +550,8 @@ for c in json.load(sys.stdin)["connecteurs"]:
       https_local "$d" -X POST -H "Authorization: Bearer $key" "$(url "$d" "/api/connectors/$id/test")" | python3 -c '
 import json, sys
 r = json.load(sys.stdin)
-print(("  ✔ " if r.get("ok") else "  ✘ ") + str(r.get("message", r.get("detail"))) + "  (%s ms)" % r.get("duree_ms", "?"))' ;;
+print(("  ✔ " if r.get("ok") else "  ✘ ") + str(r.get("message", r.get("detail"))) + "  (%s ms)" % r.get("duree_ms", "?"))
+sys.exit(0 if r.get("ok") else 1)' ;;
     cdc)
       local out; out="$(python3 "$SOVRA_HOME/lib/cdc.py")" || die "Configuration CDC incomplète (voir ci-dessus)."
       [[ -z "$out" ]] && { info "Aucun connecteur avec cdc.actif: true."; return; }
@@ -552,7 +598,8 @@ if "verdict" not in r:
 for o in r["operations"]:
     print("  %s %-12s %s" % ("✔" if o["resultat"] == "reussie" else "✘", o["operation"],
                              o.get("motif") or "%s ligne(s), %s ms" % (o.get("lignes"), o.get("duree_ms"))))
-print("  Recette " + ("RÉUSSIE : demandez la mise en service dans la console (quatre yeux)." if r["verdict"] == "reussie" else "EN ÉCHEC."))' ;;
+print("  Recette " + ("RÉUSSIE : demandez la mise en service dans la console (quatre yeux)." if r["verdict"] == "reussie" else "EN ÉCHEC."))
+sys.exit(0 if r["verdict"] == "reussie" else 1)' ;;
     rapprocher)
       local id="${2:?Usage : sovra connectors rapprocher <id> [AAAA-MM-JJ]}" jour="${3:-}"
       https_local "$d" -X POST -H "Authorization: Bearer $key" "$(url "$d" "/api/rapprochements/$id/execution?jour=$jour")" | python3 -c '
@@ -575,7 +622,8 @@ for k, v in r["categories"].items():
         "$(url "$d" "/api/connectors/$id/modele")" | python3 -c '
 import json, sys
 r = json.load(sys.stdin)
-print("  ✔ brouillon créé : " + r["origine"] if "origine" in r else "  ✘ " + str(r.get("detail")))' ;;
+print("  ✔ brouillon créé : " + r["origine"] if "origine" in r else "  ✘ " + str(r.get("detail")))
+sys.exit(0 if "origine" in r else 1)' ;;
     script-extraction)
       local id="${2:?Usage : sovra connectors script-extraction <id> [dossier] [base]}"
       https_local "$d" -H "Authorization: Bearer $key" \
@@ -597,7 +645,11 @@ if r["statut"] == "en_cours": sys.exit(3)
 for c in r.get("resultats") or []:
     ko = [k for k, v in c["criteres"].items() if not v]
     print("  %5.0f %%  %-28s %s" % (c["score"] * 100, c["id"], ("échecs : " + ", ".join(ko)) if ko else ""))
-print("  Score global : %.0f %% (%s)" % ((r.get("score") or 0) * 100, r["statut"]))' "$id")" && { echo "$out"; return; }
+print("  Score global : %.0f %% (%s)" % ((r.get("score") or 0) * 100, r["statut"]))
+sys.exit(0 if r["statut"] == "termine" else 4)' "$id")"
+    local rc=$?
+    [[ $rc -eq 0 ]] && { echo "$out"; return 0; }
+    [[ $rc -eq 4 ]] && { echo "$out"; die "Évaluation en erreur"; }
     sleep 5
   done
   die "Évaluation trop longue : consultez la page Qualité de la console."
@@ -667,7 +719,9 @@ cmd_bundle() {
   mapfile -t imgs < <(all_images)
   info "${#imgs[@]} images → images.tar (peut prendre plusieurs minutes)…"
   docker save -o "$tmp/images.tar" "${imgs[@]}"
-  tar --exclude='./generated' --exclude='./.env' -C "$SOVRA_HOME" -cf "$tmp/sovra-src.tar" .
+  # même liste d'exclusions que les paquets publiés : ni secrets (connecteurs.secrets.env, clés, vault-init.json),
+  # ni données (journal, sceaux), ni dépôt git ; le paquet est souvent transporté sur un support partagé
+  tar --exclude-from="$SOVRA_HOME/deploy/exclusions-paquet.txt" -C "$SOVRA_HOME" -cf "$tmp/sovra-src.tar" .
   if [[ "$models" == "--with-models" ]]; then
     for v in cortex-hf cortex-ollama; do
       docker volume inspect "sovra_$v" >/dev/null 2>&1 || continue
@@ -700,36 +754,52 @@ cmd_load() {
 
 cmd_backup() {
   need_root
-  local dir ts; ts="$(date +%Y%m%d-%H%M%S)"; dir="${1:-/var/backups/sovra}/$ts"
+  local dir ts echecs=0; ts="$(date +%Y%m%d-%H%M%S)"; dir="${1:-/var/backups/sovra}/$ts"
   mkdir -p "$dir"; chmod 700 "$dir"
   step "Sauvegarde → $dir"
-  dc exec -T bastion-postgres pg_dumpall -U sovra | gzip > "$dir/postgres.sql.gz" && ok "PostgreSQL"
-  if dc ps --services 2>/dev/null | grep -q atrium-mongo; then
-    dc exec -T atrium-mongo sh -c 'mongodump --quiet --archive --gzip -u sovra -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' > "$dir/mongo.archive.gz" && ok "MongoDB"
+  # Chaque élément est contrôlé : une sauvegarde en échec n'est JAMAIS présentée comme réussie, n'a pas de
+  # SHA256SUMS (donc n'est pas restaurable) et ne déclenche pas la suppression des anciennes sauvegardes.
+  _element() { local nom="$1"; shift; if "$@"; then ok "$nom"; else err "$nom : en échec"; echecs=$((echecs + 1)); fi; }
+  _element "PostgreSQL" bash -o pipefail -c 'source "$SOVRA_HOME/lib/common.sh"; dc exec -T bastion-postgres pg_dumpall -U sovra | gzip > "$1" && [[ -s "$1" ]]' _ "$dir/postgres.sql.gz"
+  if dc ps --services 2>/dev/null | grep -qx atrium-mongo; then
+    _element "MongoDB" bash -o pipefail -c 'source "$SOVRA_HOME/lib/common.sh"; dc exec -T atrium-mongo sh -c '"'"'mongodump --quiet --archive --gzip -u sovra -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin'"'"' > "$1"' _ "$dir/mongo.archive.gz"
   fi
-  if dc ps --services 2>/dev/null | grep -q codex-qdrant; then
-    local snap; snap="$(curl -s -X POST -H "api-key: $(env_get QDRANT_API_KEY)" \
-      "http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' sovra-codex-qdrant-1):6333/snapshots" \
-      | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"]["name"])' 2>/dev/null || true)"
-    [[ -n "$snap" ]] && docker cp "sovra-codex-qdrant-1:/qdrant/snapshots/$snap" "$dir/qdrant-$snap" && ok "Qdrant"
+  if dc ps --services 2>/dev/null | grep -qx codex-qdrant; then   # un instantané PAR COLLECTION (restaurable par l'API)
+    local cols col snap url; url="$(_qdrant_url)"
+    cols="$(curl -fsS -H "api-key: $(env_get QDRANT_API_KEY)" "$url/collections" \
+      | python3 -c 'import json,sys;print(" ".join(c["name"] for c in json.load(sys.stdin)["result"]["collections"]))')" \
+      || { err "Qdrant : liste des collections illisible"; echecs=$((echecs + 1)); cols=""; }
+    for col in $cols; do
+      snap="$(curl -fsS -X POST -H "api-key: $(env_get QDRANT_API_KEY)" "$url/collections/$col/snapshots" \
+        | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"]["name"])')" \
+        && docker cp "sovra-codex-qdrant-1:/qdrant/snapshots/$col/$snap" "$dir/qdrant-col-$col.snapshot" >/dev/null \
+        && ok "Qdrant : collection $col" || { err "Qdrant : collection $col en échec"; echecs=$((echecs + 1)); }
+    done
   fi
   if docker volume inspect sovra_aegis-vault >/dev/null 2>&1; then
-    docker run --rm -v sovra_aegis-vault:/v:ro -v "$dir:/out" "$(env_get IMG_NGINX)" tar -C /v -czf /out/vault.tgz . && ok "Coffre OpenBao (chiffré)"
+    _element "Coffre OpenBao (chiffré)" docker run --rm -v sovra_aegis-vault:/v:ro -v "$dir:/out" "$(env_get IMG_NGINX)" tar -C /v -czf /out/vault.tgz .
   fi
   if docker volume inspect sovra_bastion-s3 >/dev/null 2>&1; then  # stockage objet : originaux, lakehouse, MLflow…
-    docker run --rm -v sovra_bastion-s3:/v:ro -v "$dir:/out" "$(env_get IMG_NGINX)" tar -C /v -czf /out/s3.tgz . && ok "Stockage objet S3"
+    _element "Stockage objet S3" docker run --rm -v sovra_bastion-s3:/v:ro -v "$dir:/out" "$(env_get IMG_NGINX)" tar -C /v -czf /out/s3.tgz .
   fi
   local extra=()
   for f in sovra.yaml versions.env .env connecteurs.yaml connecteurs.secrets.env decisions.yaml evaluation.yaml \
            recherche.yaml donnees.yaml generated/certs generated/secrets; do
     [[ -e "$SOVRA_HOME/$f" ]] && extra+=("$f")
   done
-  tar -C "$SOVRA_HOME" -czf "$dir/config.tgz" "${extra[@]}" && ok "Configuration et secrets"
-  ( cd "$dir" && sha256sum ./* > SHA256SUMS )
+  _element "Configuration et secrets" tar -C "$SOVRA_HOME" -czf "$dir/config.tgz" "${extra[@]}"
+  if (( echecs )); then
+    echo "$echecs élément(s) en échec le $(date -Is)" > "$dir/INCOMPLETE"
+    err "Sauvegarde INCOMPLÈTE ($echecs élément(s) en échec) : $dir — non restaurable, anciennes sauvegardes conservées."
+    exit 1
+  fi
+  ( cd "$dir" && sha256sum ./* > SHA256SUMS ) || die "Empreintes de la sauvegarde impossibles à calculer"
   ok "Sauvegarde terminée : $dir"
-  # Rétention : seules les N dernières sauvegardes sont gardées (SOVRA_SAUVEGARDES_GARDEES, 7 par défaut)
+  # Rétention : seules les N dernières sauvegardes COMPLÈTES sont gardées (SOVRA_SAUVEGARDES_GARDEES, 7 par défaut)
   local garder="${SOVRA_SAUVEGARDES_GARDEES:-7}" parent; parent="$(dirname "$dir")"
-  find "$parent" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | sort -r | tail -n +"$((garder + 1))" \
+  find "$parent" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | sort -r \
+    | while read -r d; do [[ -f "$parent/$d/SHA256SUMS" && ! -f "$parent/$d/INCOMPLETE" ]] && echo "$d"; done \
+    | tail -n +"$((garder + 1))" \
     | while read -r vieux; do rm -rf "${parent:?}/$vieux" && info "Ancienne sauvegarde supprimée : $vieux"; done
 }
 
@@ -793,7 +863,7 @@ main() {
     securite)   [[ "${1:-}" == "memoire" ]] || die "Usage : sovra securite memoire [--appliquer] [--json]"
                 shift; python3 "$SOVRA_HOME/lib/securite_memoire.py" "$@" ;;
     pack)       python3 "$SOVRA_HOME/lib/pack_modele.py" "$@" ;;
-    db)         [[ "${1:-}" == "ensure" ]] && cmd_db_ensure || die "Usage : sovra db ensure" ;;
+    db)         if [[ "${1:-}" == "ensure" ]]; then cmd_db_ensure; else die "Usage : sovra db ensure"; fi ;;
     images)     cmd_images "$@" ;;
     augur)      cmd_augur "$@" ;;
     audit)      cmd_audit "$@" ;;

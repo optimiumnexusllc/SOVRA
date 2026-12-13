@@ -144,7 +144,7 @@ services:
       DATABASE_URL: postgresql://sovra:${POSTGRES_PASSWORD}@bastion-postgres:5432/litellm
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
-      CORE_API_KEY: ${CORE_API_KEY}
+      CORE_GATEWAY_KEY: ${CORE_GATEWAY_KEY}
       UI_USERNAME: sovra
       UI_PASSWORD: ${SOVRA_ADMIN_PASSWORD}
       STORE_MODEL_IN_DB: "False"

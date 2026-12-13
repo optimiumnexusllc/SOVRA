@@ -10,7 +10,7 @@ on:
     - cron: "17 3 * * 1"        # chaque lundi : les images et modèles amont évoluent
   push:
     branches: [main]
-    paths: [install.sh, bootstrap.sh, bin/sovra, lib/**, compose/**, templates/**, versions.env, images/**, deploy/**,
+    paths: [VERSION, install.sh, bootstrap.sh, bin/sovra, lib/**, compose/**, templates/**, versions.env, images/**, deploy/**,
             .github/workflows/aio.yml]
 
 concurrency:
@@ -100,6 +100,21 @@ jobs:
           sudo sovra rollback
           test "$(sovra version)" = "SOVRA $V"
           curl -fsk https://sovra.ci.local/api/health | python3 -c "import json,sys; h=json.load(sys.stdin); assert h['version']=='$V', h"
+
+      - name: Sauvegarde et restauration réelles (les données postérieures disparaissent, le journal reste intègre)
+        run: |
+          set -euo pipefail
+          PG="sudo docker exec -i sovra-bastion-postgres-1 psql -U sovra -d sovra -qtA"
+          $PG -c "CREATE TABLE IF NOT EXISTS recette_marqueur(v text); INSERT INTO recette_marqueur VALUES ('avant');"
+          sudo sovra backup /var/backups/sovra-recette | tee /tmp/sauvegarde.txt
+          D="$(sudo ls -1d /var/backups/sovra-recette/20* | tail -1)"
+          sudo test -f "$D/SHA256SUMS" && ! sudo test -f "$D/INCOMPLETE"
+          $PG -c "INSERT INTO recette_marqueur VALUES ('apres');"
+          sudo sovra restore "$D" --oui
+          for i in $(seq 1 90); do curl -fsk https://sovra.ci.local/api/health >/dev/null 2>&1 && break; sleep 5; done
+          test "$($PG -c "SELECT string_agg(v, ',' ORDER BY v) FROM recette_marqueur")" = "avant"
+          sudo sovra audit verifier
+          echo "✔ sauvegarde complète, restauration réelle : donnée postérieure effacée, journal d'audit intègre"
 
       - name: État et journaux en cas d'échec
         if: failure()

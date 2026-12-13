@@ -36,12 +36,13 @@ jobs:
         with: { python-version: "3.12", cache: pip }
       - name: Dépendances
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq openssl
+          sudo apt-get update -qq && sudo apt-get install -y -qq openssl postgresql postgresql-contrib
           pip install -q -r images/sovra-core/requirements.txt -r images/sovra-core/requirements-tests.txt \
             -r requirements-outils.txt pytest numpy scikit-learn pandas jsonschema kubernetes-validate trino sqlglot httpx
           python -m venv /tmp/mlflow && /tmp/mlflow/bin/pip install -q "mlflow>=2.20,<3" "sqlalchemy<2.1" scikit-learn
       - name: Tests
-        run: SOVRA_TEST_MLFLOW_PY=/tmp/mlflow/bin/python make test-core
+        # PostgreSQL exigé : les tests du stockage de production échouent au lieu d'être sautés en silence
+        run: SOVRA_EXIGER_PG=1 SOVRA_TEST_MLFLOW_PY=/tmp/mlflow/bin/python PYTEST_ADDOPTS=-rs make test-core
 
   reseau-noyau:
     name: Fédération sur un réseau du noyau (espaces réseau, routeur, pare-feu)
@@ -113,7 +114,8 @@ jobs:
           for m in cpu gpu; do
             SOVRA_HW_FAKE=$m bash lib/hwdetect.sh > generated/hardware.json
             python3 lib/render.py >/dev/null
-            SOVRA_HOME=$PWD bash -c 'source lib/common.sh; dc config -q' && echo "compose $m : OK"
+            SOVRA_HOME=$PWD bash -c 'source lib/common.sh; dc config -q' || { echo "compose $m : INVALIDE"; exit 1; }
+            echo "compose $m : OK"
           done
       - name: Profil de recette tout-en-un
         run: |

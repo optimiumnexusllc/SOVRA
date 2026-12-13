@@ -49,8 +49,17 @@ def load(pid):
         raise ValueError("Pack inconnu")
     for d in dirs():
         if (f := d / f"{pid}.yaml").exists():
-            return yaml.safe_load(f.read_text())
+            p = yaml.safe_load(f.read_text())
+            # mention imposée sur tout contenu réglementaire affiché, y compris un pack fourni par la banque
+            av = str(p.get("avertissement") or "").strip()
+            if "avis juridique" not in av.lower():
+                p["avertissement"] = (av + " " if av else "") + AVIS
+            return p
     raise ValueError("Pack inconnu")
+
+
+AVIS = ("Fiches de synthèse paraphrasées, à vérifier sur les textes officiels : ce n'est pas un avis juridique "
+        "et cela ne remplace pas la fonction conformité.")
 
 
 def available():

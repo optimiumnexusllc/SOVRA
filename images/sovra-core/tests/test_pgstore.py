@@ -30,6 +30,8 @@ def _run(cmd, user):
 @pytest.fixture(scope="module")
 def pg_dsn():
     if not BIN:
+        if os.environ.get("SOVRA_EXIGER_PG") == "1":  # CI : le stockage de production n'est jamais « sauté »
+            pytest.fail("PostgreSQL exigé (SOVRA_EXIGER_PG=1) mais introuvable")
         pytest.skip("PostgreSQL non installé")
     user = "pgtest" if os.geteuid() == 0 else os.environ.get("USER", "postgres")
     d = Path(tempfile.mkdtemp(prefix="sovra-pg-"))  # hors du répertoire privé de pytest (utilisateur non root)
@@ -454,4 +456,45 @@ def test_une_seule_instance_de_traitement(pg_dsn):
         await b.pool.release(b._conn_traitement)
         await b.pool.close()
         assert await MemStore().prendre_role_traitement() is True
+    asyncio.run(go())
+
+
+def test_revue_330_sur_postgresql(store, monkeypatch):
+    """Revue 3.30, sur le stockage de PRODUCTION : demandes en attente sans limite cachée (escalade), identifiant
+    stable du demandeur, export d'audit cloisonné par filiale, question chiffrée avec la clé de sa filiale."""
+    import asyncio
+    import os
+    from app import coffre, groupe
+    from app.store import _ouvrir_texte
+
+    async def go():
+        await store.init()
+        tag = uuid.uuid4().hex[:6]
+        for i in range(205):
+            await store.create_approval({"id": f"act_{tag}_{i}", "kind": "autre", "title": "T", "summary": "",
+                                         "payload": {}, "risk": "faible", "requested_by": "x",
+                                         "requested_by_id": "id-x"})
+        mine = [a for a in await store.list_approvals("en_attente") if a["id"].startswith(f"act_{tag}_")]
+        assert len(mine) == 205 and mine[0]["requested_by_id"] == "id-x"   # plus de LIMIT 200 implicite
+        assert len(await store.list_approvals(limit=10)) == 10
+        groupe.configurer({"actif": True, "siege": "ci", "filiales": {"ci": {}, "sn": {}}})
+        monkeypatch.setattr(coffre, "COFFRE", coffre.Coffre(cles={"sn": [os.urandom(32)]}))
+        try:
+            jeton = groupe.FILIALE.set("sn")
+            try:
+                await store.log_interaction({"id": f"it_{tag}", "user_id": "u", "assistant": "kyc",
+                                             "question": f"question confidentielle {tag}", "latency_ms": 1,
+                                             "sources": 0, "tools": 0, "status": "ok"})
+            finally:
+                groupe.FILIALE.reset(jeton)
+            brut = (await store.pool.fetchval("SELECT question FROM core_interactions WHERE id=$1", f"it_{tag}")
+                    if hasattr(store, "pool") else next(i["question"] for i in store.interactions if i["id"] == f"it_{tag}"))
+            assert tag not in brut and _ouvrir_texte(brut) == f"question confidentielle {tag}"
+            jour = __import__("datetime").date.today().isoformat()
+            sn = await store.audit_rows("interactions", jour, jour, filiale="sn")
+            ci = await store.audit_rows("interactions", jour, jour, filiale="ci")
+            assert any(r["id"] == f"it_{tag}" and tag in r["question"] for r in sn)
+            assert not any(r["id"] == f"it_{tag}" for r in ci)
+        finally:
+            groupe.configurer(None)
     asyncio.run(go())

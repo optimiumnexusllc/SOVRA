@@ -23,7 +23,7 @@ test-core:       ## Tests de bout en bout de SOVRA Core (mode démo, sans dépen
 	python3 -m pytest -q tests      # opérations clés/coffre, TLS, manifestes Kubernetes
 
 web:             ## Construit la console web (React/Vite) dans images/sovra-core/static
-	cd images/sovra-core/web && npm ci --no-audit --no-fund && npm run build
+	cd images/sovra-core/web && npm ci --no-audit --no-fund && npm test && npm run build
 
 a11y:            ## Garde d'accessibilité WCAG 2.2 AA (axe-core + clavier) contre une console en marche (URL=…)
 	python3 deploy/ci/accessibilite.py $${URL:-http://localhost:8080} images/sovra-core/web/node_modules/axe-core/axe.min.js
@@ -34,7 +34,7 @@ demo: web        ## Lance la console de démonstration en local (http://localhos
 test: lint test-core plan-cpu plan-gpu  ## Lint + tests Core + rendu CPU/GPU + validation compose
 	@for m in cpu gpu; do SOVRA_HW_FAKE=$$m bash lib/hwdetect.sh > generated/hardware.json; \
 	  python3 lib/render.py >/dev/null; mkdir -p generated/certs; touch generated/certs/ca.crt; \
-	  SOVRA_HOME=$$PWD bash -c 'source lib/common.sh; dc config -q' && echo "compose $$m : OK"; done
+	  SOVRA_HOME=$$PWD bash -c 'source lib/common.sh; dc config -q' || exit 1; echo "compose $$m : OK"; done
 
 k8s-validate: plan-gpu  ## Génère et valide les manifestes Kubernetes (schémas officiels ; CRD exclues)
 	@mkdir -p generated/certs && touch generated/certs/ca.crt && python3 lib/k8s.py --valider && python3 lib/k8s_politique.py
@@ -47,9 +47,7 @@ verrou-python:   ## Fige les dépendances Python de SOVRA Core (versions + empre
 
 package:         ## Archive source versionnée (sans secrets)
 	@mkdir -p $(DIST)
-	tar --exclude='./generated' --exclude='./.env' --exclude='./connecteurs.secrets.env' --exclude='./$(DIST)' --exclude='./.git' \
-	    --exclude='node_modules' --exclude='./images/sovra-core/static' --exclude='__pycache__' --exclude='.pytest_cache' \
-	    --exclude='./.github' --exclude='./docs/captures' --exclude='*.key' --exclude='vault-init.json' \
+	tar --exclude-from=deploy/exclusions-paquet.txt --exclude='./$(DIST)' --exclude='./docs/captures' \
 	    --sort=name --owner=0 --group=0 --numeric-owner --transform 's,^\.,sovra-$(VERSION),' \
 	    -czf $(DIST)/sovra-$(VERSION).tar.gz .
 	@cd $(DIST) && sha256sum sovra-$(VERSION).tar.gz > SHA256SUMS && cat SHA256SUMS

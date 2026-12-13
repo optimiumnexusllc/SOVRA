@@ -12,6 +12,10 @@ from .augur.features import InvalidInput
 from .connectors.core import CAPABILITIES, ConnectorError
 from .store import new_id
 
+# actions métier qu'un assistant peut PROPOSER (validation humaine à quatre yeux, jamais exécutées par l'IA)
+TYPES_ACTION = ("blocage_carte", "declaration_soupcon", "derogation_credit", "geste_commercial", "mise_a_jour_kyc",
+                "autre")
+
 REGISTRY = None  # registre des connecteurs NEXUS (initialisé au démarrage)
 
 # Habilitations documentaires : espace → rôles autorisés (« general » : tout collaborateur)
@@ -103,8 +107,7 @@ SCHEMAS = {
         "description": "Soumet une action engageante au circuit de validation humaine (quatre yeux). "
                        "Ne l'exécute jamais directement.",
         "parameters": {"type": "object", "properties": {
-            "type": {"type": "string", "enum": ["blocage_carte", "declaration_soupcon", "derogation_credit",
-                                                 "geste_commercial", "mise_a_jour_kyc", "autre"]},
+            "type": {"type": "string", "enum": list(TYPES_ACTION)},
             "titre": {"type": "string"}, "justification": {"type": "string"},
             "niveau_risque": {"type": "string", "enum": ["faible", "modere", "eleve", "critique"]},
             "montant": {"type": "number", "description": "Montant en jeu (détermine le niveau de délégation)"},
@@ -155,8 +158,17 @@ def verifier_iban(iban: str):
 
 
 def simuler_pret(montant, taux_annuel, duree_annees, taux_assurance=0.30, revenus_mensuels=None,
-                 charges_mensuelles=0, seuil=35.0):
-    c, n, r = float(montant), int(round(float(duree_annees) * 12)), float(taux_annuel) / 1200
+                 charges_mensuelles=0, seuil=35.0, duree_max_mois=300):
+    """Simulation indicative. « seuil » et « duree_max_mois » sont des seuils INTERNES paramétrables (politique de
+    crédit de la banque), pas une norme réglementaire : aucun verdict de conformité n'est rendu ici."""
+    import math
+    try:
+        c, d, t = float(montant), float(duree_annees), float(taux_annuel)
+    except (TypeError, ValueError):
+        raise InvalidInput("montant, taux et durée doivent être des nombres")
+    if not all(math.isfinite(x) for x in (c, d, t)) or not (0 < c <= 1e12 and 0 < d <= 50 and 0 <= t <= 100):
+        raise InvalidInput("bornes : 0 < montant ≤ 10^12, 0 < durée ≤ 50 ans, 0 ≤ taux ≤ 100 %")
+    c, n, r = c, max(1, int(round(d * 12))), t / 1200
     mens = c / n if r == 0 else c * r / (1 - (1 + r) ** -n)
     assur = c * float(taux_assurance or 0) / 1200
     total = mens + assur
@@ -171,11 +183,13 @@ def simuler_pret(montant, taux_annuel, duree_annees, taux_assurance=0.30, revenu
            "duree_annees": round(n / 12, 1), "mensualite_hors_assurance": round(mens, 2),
            "assurance_mensuelle": round(assur, 2), "mensualite_totale": round(total, 2),
            "cout_interets": round(mens * n - c, 2), "cout_assurance": round(assur * n, 2),
-           "cout_total_credit": round(total * n - c, 2), "duree_conforme": n <= 300,
+           "cout_total_credit": round(total * n - c, 2), "duree_max_mois": int(duree_max_mois),
+           "duree_dans_le_seuil": n <= int(duree_max_mois),
            "echeancier_extrait": tableau, "taux_endettement": None}
     if revenus_mensuels:
         te = (total + float(charges_mensuelles or 0)) / float(revenus_mensuels) * 100
-        out.update(taux_endettement=round(te, 1), seuil_endettement=seuil, conforme_hcsf=te <= seuil and n <= 300,
+        out.update(taux_endettement=round(te, 1), seuil_endettement=seuil,
+                   dans_le_seuil=te <= seuil and n <= int(duree_max_mois),
                    reste_a_vivre=round(float(revenus_mensuels) - total - float(charges_mensuelles or 0), 2))
     return out
 
@@ -246,6 +260,12 @@ async def execute(name, args, ctx):
                        **{k: args[k] for k in ("montant", "devise") if args.get(k) not in (None, "")},
                        **({"mission_id": mission["id"], "etape": mission["etape"]} if mission.get("id") else {})}
             kind, title = args.get("type", "autre"), args.get("titre", "Action")
+            # un assistant ne propose QUE des actions métier : jamais une demande système (mise en production d'un
+            # modèle, activation d'outil, clôture de dossier…) dont la validation déclencherait un effet de bord
+            if kind not in TYPES_ACTION:
+                raise InvalidInput(f"type d'action {kind!r} non autorisé ({', '.join(TYPES_ACTION)})")
+            if risk not in ("faible", "modere", "eleve", "critique"):
+                raise InvalidInput("niveau_risque invalide")
             if mission.get("id"):  # étape rejouée (reprise) : la même proposition n'est pas créée deux fois
                 same = next((a for a in await ctx["store"].list_approvals("en_attente")
                              if (a.get("payload") or {}).get("mission_id") == mission["id"]

@@ -249,6 +249,7 @@ class AdmissionPartagee:
                 await self.r.zrem(self.k_file, jeton)
                 await self.r.zrem(self.k_vie, jeton)
                 await self.r.zrem(self.k_places, jeton)
+                await self.r.hdel(self.k_quota, jeton)  # sinon l'entrée de quota de la demande abandonnée reste
             except Exception:
                 pass
             raise
