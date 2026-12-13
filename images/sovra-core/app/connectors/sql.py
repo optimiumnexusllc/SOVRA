@@ -16,7 +16,9 @@ DEFAULT_PORTS = {"oracle": 1521, "mssql": 1433, "postgresql": 5432, "mysql": 330
 READ_ONLY = {"oracle": "SET TRANSACTION READ ONLY", "postgresql": "SET TRANSACTION READ ONLY",
              "mysql": "SET TRANSACTION READ ONLY"}
 FORBIDDEN = re.compile(r"\b(insert|update|delete|merge|drop|create|alter|grant|revoke|truncate|execute|exec|call|"
-                       r"begin|commit|rollback|lock)\b", re.I)
+                       r"begin|commit|rollback|lock|into|nextval|setval|"
+                       r"pg_terminate_backend|pg_cancel_backend|pg_reload_conf|lo_import|lo_export|dblink\w*|"
+                       r"dbms_\w+|utl_\w+|xp_\w+|sp_\w+|load_file|outfile|dumpfile)\b", re.I)
 
 
 def build_url(c):

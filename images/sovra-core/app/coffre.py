@@ -228,7 +228,10 @@ def jetons_requete(emp, mots):
 def cle_index(coffre, filiale):
     import hmac
     ks = coffre.cles.get(filiale)
-    return hmac.new(ks[-1][1], b"sovra-index-aveugle", hashlib.sha256).digest() if ks else None
+    # PREMIÈRE clé de la filiale, jamais la plus récente : la rotation des clés de chiffrement ne doit pas changer
+    # l'index aveugle ni la rotation des vecteurs (sinon les documents indexés avant la rotation deviennent
+    # introuvables). Même principe que le mode Transit, où la clé d'index « sovra-index-<f> » n'est jamais tournée.
+    return hmac.new(ks[0][1], b"sovra-index-aveugle", hashlib.sha256).digest() if ks else None
 
 
 def aveugler(k, mots):

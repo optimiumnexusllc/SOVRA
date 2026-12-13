@@ -21,6 +21,7 @@ permissions:
   packages: write
   id-token: write
   attestations: write
+  actions: read
 
 jobs:
   decision:
@@ -53,9 +54,36 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+  # Aucune publication sans recettes vertes sur LE MÊME commit : CI, recette tout-en-un réelle et recette
+  # Kubernetes réelle. Une mise à jour programmée (« sovra mise-a-jour --appliquer-auto ») ne peut donc jamais
+  # installer une version dont un test a échoué.
+  garde:
+    name: Recettes vertes sur ce commit
+    needs: decision
+    if: needs.decision.outputs.publier == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          SHA="$(git ls-remote "https://github.com/${{ github.repository }}" "${{ inputs.tag || github.sha }}" | cut -f1)"
+          SHA="${SHA:-${{ github.sha }}}"
+          for wf in ci.yml aio.yml k8s.yml; do
+            for i in $(seq 1 170); do
+              r="$(gh api "repos/${{ github.repository }}/actions/workflows/$wf/runs?head_sha=$SHA&per_page=1" \
+                   --jq '.workflow_runs[0] | (.status + " " + (.conclusion // ""))')"
+              case "$r" in
+                "completed success") echo "✔ $wf"; break ;;
+                completed*) echo "::error::$wf en échec sur $SHA ($r) : publication refusée"; exit 1 ;;
+                *) sleep 60 ;;
+              esac
+              [ "$i" -lt 170 ] || { echo "::error::$wf non terminée sur $SHA"; exit 1; }
+            done
+          done
+
   paquet:
     name: Paquet et publication GitHub
-    needs: decision
+    needs: [decision, garde]
     if: needs.decision.outputs.publier == 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -75,13 +103,14 @@ jobs:
           ---
           **Installation en une ligne** (vérification SHA-256 automatique) :
           ```bash
-          curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/main/bootstrap.sh | sudo bash -s -- --domain ia.banque.local --yes
+          curl -fsSL https://raw.githubusercontent.com/optimiumnexusllc/SOVRA/__TAG__/bootstrap.sh | sudo bash -s -- --domain ia.banque.local --yes
           ```
           **Mise à jour d'un serveur installé** (point de restauration, santé, retour arrière automatique, recette) :
           ```bash
           sudo sovra mise-a-jour
           ```
           NOTES
+          sed -i "s/__TAG__/v$V/" /tmp/notes.md   # amorçage pris sur l'étiquette publiée, jamais sur main
       - uses: actions/attest-build-provenance@v2
         with: { subject-path: "dist/sovra-*.tar.gz" }
       - name: Publication (crée l'étiquette sur le commit publié si elle n'existe pas)
@@ -99,7 +128,7 @@ jobs:
 
   image:
     name: Image SOVRA Core (GHCR)
-    needs: decision
+    needs: [decision, garde]
     if: needs.decision.outputs.publier == 'true'
     runs-on: ubuntu-24.04
     steps:

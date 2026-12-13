@@ -75,8 +75,8 @@ export default function Dashboard() {
               {(() => { const a = accueil(config.brand, greeting(), first); return <>{a.avant}<span className="gradient-text">{a.slogan}</span>{a.apres}</> })()}
             </h1>
             <div className="mt-3 flex flex-wrap gap-2">
-              <span className="chip"><Cpu size={13} /> {config.plan.accelerator === 'nvidia'
-                ? `${config.plan.gpu_count} × ${hw.gpu_names || 'GPU NVIDIA'}` : `${hw.cpu_cores || ''} cœurs CPU`}</span>
+              <span className="chip"><Cpu size={13} /> {['nvidia', 'amd'].includes(config.plan.accelerator)
+                ? `${config.plan.gpu_count} × ${hw.gpu_names || (config.plan.accelerator === 'amd' ? 'GPU AMD' : 'GPU NVIDIA')}` : `${hw.cpu_cores || ''} cœurs CPU`}</span>
               <span className="chip"><Zap size={13} /> {config.plan.engine} · {config.plan.chat_model}</span>
               <span className="chip"><StatusDot status="up" size={6} /> 100 % on-premise</span>
             </div>

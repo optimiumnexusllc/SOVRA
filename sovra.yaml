@@ -123,7 +123,7 @@ cortex:
   chat_model: "auto"                      # "auto" = choisi selon la taille, ou id explicite
   max_context: 32768
   gpu_memory_utilization: 0.90
-  hf_token: ""                            # requis seulement pour les modèles « gated »
+  hf_token_env: HF_TOKEN                  # modèles « gated » : HF_TOKEN=… dans connecteurs.secrets.env (jamais ici)
   # Clés de passerelle par application (créées par « sovra keys provision ») : quotas et traçabilité
   cles_applications:
     core:    { rpm: 1200, tpm: 4000000, paralleles: 64 }   # console, assistants, évaluation
@@ -345,3 +345,9 @@ kubernetes:
   coffre:     { replicas: 3, volume: 10Gi }          # OpenBao HA, stockage Raft intégré
   kafka:      { replicas: 3, volume: 100Gi, version: "3.9.0", metadata_version: "3.9-IV0" }   # Strimzi KRaft
   augur:      { actif: true, volume: 20Gi }         # registre MLflow ; SOVRA Core s'y branche automatiquement
+  # Réseau en confiance nulle (voir docs/kubernetes.md) :
+  # reseau:
+  #   api_serveur: 10.0.0.1/32            # OBLIGATOIRE pour « sovra k8s » : adresse de l'API Kubernetes
+  #   sorties: [{ cidr: 10.20.0.0/16, ports: [1521, 443] }]   # systèmes de la banque, miroir, S3, SMTP
+  # securite_pods: baseline               # baseline (défaut) ou restricted (Pod Security Standards)
+  # ressources: { sovra-core: { requests: { memory: 1Gi }, limits: { memory: 2Gi } } }

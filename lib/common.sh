@@ -12,6 +12,7 @@ fi
 info()  { printf '%s▸%s %s\n' "$C_BLUE" "$C_0" "$*"; }
 ok()    { printf '%s✔%s %s\n' "$C_GREEN" "$C_0" "$*"; }
 warn()  { printf '%s⚠%s %s\n' "$C_YEL" "$C_0" "$*" >&2; }
+err()   { printf '%s✘%s %s\n' "$C_RED" "$C_0" "$*" >&2; }
 die()   { printf '%s✘ %s%s\n' "$C_RED" "$*" "$C_0" >&2; exit 1; }
 step()  { printf '\n%s%s══ %s%s\n' "$C_B" "$C_GOLD" "$*" "$C_0"; }
 
@@ -74,9 +75,24 @@ dc() {
 }
 
 # Appel HTTPS via Traefik local, sans dépendre du DNS
+# Un en-tête « Authorization » n'est jamais passé sur la ligne de commande de curl (lisible par tout compte local
+# dans ps et /proc/<pid>/cmdline) : il est écrit dans un fichier 0600 éphémère, lu par « -H @fichier ».
 https_local() {
   local host="$1"; shift
   local port; port="$(env_get SOVRA_HTTPS_PORT)"; port="${port:-443}"
+  local args=() prev="" hf="" rc
+  for a in "$@"; do
+    if [[ "$prev" == "-H" && "$a" == Authorization:* ]]; then
+      [[ -n "$hf" ]] || { hf="$(umask 077; mktemp)"; }
+      printf '%s\n' "$a" >> "$hf"; args+=("@$hf")
+    else
+      args+=("$a")
+    fi
+    prev="$a"
+  done
   curl -sS --max-time "${CURL_TIMEOUT:-20}" --cacert "$SOVRA_HOME/generated/certs/ca.crt" \
-       --resolve "${host}:${port}:127.0.0.1" "$@"
+       --resolve "${host}:${port}:127.0.0.1" "${args[@]}"
+  rc=$?
+  [[ -n "$hf" ]] && rm -f "$hf"
+  return $rc
 }

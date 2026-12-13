@@ -388,7 +388,8 @@ async def on_decision(approval):
     """Active EXACTEMENT la définition présentée à la validation (empreinte du dossier de décision)."""
     p = approval.get("payload") or {}
     o = await STORE.get_object(KIND, p.get("outil"))
-    if not o or o.get("demande_id") != approval["id"]:
+    # une désactivation intervenue pendant la validation l'emporte : la demande n'active plus rien
+    if not o or o.get("demande_id") != approval["id"] or o.get("statut") != "en_validation":
         return
     data = {k: v for k, v in o.items() if k not in ("id", "owner", "created_at", "updated_at")}
     ok = approval["status"] == "approuvee"
@@ -404,7 +405,8 @@ async def deactivate(name, user):
     if not o:
         raise ValueError("Outil inconnu")
     await STORE.put_object(KIND, name, {**{k: v for k, v in o.items() if k not in ("id", "owner", "created_at",
-                                                                                  "updated_at")}, "statut": "desactive"})
+                                                                                  "updated_at")}, "statut": "desactive",
+                                        "demande_id": None})
     await audit.record("mcp.desactivation", user.get("name"), name)
     await refresh()
 

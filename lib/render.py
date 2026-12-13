@@ -63,6 +63,9 @@ SECRETS = {
     "LITELLM_SALT_KEY": lambda: "sk-salt-" + secrets.token_hex(24),
     "QDRANT_API_KEY": lambda: secrets.token_hex(24),
     "CORE_API_KEY": lambda: "sk-core-" + secrets.token_hex(24),
+    # clé de la passerelle de conversation (LiteLLM → SOVRA Core) : droits d'un simple utilisateur, jamais ceux
+    # du compte de service (CORE_API_KEY, réservé à la commande sovra sur le serveur)
+    "CORE_GATEWAY_KEY": lambda: "sk-gw-" + secrets.token_hex(24),
     "CORE_SESSION_SECRET": lambda: secrets.token_hex(32),
     # clé privée de scellement du journal d'audit (Ed25519 : 32 octets aléatoires, base64). Hors base de données.
     "AUDIT_SIGNING_KEY": lambda: base64.b64encode(secrets.token_bytes(32)).decode(),
@@ -235,6 +238,8 @@ class Plan:
                 self.errors.append(f"hardware.accelerator={req} mais aucun GPU {req.upper()} détecté.")
         else:
             self.accel = "cpu"
+            if req != "cpu":  # « gpu », « nvdia », « rocm »… : jamais un repli silencieux sur le processeur
+                self.errors.append(f"hardware.accelerator={req!r} inconnu : auto, cpu, nvidia ou amd")
         self.gpu = self.accel in ("nvidia", "amd")
         self.amd_gids = [g for g in str(hw.get("amd_gids", "")).split(",") if g.strip().isdigit()]
         if self.accel == "amd":
@@ -489,6 +494,17 @@ def render(args):
                              "mot de passe conforme sera généré) avant le premier démarrage de Keycloak.")
 
     # ── Images ──────────────────────────────────────────────────────────────
+    # images épinglées par empreinte (images.lock, produit à la publication) : Docker Compose les utilise aussi,
+    # pas seulement Kubernetes. Une ligne n'est retenue que si elle épingle EXACTEMENT l'étiquette de versions.env
+    # (un verrou périmé après modification de versions.env est ignoré pour cette image, et signalé).
+    verrou = load_env(ROOT / "images.lock") if (ROOT / "images.lock").exists() else {}
+    for k, v in verrou.items():
+        if k in versions and "@sha256:" in v:
+            if v.split("@sha256:")[0] == versions[k]:
+                versions[k] = v
+            else:
+                plan.warnings.append(f"images.lock : {k} épingle {v.split('@')[0]}, versions.env demande "
+                                     f"{versions[k]} — étiquette utilisée sans empreinte")
     imgs = {}
     for k, v in versions.items():
         if not k.startswith("IMG_") or k == "IMG_TEI_GPU_TAG_VERSION":
@@ -594,7 +610,7 @@ def render(args):
         "MCP_SERVEURS": json.dumps(mcp_cfg(cfg), separators=(",", ":"), ensure_ascii=False),
         "SLO_OBJECTIFS": json.dumps((cfg.get("prism") or {}).get("objectifs") or {}, separators=(",", ":")),
         "CORTEX_RERANK_MODEL": cfg["cortex"].get("reranker_model", "BAAI/bge-reranker-v2-m3"),
-        "HF_TOKEN": cfg["cortex"].get("hf_token", "") or old_env.get("HF_TOKEN", ""),
+        "HF_TOKEN": jeton_hf(cfg, conn_secrets, old_env),
         "PRISM_RETENTION": cfg.get("prism", {}).get("metrics_retention", "30d"),
         "SOVRA_VERSION": (ROOT / "VERSION").read_text().strip() if (ROOT / "VERSION").exists() else "dev",
         "SOVRA_LAYERS": ",".join(l for l in LAYERS if plan.on(l)),
@@ -630,7 +646,8 @@ def render(args):
 
     # ── Configs des services ────────────────────────────────────────────────
     prepare_seals_dir(Path(v["AUDIT_SEALS_DIR"]))
-    write_file(GEN / "traefik" / "dynamic.yml", render_traefik(platf, sec))
+    # contient l'empreinte du mot de passe d'administration (format imposé par Traefik) : lisible par root seul
+    write_file(GEN / "traefik" / "dynamic.yml", render_traefik(platf, sec), mode=0o600)
     (GEN / "secrets").mkdir(parents=True, exist_ok=True)
     os.chmod(GEN / "secrets", 0o700)
     write_file(GEN / "secrets" / "s3.json", render_s3(sec), mode=0o600)
@@ -784,6 +801,18 @@ def coffre_hsm_seal(h):
     return "\n".join(lignes) + "\n"
 
 
+def jeton_hf(cfg, conn_secrets, old_env):
+    """Jeton Hugging Face (modèles « gated ») : lu dans connecteurs.secrets.env (variable désignée par
+    cortex.hf_token_env, HF_TOKEN par défaut), jamais dans sovra.yaml. Une valeur en clair dans sovra.yaml est refusée."""
+    cx = cfg.get("cortex") or {}
+    brut = str(cx.get("hf_token") or "")
+    if brut and not re.fullmatch(r"\$\{env:[A-Za-z0-9_]+\}", brut):
+        raise SystemExit("cortex.hf_token : secret interdit dans sovra.yaml — renseignez HF_TOKEN=… dans "
+                         "connecteurs.secrets.env (ou cortex.hf_token_env: NOM)")
+    nom = brut[6:-1] if brut else cx.get("hf_token_env", "HF_TOKEN")
+    return conn_secrets.get(nom) or os.environ.get(nom, "") or old_env.get("HF_TOKEN", "")
+
+
 def valider_coffre_hsm(cfg, plan, conn_secrets):
     h = ((cfg.get("aegis") or {}).get("coffre_hsm") or {})
     if not h.get("actif"):
@@ -915,13 +944,13 @@ def render_litellm(cfg, plan):
         models.append({"model_name": "sovra-knowledge",
                        "litellm_params": {"model": "openai/sovra-knowledge",
                                           "api_base": "http://sovra-core:8080/v1",
-                                          "api_key": "os.environ/CORE_API_KEY",
+                                          "api_key": "os.environ/CORE_GATEWAY_KEY",
                                           "timeout": 600},
                        "model_info": {"description": "Assistant documentaire (RAG CODEX, sources citées)"}})
-    for aid in agent_ids(plan):
+    for aid in agent_ids(plan, passerelle=True):
         models.append({"model_name": f"sovra-agent-{aid}",
                        "litellm_params": {"model": f"openai/sovra-agent-{aid}", "api_base": "http://sovra-core:8080/v1",
-                                          "api_key": "os.environ/CORE_API_KEY", "timeout": 600},
+                                          "api_key": "os.environ/CORE_GATEWAY_KEY", "timeout": 600},
                        "model_info": {"description": f"Assistant SOVRA « {aid} » (agent à outils)"}})
     cx = cfg.get("cortex") or {}
     dom = (cfg.get("platform") or {}).get("domain", "")
@@ -1073,8 +1102,13 @@ AGENTS = [("conseiller", "codex"), ("kyc", "codex"), ("credit", "codex"), ("recl
           ("veille", "codex"), ("data", "ledger"), ("generaliste", None)]
 
 
-def agent_ids(plan):
-    return [a for a, layer in AGENTS if layer is None or plan.on(layer)]
+# Assistants ouverts à tout utilisateur (rôle sovra-user) : les seuls exposés par la passerelle de conversation,
+# qui ne connaît pas l'utilisateur final. KYC, crédit et données restent dans la console, sous rôle vérifié.
+PASSERELLE = {"conseiller", "reclamations", "veille", "generaliste"}
+
+
+def agent_ids(plan, passerelle=False):
+    return [a for a, layer in AGENTS if (layer is None or plan.on(layer)) and (not passerelle or a in PASSERELLE)]
 
 
 def cles_filiales(plan, base=None):
@@ -1289,7 +1323,7 @@ s3.aws-secret-key=${ENV:S3_SECRET_KEY}
 
 def render_librechat(cfg, plan):
     models = ["sovra-chat"] + (["sovra-knowledge"] if plan.on("codex") else []) + [
-        f"sovra-agent-{a}" for a in agent_ids(plan)]
+        f"sovra-agent-{a}" for a in agent_ids(plan, passerelle=True)]
     b = cfg["brand"]
     out = {
         "version": "1.2.1",

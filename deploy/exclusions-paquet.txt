@@ -1,0 +1,17 @@
+./.git
+./.github
+./generated
+./.env
+./dist
+./data
+./recette
+./captures
+./images/sovra-core/static
+node_modules
+__pycache__
+.pytest_cache
+*.key
+*.pem
+*.p12
+*.secrets.env
+vault-init.json

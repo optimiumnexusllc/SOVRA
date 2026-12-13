@@ -32,6 +32,8 @@ export default function Decisions() {
   const { data, reload } = usePoll<any>(tab === 'matrice' ? null : `/api/approvals${q}`, 8000)
   const { data: k, reload: reloadK } = usePoll<any>('/api/decisions/indicateurs', 15000)
   const { data: m } = usePoll<any>('/api/decisions/matrice')
+  // libellés servis par le serveur (source unique, decisions.py) : tout nouveau type de demande y est nommé
+  if (m?.libelles) { Object.assign(KIND, m.libelles.types); Object.assign(ROLE, m.libelles.roles) }
   const [dlg, setDlg] = useState<{ a: any; decision: 'approuvee' | 'rejetee' } | null>(null)
   const [hist, setHist] = useState<any>(null)
   const [comment, setComment] = useState('')

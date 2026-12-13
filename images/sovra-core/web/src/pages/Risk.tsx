@@ -166,8 +166,10 @@ function Credit() {
               <div className="text-sm text-muted">Mensualité assurance incluse</div>
               <div className="text-4xl font-semibold tabular-nums">{eur(r?.mensualite_totale, 2)}</div>
               <div className="flex flex-wrap gap-2 pt-2">
-                <Badge tone={r?.conforme_hcsf ? 'ok' : 'bad'}>{r?.conforme_hcsf ? 'Conforme norme HCSF (35 %, 25 ans)' : 'Hors norme HCSF : dérogation requise'}</Badge>
-                {!r?.duree_conforme && <Badge tone="warn">Durée &gt; 25 ans</Badge>}
+                <Badge tone={r?.dans_le_seuil ? 'ok' : 'bad'}>{r?.dans_le_seuil
+                  ? `Dans les seuils internes (${r?.seuil_endettement} %, ${Math.round((r?.duree_max_mois || 300) / 12)} ans)`
+                  : 'Au-delà des seuils internes : dérogation à instruire'}</Badge>
+                {r && !r.duree_dans_le_seuil && <Badge tone="warn">Durée au-delà du seuil interne</Badge>}
               </div>
             </div>
           </div>

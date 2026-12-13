@@ -62,7 +62,8 @@ python3 lib/k8s_politique.py || ko "politique des six modes de défaillance"
 
 etape "Opérateur CloudNativePG"
 kubectl apply --server-side -f "https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.1.yaml" >/dev/null
-kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=300s && ok "opérateur CloudNativePG prêt"
+kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=300s && ok "opérateur CloudNativePG prêt" \
+  || ko "opérateur CloudNativePG non prêt"
 
 etape "Application du cœur de la plateforme (admission réelle du serveur)"
 python3 - <<'PY'
@@ -104,13 +105,26 @@ if [[ -f images.lock ]]; then
 fi
 # 1. aucun conteneur du cœur en root
 kubectl -n "$NS" get pods -o json > /tmp/pods.json
-python3 - <<'PY'
-import json
+# preuve, pas seulement affichage : un conteneur qui peut tourner en root fait échouer la recette
+if python3 - <<'PY'
+import json, sys
+root = []
 for p in json.load(open("/tmp/pods.json"))["items"]:
     sc = p["spec"].get("securityContext") or {}
     print(f"    {p['metadata']['name']:46} uid={sc.get('runAsUser')} non_root={sc.get('runAsNonRoot')} "
           f"seccomp={(sc.get('seccompProfile') or {}).get('type')} jeton_api={p['spec'].get('automountServiceAccountToken')}")
+    for c in p["spec"].get("initContainers", []) + p["spec"]["containers"]:
+        cs = c.get("securityContext") or {}
+        non_root = cs.get("runAsNonRoot", sc.get("runAsNonRoot"))
+        uid = cs.get("runAsUser", sc.get("runAsUser"))
+        if not non_root or uid == 0:
+            root.append(f"{p['metadata']['name']}/{c['name']}")
+if root:
+    print("    peut tourner en root : " + ", ".join(root))
+sys.exit(1 if root else 0)
 PY
+then ok "aucun conteneur du cœur ne peut tourner en root (runAsNonRoot, uid ≠ 0)"
+else ko "conteneur pouvant tourner en root"; fi
 # 2. l'admission refuse un pod privilégié dans l'espace de noms (profil « baseline » imposé)
 if kubectl -n "$NS" run intrus --image=busybox:1.36 --restart=Never --dry-run=server \
      --overrides='{"spec":{"containers":[{"name":"intrus","image":"busybox:1.36","securityContext":{"privileged":true}}]}}' \
@@ -126,19 +140,29 @@ SONDE='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompP
   "containers":[{"name":"sonde","image":"curlimages/curl:8.11.1","command":["sleep","600"],
   "resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"64Mi"}},
   "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}}]}}'
-kubectl -n "$NS" run sonde --image=curlimages/curl:8.11.1 --restart=Never --overrides="$SONDE" >/dev/null
-kubectl -n "$NS" wait --for=condition=Ready pod/sonde --timeout=180s >/dev/null
-if kubectl -n "$NS" exec sonde -- curl -fsS -m 10 http://sovra-core:8080/api/health; then
-  echo; ok "SOVRA Core répond dans l'espace de noms (résolution DNS et flux internes autorisés)"
-else ko "SOVRA Core injoignable depuis l'espace de noms"; fi
-if kubectl -n "$NS" exec sonde -- curl -sS -m 8 -o /dev/null https://1.1.1.1 2>/dev/null; then
-  ko "Internet joignable depuis un pod : le refus sortant n'est pas appliqué"
-else ok "Internet injoignable depuis un pod (refus sortant par défaut)"; fi
-kubectl run sonde-externe -n default --image=curlimages/curl:8.11.1 --restart=Never --command -- sleep 600 >/dev/null
-kubectl -n default wait --for=condition=Ready pod/sonde-externe --timeout=180s >/dev/null
-if kubectl -n default exec sonde-externe -- curl -sS -m 8 -o /dev/null "http://sovra-core.$NS:8080/api/health" 2>/dev/null; then
+# Chaque preuve NÉGATIVE (« injoignable ») n'est retenue qu'après un témoin POSITIF depuis la même sonde : une
+# sonde qui ne démarre pas, ou n'a pas de réseau, ne peut plus faire passer la recette.
+kubectl -n "$NS" run sonde --image=curlimages/curl:8.11.1 --restart=Never --overrides="$SONDE" >/dev/null \
+  || ko "sonde non créée"
+if ! kubectl -n "$NS" wait --for=condition=Ready pod/sonde --timeout=180s >/dev/null; then
+  ko "sonde de l'espace de noms non démarrée : preuves réseau impossibles"
+elif kubectl -n "$NS" exec sonde -- curl -fsS -m 10 http://sovra-core:8080/api/health; then
+  echo; ok "SOVRA Core répond dans l'espace de noms (témoin : DNS et flux internes autorisés)"
+  if kubectl -n "$NS" exec sonde -- curl -sS -m 8 -o /dev/null https://1.1.1.1 2>/dev/null; then
+    ko "Internet joignable depuis un pod : le refus sortant n'est pas appliqué"
+  else ok "Internet injoignable depuis un pod (refus sortant par défaut)"; fi
+else
+  ko "SOVRA Core injoignable depuis l'espace de noms (témoin positif en échec : preuve sortante non retenue)"
+fi
+kubectl run sonde-externe -n default --image=curlimages/curl:8.11.1 --restart=Never --command -- sleep 600 >/dev/null \
+  || ko "sonde externe non créée"
+if ! kubectl -n default wait --for=condition=Ready pod/sonde-externe --timeout=180s >/dev/null; then
+  ko "sonde externe non démarrée : preuve d'isolement impossible"
+elif ! kubectl -n default exec sonde-externe -- curl -sk -m 8 -o /dev/null https://kubernetes.default.svc 2>/dev/null; then
+  ko "sonde externe sans réseau (témoin : API Kubernetes injoignable) : preuve d'isolement non retenue"
+elif kubectl -n default exec sonde-externe -- curl -sS -m 8 -o /dev/null "http://sovra-core.$NS:8080/api/health" 2>/dev/null; then
   ko "SOVRA Core joignable depuis un autre espace de noms : le refus entrant n'est pas appliqué"
-else ok "SOVRA Core injoignable depuis un autre espace de noms (refus entrant par défaut)"; fi
+else ok "SOVRA Core injoignable depuis un autre espace de noms (témoin positif réussi, refus entrant par défaut)"; fi
 
 trier
 etape "Bilan"

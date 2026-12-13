@@ -120,7 +120,8 @@ def test_soap_xml_response():
             "<Score>87</Score></Alerte><Alerte><Id>A2</Id><Score>40</Score></Alerte></r></s:Body></s:Envelope>")
     conf = {"aml": {"nom": "AML", "actif": True, "mode": "rest", "modes": {"rest": {
         "connexion": {"url_base": "https://aml.test"},
-        "operations": {"alertes": {"capacite": "lcbft.alertes", "requete_http": {"methode": "POST", "chemin": "/ws",
+        "operations": {"alertes": {"capacite": "lcbft.alertes", "lecture_post": True,
+                                   "requete_http": {"methode": "POST", "chemin": "/ws",
                                                                                 "corps": "<q/>"},
                                    "reponse": {"format": "xml", "balise_enregistrement": "Alerte"},
                                    "correspondance": {"alerte_id": "Id", "score": "Score"}}}}}}}

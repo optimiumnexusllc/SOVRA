@@ -406,7 +406,15 @@ class Login(BaseModel):
     password: str = Field(max_length=256)
 
 
-ECHECS_CONNEXION: list[float] = []  # compte local unique : frein global (l'adresse IP peut être usurpée derrière proxy)
+# Compte local unique : frein GLOBAL (l'adresse IP peut être usurpée derrière un proxy). Compteur tenu dans la base,
+# commun à tous les processus et à toutes les répliques (en 3.28, il était propre à chaque processus : 10 essais
+# PAR processus, remis à zéro à chaque redémarrage).
+FREIN = ("frein_connexion", "compte-local")
+
+
+async def _echecs_recents(maintenant):
+    o = await S["store"].get_object(*FREIN) or {}
+    return [t for t in o.get("echecs") or [] if maintenant - t < 900]
 
 
 @app.post("/api/login")
@@ -414,15 +422,16 @@ async def login(body: Login):
     if settings.AUTH_MODE != "local":
         raise HTTPException(400, "Connexion locale désactivée (SSO actif)")
     maintenant = time.time()
-    ECHECS_CONNEXION[:] = [t for t in ECHECS_CONNEXION if maintenant - t < 900]
-    if len(ECHECS_CONNEXION) >= 10:  # 10 échecs en 15 min : connexion suspendue (audit + alerte de la conformité)
+    echecs = await _echecs_recents(maintenant)
+    if len(echecs) >= 10:  # 10 échecs en 15 min : connexion suspendue (audit + alerte de la conformité)
         raise HTTPException(429, "Trop d'échecs : connexion locale suspendue 15 minutes", headers={"Retry-After": "900"})
     if not settings.ADMIN_PASSWORD or not hmac.compare_digest(body.password.encode(), settings.ADMIN_PASSWORD.encode()):
-        ECHECS_CONNEXION.append(maintenant)
-        await audit.record("session.echec", "sovra.admin", None, echecs_15min=len(ECHECS_CONNEXION))
+        echecs = await _echecs_recents(maintenant) + [maintenant]
+        await S["store"].put_object(*FREIN, {"echecs": echecs[-50:]})
+        await audit.record("session.echec", "sovra.admin", None, echecs_15min=len(echecs))
         await asyncio.sleep(1.5)
         raise HTTPException(401, "Mot de passe incorrect")
-    ECHECS_CONNEXION.clear()
+    await S["store"].put_object(*FREIN, {"echecs": []})
     await audit.record("session.connexion", "sovra.admin", None)
     return {"token": auth.issue_local_token()}
 
@@ -1198,7 +1207,8 @@ async def feedback(fb: Feedback, user=Depends(auth.current_user)):
 
 @app.get("/api/retours")
 async def feedback_queue(statut: str | None = None, user=Depends(auth.require("sovra-admin", "conformite"))):
-    rows = [r for r in await S["store"].list_objects("retour", 300) if not statut or r.get("statut") == statut]
+    rows = [r for r in await S["store"].list_objects("retour", 300) if (not statut or r.get("statut") == statut)
+            and groupe.dans_filiale_active(user, r.get("filiale"))]
     return {"retours": rows, "a_traiter": sum(1 for r in rows if r.get("statut") == "a_traiter")}
 
 
@@ -1210,7 +1220,7 @@ class RetourReq(BaseModel):
 @app.post("/api/retours/{rid}")
 async def feedback_handle(rid: str, body: RetourReq, user=Depends(auth.require("sovra-admin", "conformite"))):
     r = await S["store"].get_object("retour", rid)
-    if not r:
+    if not r or not groupe.dans_filiale_active(user, r.get("filiale")):
         raise HTTPException(404, "Retour introuvable")
     if body.statut not in ("corrige", "sans_suite") or len(body.note.strip()) < 5:
         raise HTTPException(422, "Statut « corrige » ou « sans_suite », avec une note d'au moins 5 caractères")
@@ -1394,7 +1404,9 @@ async def upload(bg: BackgroundTasks, files: list[UploadFile] = File(...),
         raise HTTPException(409, "La couche CODEX est désactivée")
     if len(files) > 20:
         raise HTTPException(413, "20 fichiers au plus par envoi")
-    jobs, total = [], 0
+    # 1. tout le lot est lu et contrôlé AVANT d'enregistrer quoi que ce soit : un envoi refusé ne laisse ni tâche
+    #    « en file » orpheline ni entrée « document.ajout » dans le journal
+    lus, total = [], 0
     for f in files:
         raw = await f.read(MAX_FICHIER + 1)  # lecture bornée : un fichier énorme n'est jamais chargé en entier
         if len(raw) > MAX_FICHIER:
@@ -1402,6 +1414,9 @@ async def upload(bg: BackgroundTasks, files: list[UploadFile] = File(...),
         total += len(raw)
         if total > MAX_ENVOI:
             raise HTTPException(413, "300 Mo au plus par envoi : répartissez les fichiers en plusieurs envois")
+        lus.append((f, raw))
+    jobs = []
+    for f, raw in lus:
         jid = new_id("job_")
         await S["store"].create_job({"id": jid, "filename": f.filename, "collection": collection, "espace": espace,
                                      "status": "en_file", "progress": 0, "message": "En file d'attente",
@@ -1589,7 +1604,7 @@ async def codex_suite_save(body: SuiteReq, user=Depends(auth.require("sovra-admi
 
 @app.get("/api/codex/lacunes")
 async def codex_gaps(user=Depends(auth.require("sovra-admin", "conformite"))):
-    rows = await S["store"].list_objects("lacune", 500)
+    rows = [r for r in await S["store"].list_objects("lacune", 500) if groupe.dans_filiale_active(user, r.get("filiale"))]
     return {"lacunes": rag.gaps_summary(rows)[:100], "total": len(rows)}
 
 
@@ -1613,7 +1628,10 @@ async def search(req: SearchReq, user=Depends(auth.current_user)):
 @app.get("/api/approvals")
 async def approvals(status: str | None = None, pour_moi: bool = False, user=Depends(auth.current_user)):
     D = S["decisions"]
-    rows = [D.decorate(await D.ensure(a), user) for a in await S["store"].list_approvals(status, filiale=groupe.filiale_de(user))]
+    # en attente : toutes ; historique : les 500 plus récentes
+    rows = [D.decorate(a, user) for a in [await D.ensure(a) for a in await S["store"].list_approvals(
+        status, filiale=groupe.filiale_de(user), limit=None if status == "en_attente" else 500)]
+        if D.peut_consulter(a, user)]
     if pour_moi:
         rows = [a for a in rows if a.get("peut_signer")]
     return {"approvals": rows}
@@ -1647,6 +1665,8 @@ async def _approval_dans_filiale(aid, user):
 async def approval_get(aid: str, user=Depends(auth.current_user)):
     a = await _approval_dans_filiale(aid, user)
     a = await S["decisions"].ensure(a)
+    if not S["decisions"].peut_consulter(a, user):
+        raise HTTPException(404, "Demande introuvable")
     return {**S["decisions"].decorate(a, user), "evenements": await S["store"].list_approval_events(aid)}
 
 
@@ -1658,7 +1678,9 @@ async def decisions_kpis(user=Depends(auth.current_user)):
 @app.get("/api/decisions/matrice")
 async def decisions_matrix(user=Depends(auth.current_user)):
     m = S["decisions"].matrice(groupe.filiale_de(user))
-    return {k: m[k] for k in ("devise", "delais_h", "escalade", "regles", "motif_min")}
+    from .decisions import LIBELLES_ROLES, LIBELLES_TYPES
+    return {**{k: m[k] for k in ("devise", "delais_h", "escalade", "regles", "motif_min")},
+            "libelles": {"types": LIBELLES_TYPES, "roles": LIBELLES_ROLES}}
 
 
 # ── AUGUR : scoring ──────────────────────────────────────────────────────────
@@ -1751,7 +1773,7 @@ async def augur_promote(kind: str, body: Promotion, user=Depends(auth.require("d
 async def pret(body: dict, user=Depends(auth.current_user)):
     try:
         return tools.simuler_pret(**body)
-    except TypeError as e:
+    except (TypeError, tools.InvalidInput) as e:
         raise HTTPException(422, str(e))
 
 
@@ -1793,8 +1815,8 @@ async def alert_update(aid: str, u: AlertUpdate, user=Depends(auth.require("conf
         raise HTTPException(422, "Statut invalide")
     if u.statut == "close" and len(u.commentaire.strip()) < 5:
         raise HTTPException(422, "Motif de clôture obligatoire")
-    if groupe.actif() and not any(a["id"] == aid for a in await S["store"].list_alerts(
-            limit=5000, filiale=groupe.filiale_de(user))):
+    a = await S["store"].get_alert(aid)
+    if not a or not groupe.dans_filiale_active(user, a.get("filiale")):
         raise HTTPException(404, "Alerte introuvable")
     return await S["store"].update_alert(aid, statut=u.statut, commentaire=u.commentaire, traite_par=user.get("name"))
 
@@ -1971,7 +1993,7 @@ async def journal(kind: str, depuis: str | None = None, jusqua: str | None = Non
         raise HTTPException(404, "Journal inconnu")
     d1 = depuis or (date.today() - timedelta(days=30)).isoformat()
     d2 = jusqua or date.today().isoformat()
-    rows = await S["store"].audit_rows(kind, d1, d2)
+    rows = await S["store"].audit_rows(kind, d1, d2, filiale=groupe.filiale_de(user))  # cloisonnement
     await audit.record("audit.export", user.get("name"), kind, depuis=d1, jusqua=d2, lignes=len(rows))
     return Response(compliance.to_csv(kind, rows), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="sovra-{kind}-{d1}-{d2}.csv"'})
@@ -2278,6 +2300,10 @@ async def audit_entries(objet: str | None = None, type: str | None = None, apres
     out = []
     for r in rows:
         p = json.loads(r["canon"])
+        # cloisonnement : une entrée d'une autre filiale n'est pas montrée (la vérification de chaîne, elle, porte
+        # sur tout le journal et ne renvoie que des numéros et des empreintes)
+        if not groupe.dans_filiale_active(user, (p.get("contenu") or {}).get("filiale")):
+            continue
         out.append({"seq": r["seq"], "ts": r["ts"], "type": r["type"], "acteur": r["acteur"], "objet": r["objet"],
                     "contenu": p.get("contenu"), "hash": r["hash"], "prec": p.get("prec")})
     return {"entrees": list(reversed(out))}
@@ -2288,7 +2314,13 @@ async def audit_entries(objet: str | None = None, type: str | None = None, apres
 async def qualite(user=Depends(auth.current_user)):
     cases, path = quality.load_suite()
     usage = await S["store"].usage(14)
-    return {"runs": await S["store"].list_eval_runs(), "verification_14j": usage["verification"],
+    runs = await S["store"].list_eval_runs()
+    if not {"sovra-admin", "conformite"} & set(user["roles"]):
+        # les évaluations s'exécutent avec tous les rôles : leurs réponses (documents RH, conformité, données)
+        # ne sont montrées qu'à l'administration et à la conformité ; les autres voient les scores
+        runs = [{**r, "resultats": [{k: v for k, v in (x or {}).items() if k not in ("texte", "extrait", "reponse")}
+                                    for x in (r.get("resultats") or [])]} for r in runs]
+    return {"runs": runs, "verification_14j": usage["verification"],
             "satisfaction": usage["satisfaction"], "jeu": {"fichier": path, "cas": len(cases)}}
 
 
@@ -2422,7 +2454,8 @@ def _nexus(fn):
         try:
             return await fn(*a, **k)
         except ConnectorError as e:
-            raise HTTPException(422, str(e))
+            # « n'existe pas » (404) distinct de « paramètre invalide » (422) pour la CLI et les clients d'API
+            raise HTTPException(404 if str(e).startswith("connecteur inconnu") else 422, str(e))
     return run
 
 
@@ -2556,7 +2589,7 @@ async def rappro_run(rid: str, jour: str = "", user=Depends(auth.require("sovra-
 # ── API OpenAI-compatible (consommée via la passerelle CORTEX) ───────────────
 @app.get("/v1/models")
 async def v1_models(user=Depends(auth.current_user)):
-    ids = ["sovra-knowledge"] + [f"sovra-agent-{a['id']}" for a in agents.available(auth.ALL_ROLES)]
+    ids = ["sovra-knowledge"] + [f"sovra-agent-{a['id']}" for a in agents.available(user["roles"])]
     return {"object": "list", "data": [{"id": i, "object": "model", "owned_by": settings.BRAND} for i in ids]}
 
 
@@ -2568,7 +2601,11 @@ async def v1_chat(body: dict, user=Depends(auth.current_user)):
              " ".join(p.get("text", "") for p in m.get("content") or [] if isinstance(p, dict))}
             for m in body.get("messages", []) if m.get("role") in ("user", "assistant")]
     meta = body.get("metadata") or {}
-    run_user = dict(user, sub=body.get("user") or user["sub"])
+    # L'identité ne se choisit pas : seul le champ « user » transmis par la passerelle est retenu, préfixé, pour
+    # séparer les quotas et les traces des utilisateurs de la conversation (il ne vaut jamais une identité réelle).
+    run_user = dict(user)
+    if user.get("passerelle") and body.get("user"):
+        run_user["sub"] = "conversation:" + str(body["user"])[:64]
     gen = S["runner"].run(aid, msgs, run_user, meta.get("collection"), mode)
     cid, created = f"chatcmpl-{new_id()}", int(time.time())
 

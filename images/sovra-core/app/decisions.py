@@ -58,6 +58,17 @@ DEFAUT = {
 LIBELLES_ROLES = {"sovra-admin": "administrateur", "conseiller": "conseiller", "analyste-risque": "analyste risques",
                   "conformite": "conformité", "responsable": "responsable", "direction": "direction",
                   "data-scientist": "data scientist", "sovra-user": "collaborateur"}
+# Libellés des types de demande : source UNIQUE, servie à la console par /api/decisions/matrice
+LIBELLES_TYPES = {
+    "derogation_credit": "Dérogation crédit", "declaration_soupcon": "Déclaration de soupçon",
+    "blocage_carte": "Blocage de carte", "geste_commercial": "Geste commercial", "mise_a_jour_kyc": "Mise à jour KYC",
+    "cloture_dossier": "Clôture de dossier d'enquête", "promotion_modele": "Mise en production de modèle",
+    "mission_etape": "Point de contrôle de mission", "publication_assistant": "Publication d'assistant (Studio)",
+    "retablissement_document": "Rétablissement de document",
+    "publication_modele_mission": "Publication de modèle de mission", "activation_outil_mcp": "Activation d'outil MCP",
+    "installation_pack": "Installation de pack réglementaire", "validation_reglementaire": "Validation réglementaire",
+    "profil_reglementaire": "Profil réglementaire", "activation_connecteur": "Mise en service de connecteur",
+    "autre": "Action", "*": "Autres demandes"}
 
 
 def now():
@@ -138,12 +149,16 @@ class Decisions:
 
     # ── Historique + journal d'audit (point d'entrée unique) ─────────────────
     async def _event(self, aid, type_, auteur, contenu=None):
+        from . import groupe
         e = await self.store.add_approval_event(aid, type_, auteur, contenu)
+        a = await self.store.get_approval(aid)
+        # sous-chaîne d'audit de la filiale DE LA DEMANDE (l'escalade tourne en tâche de fond, hors de toute requête)
+        fil = {"filiale": (a or {}).get("filiale") or groupe.siege()} if groupe.actif() else {}
         if type_ == "decision":  # empreinte de la décision enregistrée : contrôle croisé à la vérification
             await audit.record("decision.finale", auteur, aid, statut=(contenu or {}).get("statut"),
-                               empreinte=audit.decision_fp(await self.store.get_approval(aid)))
+                               empreinte=audit.decision_fp(a), **fil)
         else:
-            await audit.record(f"decision.{type_}", auteur, aid, empreinte=audit.fp(contenu or {}))
+            await audit.record(f"decision.{type_}", auteur, aid, empreinte=audit.fp(contenu or {}), **fil)
         await self._notify(aid, type_, contenu or {})
         return e
 
@@ -159,17 +174,17 @@ class Decisions:
             await notifications.notify("decision.a_signer", f"À signer : {titre}",
                                        f"Signature {rang}/{len(a['signatures'])} attendue · échéance {str(a.get('echeance'))[:16]}",
                                        roles=nxt["roles"], lien=lien, niveau="action", exclure=a.get("requested_by"),
-                                       cle=f"sig:{aid}:{rang}")
+                                       cle=f"sig:{aid}:{rang}", filiale=a.get("filiale"))
         elif type_ == "escalade":
             await notifications.notify("decision.escalade", f"Escaladée (niveau {c.get('niveau')}) : {titre}",
                                        "Délai dépassé : la demande vous est transmise.", roles=c.get("roles"),
                                        lien=lien, niveau="alerte", exclure=a.get("requested_by"),
-                                       cle=f"esc:{aid}:{c.get('niveau')}")
+                                       cle=f"esc:{aid}:{c.get('niveau')}", filiale=a.get("filiale"))
         elif type_ == "decision":
             st = {"approuvee": "approuvée", "rejetee": "rejetée"}.get(c.get("statut"), c.get("statut"))
             await notifications.notify("decision.finale", f"Décision : {titre} — {st}", a.get("comment") or "",
                                        nom=a.get("requested_by"), lien=lien,
-                                       niveau="info" if c.get("statut") == "approuvee" else "alerte", cle=f"fin:{aid}")
+                                       niveau="info" if c.get("statut") == "approuvee" else "alerte", cle=f"fin:{aid}", filiale=a.get("filiale"))
 
     # ── Planification d'une demande ──────────────────────────────────────────
     def amount(self, a):
@@ -223,11 +238,34 @@ class Decisions:
     def escalation_roles(self, a):
         return [r for lvl in self.matrice(a.get("filiale"))["escalade"][:a.get("niveau_escalade") or 0] for r in lvl["roles"]]
 
+    @staticmethod
+    def meme_personne(ident, nom, user):
+        """Comparaison sur l'identifiant stable quand il est connu ; sur le nom pour les demandes antérieures."""
+        from . import groupe
+        if ident:
+            return ident == groupe.identite(user)
+        return nom is not None and nom == user.get("name")
+
+    def est_demandeur(self, a, user):
+        return self.meme_personne(a.get("requested_by_id"), a.get("requested_by"), user)
+
+    def peut_consulter(self, a, user):
+        """Besoin d'en connaître : une demande (déclaration de soupçon, blocage de carte…) n'est visible que de son
+        demandeur, de ses signataires possibles (rôles des signatures et de l'escalade) et du contrôle."""
+        roles = set(user.get("roles") or [])
+        if roles & {"conformite", "sovra-admin"} or user.get("demo") or self.est_demandeur(a, user):
+            return True
+        sigs = a.get("signatures") or []
+        if any(self.meme_personne(s.get("par_id"), s.get("par"), user) for s in sigs if s.get("par")):
+            return True
+        habilites = {r for s in sigs for r in s.get("roles") or []} | set(self.escalation_roles(a))
+        return bool(roles & habilites)
+
     def eligibility(self, a, user):
         """(peut_signer, index_signature, raison)."""
         if a.get("status") != "en_attente":
             return False, None, "demande déjà traitée"
-        if not self.demo and a.get("requested_by") == user.get("name"):
+        if not self.demo and self.est_demandeur(a, user):
             return False, None, "principe des quatre yeux : vous êtes le demandeur"
         from . import groupe
         if groupe.actif() and not self.demo:  # cloisonnement : on signe pour SA filiale
@@ -238,7 +276,7 @@ class Decisions:
                 return False, None, (f"signature réservée aux collaborateurs de la filiale {f} "
                                      "(groupe.signatures_groupe pour l'ouvrir aux fonctions du groupe)")
         sigs = a.get("signatures") or []
-        if any(s.get("par") == user.get("name") for s in sigs) and not self.demo:
+        if any(self.meme_personne(s.get("par_id"), s.get("par"), user) for s in sigs if s.get("par")) and not self.demo:
             return False, None, "vous avez déjà signé cette demande"
         roles, extra = set(user.get("roles") or []), set(self.escalation_roles(a))
         for i, s in enumerate(sigs):
@@ -275,19 +313,30 @@ class Decisions:
             raise DecisionError(403, why[0].upper() + why[1:])
         comment = (comment or "").strip()
         need = decision == "rejetee" or a.get("risk") == "critique"
-        if need and len(comment) < self.m["motif_min"]:
-            raise DecisionError(422, f"Motif obligatoire ({self.m['motif_min']} caractères minimum) pour "
+        motif_min = self.matrice(a.get("filiale"))["motif_min"]  # matrice de la filiale de la demande
+        if need and len(comment) < motif_min:
+            raise DecisionError(422, f"Motif obligatoire ({motif_min} caractères minimum) pour "
                                      + ("un rejet" if decision == "rejetee" else "approuver une demande critique"))
         before = a["signatures"]
         sigs = copy.deepcopy(before)
-        sigs[idx].update(par=user.get("name"), le=now().isoformat(), commentaire=comment or None, decision=decision)
+        from . import groupe
+        sigs[idx].update(par=user.get("name"), par_id=groupe.identite(user), le=now().isoformat(),
+                         commentaire=comment or None, decision=decision)
         final = decision == "rejetee" or all(s.get("par") for s in sigs)
         hook = self.hooks.get(a["kind"])
-        if final and hook:  # effets de bord externes AVANT d'enregistrer la décision finale (cohérence)
-            await hook("avant", {**a, "status": decision, "decided_by": user.get("name"), "comment": comment})
+        # 1. la signature est d'abord RÉSERVÉE (écriture conditionnelle) : deux signataires simultanés ne peuvent pas
+        #    déclencher chacun l'effet de bord ; le perdant reçoit 409 avant toute action
         upd = await self.store.update_approval_if(aid, before, signatures=sigs)
         if not upd:
             raise DecisionError(409, "La demande a été modifiée entre-temps (autre signataire) : rechargez")
+        # 2. effets de bord externes AVANT d'enregistrer la décision finale ; en cas d'échec, la signature est
+        #    annulée et la demande reste en attente, inchangée
+        if final and hook:
+            try:
+                await hook("avant", {**a, "status": decision, "decided_by": user.get("name"), "comment": comment})
+            except BaseException:
+                await self.store.update_approval_if(aid, sigs, signatures=before)
+                raise
         await self._event(aid, "signature", user.get("name"), {
             "decision": decision, "rang": idx + 1, "sur": len(sigs), "roles": sigs[idx]["roles"], "commentaire": comment})
         if not final:

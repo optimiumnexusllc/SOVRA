@@ -46,7 +46,8 @@ modes:
         capacite: wallet.transaction
         description: Statut d'une demande STK Push (nécessite le mot de passe horodaté Daraja)
         parametres: [{nom: reference, obligatoire: true}]
+        lecture_post: true     # interrogation de statut (POST imposé par Daraja), aucune écriture
         requete_http: {methode: POST, chemin: /mpesa/stkpushquery/v1/query,
-                       corps_json: {BusinessShortCode: A_RENSEIGNER, Password: A_RENSEIGNER, Timestamp: A_RENSEIGNER,
+                       corps_json: {BusinessShortCode: A_RENSEIGNER, Password: "${env:MPESA_PASSWORD}", Timestamp: A_RENSEIGNER,
                                     CheckoutRequestID: "{reference}"}}
         correspondance: {reference: CheckoutRequestID, statut: ResultDesc}

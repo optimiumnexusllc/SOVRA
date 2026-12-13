@@ -22,6 +22,7 @@
       rester disponibles dans le registre de la banque (ne pas les purger).
 """
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -54,10 +55,33 @@ def now():
 
 
 def version_tuple(v):
-    try:
-        return tuple(int(x) for x in v.strip().split("."))
-    except ValueError:
-        return (0,)
+    """« 3.30.0 », « 3.30 » (= 3.30.0) et « 3.30.0-rc1 » (avant 3.30.0). Une version illisible lève ValueError :
+    elle ne vaut jamais 0, ce qui désarmerait le contrôle anti-retour en arrière."""
+    m = re.fullmatch(r"\s*v?(\d+(?:\.\d+)*)(?:[-.]?(rc|beta|alpha|b|a)\.?(\d*))?\s*", str(v or ""))
+    if not m:
+        raise ValueError(f"version illisible : {v!r}")
+    nums = [int(x) for x in m.group(1).split(".")]
+    while len(nums) < 3:
+        nums.append(0)
+    while len(nums) > 3 and nums[-1] == 0:
+        nums.pop()
+    # une préversion se classe avant la version finale : (…, 0, n) < (…, 1, 0)
+    return (*nums, 0, int(m.group(3) or 0)) if m.group(2) else (*nums, 1, 0)
+
+
+# Rejeu d'un pg_dumpall dans des bases recréées : seules ces erreurs sont attendues (rôles et réglages communs
+# à toute l'instance, déjà présents). Toute autre erreur fait échouer la restauration.
+ERREURS_ATTENDUES = re.compile(r'role "[^"]+" already exists|rôle « [^»]+ » existe déjà|'
+                               r'current user cannot be dropped|cannot drop the currently open database')
+
+
+def erreurs_restauration(stderr):
+    return [l for l in (stderr or "").splitlines() if re.match(r"\s*(psql:.*?)?(ERROR|ERREUR)\b", l)
+            and not ERREURS_ATTENDUES.search(l)]
+
+
+SQL_VIDER = ("SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE);', datname) FROM pg_database "
+             "WHERE NOT datistemplate AND datname <> 'postgres' \\gexec")
 
 
 class Ops:
@@ -104,9 +128,20 @@ class Ops:
                 raise RuntimeError("sauvegarde PostgreSQL impossible")
 
     def restore_db(self, src):
-        self.dc("stop", "sovra-core", "sovra-surveillance", check=False)
-        self.sh("bash", "-c", f'gunzip -c "{src}" | (source "$SOVRA_HOME/lib/common.sh"; dc exec -T bastion-postgres '
-                              'psql -U sovra -d postgres -q -v ON_ERROR_STOP=0) >/dev/null')
+        """Remplace TOUTES les bases par celles du point : services arrêtés, bases supprimées puis recréées par le
+        rejeu du pg_dumpall (sans cela, le rejeu échouait en silence sur les objets existants et laissait les
+        données postérieures en place). Toute erreur inattendue fait échouer le retour arrière."""
+        services = [s for s in self.dc("config", "--services").split() if s != "bastion-postgres"]
+        if services:
+            self.dc("stop", *services, check=False)
+        psql = 'source "$SOVRA_HOME/lib/common.sh"; dc exec -T bastion-postgres psql -U sovra -d postgres -q'
+        r = subprocess.run(["bash", "-c", psql], cwd=self.home, input=SQL_VIDER, capture_output=True, text=True)
+        if r.returncode or erreurs_restauration(r.stderr):
+            raise RuntimeError(f"suppression des bases avant restauration impossible : {r.stderr.strip()[-400:]}")
+        r = subprocess.run(["bash", "-c", f'gunzip -c "{src}" | ({psql} -v ON_ERROR_STOP=0)'], cwd=self.home,
+                           capture_output=True, text=True)
+        if r.returncode or (err := erreurs_restauration(r.stderr)):
+            raise RuntimeError("restauration PostgreSQL en échec : " + " | ".join((err or [r.stderr])[:5])[-600:])
 
     def deploy(self):
         self.sh(str(self.home / "bin/sovra"), "apply")
@@ -178,8 +213,16 @@ class K8sOps(Ops):
         import gzip
         for app in self.APPS:  # plus aucune écriture pendant la restauration ; « deploy » rétablit les réplicas
             self.kubectl("scale", f"deployment/{app}", "--replicas=0", check=False)
-        self.kubectl("exec", "-i", self.primary(), "-c", "postgres", "--", "psql", "-d", "postgres", "-q",
-                     "-v", "ON_ERROR_STOP=0", inp=gzip.decompress(Path(src).read_bytes()).decode())
+        pod = self.primary()
+        psql = [*self._kubectl_cmd(), "-n", self.ns, "exec", "-i", pod, "-c", "postgres", "--", "psql", "-d",
+                "postgres", "-q"]
+        r = subprocess.run(psql, cwd=self.home, input=SQL_VIDER, capture_output=True, text=True)
+        if r.returncode or erreurs_restauration(r.stderr):
+            raise RuntimeError(f"suppression des bases avant restauration impossible : {r.stderr.strip()[-400:]}")
+        r = subprocess.run([*psql, "-v", "ON_ERROR_STOP=0"], cwd=self.home, capture_output=True, text=True,
+                           input=gzip.decompress(Path(src).read_bytes()).decode())
+        if r.returncode or (err := erreurs_restauration(r.stderr)):
+            raise RuntimeError("restauration PostgreSQL en échec : " + " | ".join((err or [r.stderr])[:5])[-600:])
 
     def deploy(self):
         """Régénère et applique les manifestes, puis attend la fin des déploiements (échec = exception)."""
@@ -296,9 +339,13 @@ class Upgrader:
     def upgrade(self, pkg, auto_rollback=True, delai=600, with_db=True):
         de = (self.home / "VERSION").read_text().strip()
         src, vers = self.read_package(pkg)
-        if version_tuple(vers) < version_tuple(de):
+        try:
+            v_nouv, v_inst = version_tuple(vers), version_tuple(de)
+        except ValueError as e:
+            raise SystemExit(f"Mise à jour refusée : {e}")
+        if v_nouv < v_inst:
             raise SystemExit(f"{vers} est antérieure à {de} : utilisez « sovra rollback » pour revenir en arrière")
-        if vers == de:
+        if v_nouv == v_inst:
             raise SystemExit(f"SOVRA {de} est déjà installé")
         self.log(f"Mise à jour {de} → {vers}")
         point = self.create_point(de, vers, with_db)
@@ -373,9 +420,14 @@ def main(argv):
         return 0 if r["resultat"] == "reussie" else 1
     if cmd == "rollback":
         with_data = "--avec-donnees" in args
-        if with_data and input("  La base sera remplacée par celle du point : l'activité postérieure sera PERDUE.\n"
-                               "  Tapez RESTAURER pour confirmer : ").strip() != "RESTAURER":
-            raise SystemExit("Annulé.")
+        if with_data and "--oui" not in args:
+            try:
+                rep = input("  La base sera remplacée par celle du point : l'activité postérieure sera PERDUE.\n"
+                            "  Tapez RESTAURER pour confirmer : ").strip()
+            except EOFError:
+                raise SystemExit("Confirmation impossible sans terminal : ajoutez --oui (rollback --avec-donnees --oui)")
+            if rep != "RESTAURER":
+                raise SystemExit("Annulé.")
         pos = [a for a in args if not a.startswith("-")]
         return 0 if u.rollback(pos[0] if pos else None, with_data)["resultat"] == "reussi" else 1
     if cmd == "points":

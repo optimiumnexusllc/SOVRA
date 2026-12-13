@@ -15,7 +15,7 @@ log = logging.getLogger("sovra.notifications")
 
 
 async def notify(type_, titre, message="", *, roles=None, utilisateur=None, nom=None, lien=None, niveau="info",
-                 cle=None, exclure=None):
+                 cle=None, exclure=None, filiale=None):
     """roles : rôles destinataires ; utilisateur / nom : personne destinataire ; exclure : nom à ne pas notifier
     (l'auteur de l'action). Ne lève jamais : une notification ne doit pas faire échouer l'action qui la produit."""
     if STORE is None or not (roles or utilisateur or nom):
@@ -24,7 +24,10 @@ async def notify(type_, titre, message="", *, roles=None, utilisateur=None, nom=
         nid = "ntf_" + (hashlib.sha256(cle.encode()).hexdigest()[:20] if cle else new_id())
         if cle and await STORE.get_object("notification", nid):
             return None
-        n = await STORE.put_object("notification", nid, {
+        from . import groupe
+        # groupe multi-filiales : une notification adressée à des RÔLES ne vise que les personnes de cette filiale
+        filiale = filiale or groupe.courante()
+        n = await STORE.put_object("notification", nid, {"filiale": filiale,
             "type": type_, "titre": titre[:200], "message": (message or "")[:500], "lien": lien, "niveau": niveau,
             "roles": sorted(set(roles or [])), "utilisateur": utilisateur, "nom": nom, "exclure": exclure,
             "le": now_iso()})
@@ -43,6 +46,9 @@ def visible(n, user):
         return True
     if n.get("nom") and n["nom"] == user.get("name"):
         return True
+    from . import groupe
+    if groupe.actif() and n.get("filiale") and not groupe.peut_voir(user, n["filiale"]):
+        return False  # cloisonnement : un rôle ne donne pas accès aux demandes d'une autre filiale
     return bool(set(n.get("roles") or []) & set(user.get("roles") or []))
 
 

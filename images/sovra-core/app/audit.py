@@ -178,16 +178,23 @@ class Journal:
                     log.error("copie externe du sceau de filiale impossible : %s", e)
         return faits
 
-    def external_seals(self):
+    def external_seals(self, filiales=False):
+        """Copie externe des sceaux. Le même fichier reçoit les sceaux du journal ET ceux des sous-chaînes de
+        filiale (clé « filiale ») : chacun est relu avec son propre format."""
         if not self.seal_file or not self.seal_file.exists():
             return []
         out = []
         for line in self.seal_file.read_text().splitlines():
             try:
                 s = json.loads(line)
-                out.append({k: s[k] for k in ("seq", "hash", "ts", "cle", "signature")})
-            except (ValueError, KeyError):
-                out.append({"illisible": line[:80]})
+                if ("filiale" in s) != filiales:
+                    continue
+                champs = ("filiale", "fil_seq", "hash", "ts", "cle", "signature") if filiales else \
+                    ("seq", "hash", "ts", "cle", "signature")
+                out.append({k: s[k] for k in champs})
+            except (ValueError, KeyError, TypeError):
+                if not filiales:
+                    out.append({"illisible": line[:80]})
         return out
 
     # ── Vérification ─────────────────────────────────────────────────────────
@@ -230,6 +237,13 @@ class Journal:
             after = page[-1]["seq"]
 
         # Sceaux : en base ET copie externe ; seules les clés de confiance (configuration) sont acceptées
+        # sceaux de filiale de la copie externe : signature vérifiée avec les clés de confiance
+        for s in self.external_seals(filiales=True):
+            key = self.trusted.get(s["cle"])
+            if key is None:
+                add("sceau_filiale_cle_inconnue", None, f"filiale {s['filiale']} : clé {s['cle']} non reconnue")
+            elif not verify_signature(key, seal_message_filiale(s), s["signature"]):
+                add("sceau_filiale_signature_invalide", None, f"filiale {s['filiale']} jusqu'à {s['fil_seq']}")
         db_seals, ext = await self.store.list_seals(), self.external_seals()
         uniq = {}
         for s in db_seals + ext:

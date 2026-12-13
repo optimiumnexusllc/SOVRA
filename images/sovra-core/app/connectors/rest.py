@@ -10,7 +10,13 @@ import xml.etree.ElementTree as ET
 
 import httpx
 
+from urllib.parse import quote
+
 from .core import ConnectorError, Driver, TransientError, dig, resolve_env
+
+# Lecture seule : GET. POST seulement pour une opération de CONSULTATION déclarée comme telle (SOAP, filtrage,
+# interrogation de statut), marquée « lecture_post: true » dans son profil et validée à l'activation (quatre yeux).
+METHODES_LECTURE = {"GET", "HEAD"}
 
 
 def fill(template, params):
@@ -24,6 +30,16 @@ def fill(template, params):
         return {k: fill(v, params) for k, v in template.items()}
     if isinstance(template, list):
         return [fill(v, params) for v in template]
+    return template
+
+
+def chemin(template, params):
+    """Chemin d'URL : chaque valeur est encodée (« / », « ? », « # » et « .. » ne changent jamais de ressource)."""
+    for k, v in params.items():
+        s = str(v)
+        if ".." in s:
+            raise ConnectorError(f"paramètre {k} : « .. » refusé dans un chemin")
+        template = template.replace("{" + k + "}", quote(s, safe=""))
     return template
 
 
@@ -96,14 +112,19 @@ class RestDriver(Driver):
 
     async def fetch(self, op, params):
         req = op.get("requete_http") or {}
-        method = req.get("methode", "GET").upper()
-        headers = {**(await self.auth_headers()), **resolve_env(fill(req.get("entetes") or {}, params))}
+        method = str(req.get("methode", "GET")).upper()
+        if method not in METHODES_LECTURE and not (method == "POST" and op.get("lecture_post")):
+            raise ConnectorError(f"méthode {method} refusée : les connecteurs sont en lecture seule "
+                                 "(POST de consultation : « lecture_post: true » sur l'opération)")
+        # secrets résolus dans le MODÈLE, avant d'y placer les valeurs de l'appelant : une valeur « ${env:…} »
+        # fournie par un utilisateur ou un modèle n'est jamais développée
+        headers = {**(await self.auth_headers()), **fill(resolve_env(req.get("entetes") or {}), params)}
         kw = {"params": {k: v for k, v in fill(req.get("parametres") or {}, params).items() if v not in ("", None)}}
         if "corps_json" in req:
-            kw["json"] = resolve_env(fill(req["corps_json"], params))
+            kw["json"] = fill(resolve_env(req["corps_json"]), params)
         elif "corps" in req:
-            kw["content"] = resolve_env(fill(req["corps"], params)).encode()
-        r = await self.http().request(method, fill(req["chemin"], params), headers=headers, **kw)
+            kw["content"] = fill(resolve_env(req["corps"]), params).encode()
+        r = await self.http().request(method, chemin(req["chemin"], params), headers=headers, **kw)
         if r.status_code == 401 and self.token:  # jeton expiré : on l'oublie, la tentative suivante en obtient un neuf
             self.token = None
             raise TransientError("HTTP 401 : jeton expiré, renouvellement")
@@ -125,7 +146,7 @@ class RestDriver(Driver):
         pages = 1
         while pg and dig(body, pg.get("suite")) and pages < int(pg.get("max_pages", 20)):
             kw["params"] = {**kw["params"], pg["parametre"]: dig(body, pg["curseur"])}
-            r = await self.http().request(method, fill(req["chemin"], params), headers=headers, **kw)
+            r = await self.http().request(method, chemin(req["chemin"], params), headers=headers, **kw)
             if r.status_code >= 400:
                 raise TransientError(f"HTTP {r.status_code} en page {pages + 1}") if r.status_code >= 500 else \
                     ConnectorError(f"HTTP {r.status_code} en page {pages + 1}")

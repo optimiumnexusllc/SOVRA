@@ -151,7 +151,7 @@ export default function App({ config }: { config: Config }) {
             </div>
             <div className="mt-1.5 truncate text-[11px] text-muted">{config.plan.chat_model}</div>
             <div className="mt-2 flex gap-1.5">
-              <Badge tone="accent">{config.plan.accelerator === 'nvidia' ? `${config.plan.gpu_count} GPU` : 'CPU'}</Badge>
+              <Badge tone="accent">{['nvidia', 'amd'].includes(config.plan.accelerator) ? `${config.plan.gpu_count} GPU` : 'CPU'}</Badge>
               <Badge>{config.plan.engine}</Badge>
               <Badge>v{config.version}</Badge>
             </div>

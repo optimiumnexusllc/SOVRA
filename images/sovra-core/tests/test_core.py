@@ -93,7 +93,7 @@ def test_tools_units():
     assert not tools.verifier_iban("FR76 3000 6000 0112 3456 7890 188")["valide"]
     p = tools.simuler_pret(200000, 3.0, 20, 0, revenus_mensuels=5000)
     assert abs(p["mensualite_hors_assurance"] - 1109.20) < 0.05
-    assert p["conforme_hcsf"]
+    assert p["dans_le_seuil"]
 
 
 def test_sql_guard():

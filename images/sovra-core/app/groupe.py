@@ -24,6 +24,9 @@ from fastapi import HTTPException
 
 from . import settings
 
+# identifiant STABLE de l'utilisateur de la requête (revendication « sub » OIDC, jamais le nom affiché) : il porte le
+# principe des quatre yeux (demandeur ≠ signataire), que le nom affiché, modifiable par l'utilisateur, ne garantit pas
+IDENTITE = contextvars.ContextVar("sovra_identite", default=None)
 FILIALE = contextvars.ContextVar("sovra_filiale", default=None)  # filiale active de la requête (journal d'audit)
 GROUPE_NIVEAU = "groupe"
 _ID = re.compile(r"^[a-z][a-z0-9-]{1,23}$")
@@ -201,12 +204,18 @@ def active(user, demandee=None):
 
 def resoudre(user, demandee=None):
     """Complète l'utilisateur (périmètre, filiale active) et fixe la filiale de la requête."""
+    IDENTITE.set(identite(user))
     if not actif():
         return user
     user["filiale"] = active(user, demandee)
     user["perimetre"] = perimetre(user)
     FILIALE.set(user["filiale"])
     return user
+
+
+def identite(user):
+    """Identifiant immuable : « id » (sub OIDC) s'il existe, sinon l'identifiant de connexion."""
+    return (user or {}).get("id") or (user or {}).get("sub")
 
 
 def filiale_de(user):

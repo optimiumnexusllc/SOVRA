@@ -62,7 +62,8 @@ def _verify_oidc(tok):
     # ou dans une revendication « filiales » posée par un mappeur d'attribut
     fil = p.get("filiales")
     fil = [fil] if isinstance(fil, str) else list(fil or [])
-    return {"sub": p.get("preferred_username") or p.get("sub"), "name": p.get("name") or p.get("preferred_username"),
+    return {"sub": p.get("preferred_username") or p.get("sub"), "id": p.get("sub"),
+            "name": p.get("name") or p.get("preferred_username"),
             "email": p.get("email"), "roles": [r for r in roles if r in ALL_ROLES] or ["sovra-user"],
             "filiales": fil + groupe.jetons_depuis_groupes(p.get("groups")),
             "groupes_annuaire": list(p.get("groups") or [])}
@@ -82,6 +83,11 @@ async def current_user(authorization: str = Header(None), x_sovra_filiale: str =
     if settings.CORE_API_KEY and hmac.compare_digest(tok, settings.CORE_API_KEY):
         return groupe.resoudre({"sub": "service", "name": "Service interne", "roles": ALL_ROLES, "service": True},
                                x_sovra_filiale)
+    # Passerelle de conversation (LiteLLM, utilisée par LibreChat) : elle ne connaît pas l'utilisateur final, donc
+    # jamais plus que les droits d'un utilisateur simple, au siège seulement (pas de filiale choisie par en-tête).
+    if settings.CORE_GATEWAY_KEY and hmac.compare_digest(tok, settings.CORE_GATEWAY_KEY):
+        return groupe.resoudre({"sub": "passerelle", "name": "Passerelle de conversation", "roles": ["sovra-user"],
+                                "passerelle": True, "filiales": [groupe.siege()] if groupe.actif() else []}, None)
     user = _verify_oidc(tok) if settings.AUTH_MODE == "oidc" else _verify_local(tok)
     if not user:
         raise HTTPException(401, "Session invalide ou expirée")

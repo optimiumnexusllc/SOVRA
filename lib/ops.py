@@ -285,8 +285,10 @@ def main(argv):
         return vault_remise(ROOT / "generated/secrets/vault-init.json", "--confirme-remise" in argv)
     import yaml
     env_path = ROOT / ".env"
-    env = read_env(env_path)
+    env = read_env(env_path) if env_path.exists() else {}
     cfg = yaml.safe_load((ROOT / "sovra.yaml").read_text())
+    if not env.get("SOVRA_DOMAIN"):
+        raise OpsError("Configuration non générée (.env absent ou incomplet) : lancez « sovra apply »")
     dom, port = env["SOVRA_DOMAIN"], env.get("SOVRA_HTTPS_PORT", "443")
     ca = str(ROOT / "generated/certs/ca.crt")
     api = lambda sub, **kw: Api(f"https://{sub}.{dom}:{port}", resolve_ip="127.0.0.1", cafile=ca, **kw)  # noqa: E731
@@ -319,8 +321,18 @@ def main(argv):
             print("    remettez ces parts puis « sovra vault remise » qui vérifie et détruit le fichier.")
     elif cmd == "vault-unseal":
         _init = json.loads(init_file.read_text()) if init_file.exists() else {}
-        keys = (_init.get("keys_b64") or _init.get("keys_base64")) if init_file.exists() else \
-            [input(f"  Part {i + 1}/3 : ").strip() for i in range(3)]
+        import base64 as b64
+        clair = [k for k in (_init.get("keys_b64") or _init.get("keys_base64") or [])
+                 if len(b64.b64decode(k)) <= 64] if _init else []  # parts en clair : 33 octets ; chiffrées : bien plus
+        if clair:  # parts encore en clair sur le serveur (installation sans dépositaires)
+            keys = clair[:3]
+        else:
+            # parts chiffrées pour leurs dépositaires (ou fichier détruit après la remise) : chacun saisit SA part
+            # déchiffrée (gpg --decrypt), sans écho à l'écran
+            import getpass
+            if _init.get("depositaires"):
+                print("  Parts remises à : " + ", ".join(_init["depositaires"]) + " (3 parts nécessaires).")
+            keys = [getpass.getpass(f"  Part {i + 1}/3 (saisie masquée) : ").strip() for i in range(3)]
         vault_unseal(api("vault"), keys)
         print("  ✔ Coffre descellé.")
     elif cmd == "vault-filiales":
@@ -378,5 +390,7 @@ def main(argv):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv) or 0)
-    except (OpsError, OSError, KeyError) as e:
+    except KeyError as e:
+        sys.exit(f"  ✘ Réglage manquant : {e} (lancez « sovra apply », puis réessayez)")
+    except (OpsError, OSError) as e:
         sys.exit(f"  ✘ {e}")
