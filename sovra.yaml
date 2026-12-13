@@ -270,6 +270,8 @@ connecteurs:
 # ── AEGIS : sécurité / conformité ──────────────────────────────────────────
 aegis:
   pii_guardrail: true                     # masquage auto des données personnelles avant le LLM
+  clients_api: []                         # clients OIDC (Keycloak) dont les jetons ouvrent l'API, en plus de la console
+                                          # (ex. agents-mcp) ; les jetons de Grafana, Langfuse, LibreChat sont refusés
   langue_pii: fr                          # détection des noms en français (image AEGIS Presidio FR)
   pii_entities: ["IBAN_CODE", "RIB_AFRIQUE", "CREDIT_CARD", "EMAIL_ADDRESS", "PHONE_NUMBER", "PERSON",
                  "ID_DOCUMENT", "IP_ADDRESS"]

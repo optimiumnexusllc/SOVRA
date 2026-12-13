@@ -1,6 +1,7 @@
 // SOVRA Console — accès API, authentification (démo / locale / OIDC PKCE) et flux SSE
 
 export type Config = {
+  public?: boolean
   brand: {
     name: string; organization: string; tagline: string; primary_color: string; accent_color: string; logo_url?: string
     short_name?: string; icon_url?: string; login_background_url?: string; colors?: Record<string, string>
@@ -95,6 +96,11 @@ export async function bootstrap(): Promise<{ config: Config; authed: boolean }> 
     history.replaceState(null, '', '/' + (saved.back || ''))
   }
   await ensureFresh()
+  if (token) {  // configuration complète (plan, modèles, groupe) : réservée aux utilisateurs authentifiés
+    const complet = await (await fetch('/api/config', { headers: await headers() })).json()
+    if (complet.public) return { config: cfg!, authed: false }  // jeton refusé par le serveur
+    cfg = complet
+  }
   return { config: cfg!, authed: !!token }
 }
 

@@ -599,6 +599,8 @@ def render(args):
         "SOVRA_VERSION": (ROOT / "VERSION").read_text().strip() if (ROOT / "VERSION").exists() else "dev",
         "SOVRA_LAYERS": ",".join(l for l in LAYERS if plan.on(l)),
         "CORE_AUTH_MODE": "oidc" if plan.on("aegis") else "local",
+        # clients OIDC dont les jetons ouvrent l'API de SOVRA Core (console + agents externes déclarés)
+        "OIDC_CLIENTS": ",".join(["console", *[str(c) for c in (cfg.get("aegis") or {}).get("clients_api") or []]]),
         "CORE_RAG_MULTIQUERY": "1" if (cfg.get("core") or {}).get("rag_multiquery", True) else "0",
         "CONVERSATIONS_RETENTION_DAYS": str(((cfg.get("core") or {}).get("conservation") or {}).get("conversations_jours", 90)),
         "GAPS_RETENTION_DAYS": str(((cfg.get("core") or {}).get("conservation") or {}).get("lacunes_jours", 180)),

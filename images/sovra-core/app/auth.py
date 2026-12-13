@@ -50,9 +50,12 @@ def _verify_oidc(tok):
     import jwt
     try:
         key = _jwk_client().get_signing_key_from_jwt(tok).key
+        # audience : Keycloak met « account » dans aud ; le client émetteur est dans « azp » (vérifié ci-dessous)
         p = jwt.decode(tok, key, algorithms=["RS256"], issuer=settings.OIDC_ISSUER,
-                       options={"verify_aud": False})
+                       options={"verify_aud": False, "require": ["exp", "iat", "iss"]})
     except Exception:
+        return None
+    if p.get("azp") not in settings.OIDC_CLIENTS:  # jeton d'une autre application du royaume : refusé
         return None
     roles = (p.get("realm_access") or {}).get("roles", [])
     # groupe multi-filiales : périmètre lu dans les groupes de l'annuaire (/Filiales/ci, /Regulateurs/umoa, /Groupe)
@@ -86,6 +89,14 @@ async def current_user(authorization: str = Header(None), x_sovra_filiale: str =
     if notifications.STORE is not None:
         await diffusion.remember(notifications.STORE, user)  # annuaire des destinataires (au plus 1 fois/heure)
     return groupe.resoudre(user, x_sovra_filiale)
+
+
+async def utilisateur_facultatif(authorization, x_sovra_filiale=None):
+    """Utilisateur si un jeton valide est présenté, sinon None (jamais d'erreur) : pages publiques enrichies."""
+    try:
+        return await current_user(authorization, x_sovra_filiale)
+    except HTTPException:
+        return None
 
 
 def require(*roles):

@@ -7,6 +7,7 @@
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -15,7 +16,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse, FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -315,9 +316,60 @@ async def _housekeeping(store):
         await asyncio.sleep(6 * 3600)
 
 
+# Documentation interactive de l'API : démonstration ou API_DOCS=1 seulement (cartographie de l'API non publiée)
+_DOCS = settings.DEMO or os.environ.get("API_DOCS") == "1"
 app = FastAPI(title=f"{settings.BRAND} Core", version=settings.VERSION, lifespan=lifespan,
-              docs_url="/api/docs", openapi_url="/api/openapi.json")
+              docs_url="/api/docs" if _DOCS else None, openapi_url="/api/openapi.json" if _DOCS else None)
 S = STATE  # raccourci
+
+
+def _origine(url):
+    m = re.match(r"^(https?://[^/]+)", url or "")
+    return m.group(1) if m else ""
+
+
+def entetes_securite(docs=False):
+    """Politique de sécurité du contenu : scripts, connexions et images de la seule plateforme. Une réponse du
+    modèle détournée (injection dans un document) ne peut ni charger une image externe pour exfiltrer des données,
+    ni exécuter de script ; la console ne peut pas être encadrée par un autre site."""
+    sso = _origine(settings.OIDC_ISSUER)
+    csp = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+           f"font-src 'self' data:; connect-src 'self'{' ' + sso if sso else ''}; frame-src 'none'; "
+           f"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'{' ' + sso if sso else ''}")
+    if docs:  # page Swagger UI seule (démonstration / API_DOCS=1) : scripts et feuilles du CDN de FastAPI
+        csp = csp.replace("script-src 'self'", "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net") \
+                 .replace("style-src 'self'", "style-src 'self' https://cdn.jsdelivr.net") \
+                 .replace("img-src 'self'", "img-src 'self' https://fastapi.tiangolo.com")
+    return [(b"content-security-policy", csp.encode()), (b"x-content-type-options", b"nosniff"),
+            (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"),
+            (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=()"),
+            (b"cross-origin-opener-policy", b"same-origin"),
+            (b"strict-transport-security", b"max-age=31536000; includeSubDomains")]
+
+
+class EntetesSecurite:
+    """Middleware ASGI pur (compatible avec les flux SSE) : en-têtes ajoutés à toute réponse HTTP."""
+
+    def __init__(self, app_asgi):
+        self.app = app_asgi
+        self.entetes = entetes_securite()
+        self.entetes_docs = entetes_securite(docs=True)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        entetes = self.entetes_docs if _DOCS and scope.get("path") == "/api/docs" else self.entetes
+
+        async def envoyer(message):
+            if message["type"] == "http.response.start":
+                presents = {k.lower() for k, _ in message.get("headers", [])}
+                message["headers"] = list(message.get("headers", [])) + [
+                    (k, v) for k, v in entetes if k not in presents]
+            await send(message)
+        return await self.app(scope, receive, envoyer)
+
+
+app.add_middleware(EntetesSecurite)
 
 
 def sse(gen):
@@ -338,25 +390,39 @@ async def health():
 
 
 @app.get("/api/config")
-async def config():
+async def config(authorization: str = Header(None)):
+    """Avant connexion : seulement ce qu'il faut pour afficher la page de connexion (marque, mode d'authentification).
+    Le plan matériel, les modèles, les adresses internes et l'organisation du groupe ne sont donnés qu'à un
+    utilisateur authentifié (reconnaissance de la plateforme impossible sans compte)."""
     p = settings.platform()
-    return {**p, "version": settings.VERSION, "demo": settings.DEMO, "domain": settings.DOMAIN,
-            "enabled_layers": settings.LAYERS,
-            "auth": {"mode": settings.AUTH_MODE, "issuer": settings.OIDC_ISSUER, "client_id": settings.OIDC_CLIENT_ID}}
+    public = {"brand": p.get("brand"), "version": settings.VERSION, "demo": settings.DEMO, "domain": settings.DOMAIN,
+              "auth": {"mode": settings.AUTH_MODE, "issuer": settings.OIDC_ISSUER, "client_id": settings.OIDC_CLIENT_ID}}
+    if settings.AUTH_MODE != "demo" and not await auth.utilisateur_facultatif(authorization):
+        return {**public, "public": True}
+    return {**p, **public, "enabled_layers": settings.LAYERS}
 
 
 class Login(BaseModel):
-    password: str
+    password: str = Field(max_length=256)
+
+
+ECHECS_CONNEXION: list[float] = []  # compte local unique : frein global (l'adresse IP peut être usurpée derrière proxy)
 
 
 @app.post("/api/login")
 async def login(body: Login):
     if settings.AUTH_MODE != "local":
         raise HTTPException(400, "Connexion locale désactivée (SSO actif)")
-    if not settings.ADMIN_PASSWORD or body.password != settings.ADMIN_PASSWORD:
-        await audit.record("session.echec", "sovra.admin", None)
+    maintenant = time.time()
+    ECHECS_CONNEXION[:] = [t for t in ECHECS_CONNEXION if maintenant - t < 900]
+    if len(ECHECS_CONNEXION) >= 10:  # 10 échecs en 15 min : connexion suspendue (audit + alerte de la conformité)
+        raise HTTPException(429, "Trop d'échecs : connexion locale suspendue 15 minutes", headers={"Retry-After": "900"})
+    if not settings.ADMIN_PASSWORD or not hmac.compare_digest(body.password.encode(), settings.ADMIN_PASSWORD.encode()):
+        ECHECS_CONNEXION.append(maintenant)
+        await audit.record("session.echec", "sovra.admin", None, echecs_15min=len(ECHECS_CONNEXION))
         await asyncio.sleep(1.5)
         raise HTTPException(401, "Mot de passe incorrect")
+    ECHECS_CONNEXION.clear()
     await audit.record("session.connexion", "sovra.admin", None)
     return {"token": auth.issue_local_token()}
 
@@ -1304,6 +1370,9 @@ async def documents(collection: str | None = None, user=Depends(auth.current_use
     return {"documents": docs, "collections": colls, "espaces": sorted(esp)}
 
 
+MAX_FICHIER, MAX_ENVOI = 100 * 1024 * 1024, 300 * 1024 * 1024
+
+
 @app.post("/api/documents")
 async def upload(bg: BackgroundTasks, files: list[UploadFile] = File(...),
                  collection: str = Form(settings.DEFAULT_COLLECTION), espace: str = Form("general"),
@@ -1323,11 +1392,16 @@ async def upload(bg: BackgroundTasks, files: list[UploadFile] = File(...),
         raise HTTPException(403, "Espace documentaire non autorisé")
     if not settings.layer_on("codex") and not settings.DEMO:
         raise HTTPException(409, "La couche CODEX est désactivée")
-    jobs = []
-    for f in files[:20]:
-        raw = await f.read()
-        if len(raw) > 100 * 1024 * 1024:
+    if len(files) > 20:
+        raise HTTPException(413, "20 fichiers au plus par envoi")
+    jobs, total = [], 0
+    for f in files:
+        raw = await f.read(MAX_FICHIER + 1)  # lecture bornée : un fichier énorme n'est jamais chargé en entier
+        if len(raw) > MAX_FICHIER:
             raise HTTPException(413, f"{f.filename} : 100 Mo maximum")
+        total += len(raw)
+        if total > MAX_ENVOI:
+            raise HTTPException(413, "300 Mo au plus par envoi : répartissez les fichiers en plusieurs envois")
         jid = new_id("job_")
         await S["store"].create_job({"id": jid, "filename": f.filename, "collection": collection, "espace": espace,
                                      "status": "en_file", "progress": 0, "message": "En file d'attente",
@@ -1401,7 +1475,10 @@ async def supply_original(doc_id: str, file: UploadFile = File(...),
                           user=Depends(auth.require("sovra-admin", "conformite"))):
     await _doc_in_scope(doc_id, user)
     try:
-        return await S["codex"].supply_original(doc_id, await file.read(), user)
+        raw = await file.read(MAX_FICHIER + 1)
+        if len(raw) > MAX_FICHIER:
+            raise HTTPException(413, "100 Mo maximum")
+        return await S["codex"].supply_original(doc_id, raw, user)
     except LookupError as e:
         raise HTTPException(409, str(e))
     except PermissionError as e:

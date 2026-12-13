@@ -57,6 +57,7 @@ services:
       OIDC_ISSUER: https://auth.${SOVRA_DOMAIN}/realms/${SOVRA_REALM}
       OIDC_INTERNAL_BASE: http://aegis-keycloak:8080/realms/${SOVRA_REALM}
       OIDC_CLIENT_ID: console
+      OIDC_CLIENTS: ${OIDC_CLIENTS:-console}
       ANNUAIRE_CLIENT_SECRET: ${OIDC_ANNUAIRE_SECRET:-}
       CORE_API_KEY: ${CORE_API_KEY}
       SESSION_SECRET: ${CORE_SESSION_SECRET}

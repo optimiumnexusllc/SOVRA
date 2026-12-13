@@ -131,6 +131,23 @@ jobs:
       - run: pip install -q pyyaml kubernetes-validate
       - run: make k8s-validate
 
+  dependances:
+    name: Dépendances (vulnérabilités connues, empreintes)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: SOVRA Core — installation stricte par empreintes (requirements.lock)
+        run: python -m venv /tmp/v && /tmp/v/bin/pip install -q --require-hashes -r images/sovra-core/requirements.lock
+      - name: SOVRA Core — vulnérabilités connues (PyPI / OSV)
+        run: pip install -q pip-audit && pip-audit -r images/sovra-core/requirements.lock --disable-pip --no-deps
+      - name: Console — vulnérabilités connues (npm, dépendances de production)
+        working-directory: images/sovra-core/web
+        run: npm audit --omit=dev --audit-level=high
+
   console:
     name: Console web (React / Vite)
     runs-on: ubuntu-24.04

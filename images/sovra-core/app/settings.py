@@ -6,7 +6,7 @@ from pathlib import Path
 E = os.environ.get
 
 DEMO = E("SOVRA_DEMO", "0") == "1"
-VERSION = E("SOVRA_VERSION", "3.27.3")
+VERSION = E("SOVRA_VERSION", "3.28.0")
 
 BRAND = E("SOVRA_BRAND", "SOVRA")
 ORG = E("SOVRA_ORG", "Banque Exemple")
@@ -72,6 +72,10 @@ AUTH_MODE = "demo" if DEMO else E("AUTH_MODE", "local")  # oidc | local | demo
 OIDC_ISSUER = E("OIDC_ISSUER", "")
 OIDC_INTERNAL_BASE = E("OIDC_INTERNAL_BASE", "")
 OIDC_CLIENT_ID = E("OIDC_CLIENT_ID", "console")
+# Clients OIDC dont les jetons ouvrent l'API (revendication « azp ») : la console, plus ceux déclarés pour des
+# agents externes (MCP…). Les jetons d'autres applications du même royaume (Grafana, Langfuse, LibreChat,
+# compte de service de l'annuaire) sont refusés : un jeton dérobé ailleurs n'ouvre pas SOVRA Core.
+OIDC_CLIENTS = [c.strip() for c in (E("OIDC_CLIENTS", "") or OIDC_CLIENT_ID).split(",") if c.strip()]
 CORE_API_KEY = E("CORE_API_KEY", "")
 ADMIN_PASSWORD = E("SOVRA_ADMIN_PASSWORD", "")
 SESSION_SECRET = E("SESSION_SECRET", "change-me")
