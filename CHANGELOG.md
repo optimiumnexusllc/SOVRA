@@ -19,6 +19,10 @@ La 3.27.2 a été remplacée par celle-ci avant sa publication.
 - **Publication relançable à la main** sans étiquette (Actions → Publication → Run workflow : version du fichier `VERSION` de `main`). Si GitHub refuse la création (HTTP 403), le message d'erreur indique le réglage à corriger.
 - **Publication automatique** : une exécution restée en file d'attente ne publie plus une version déjà remplacée sur `main` ; une publication n'est marquée « dernière » que si c'est la plus haute version, pour que l'installation en une ligne et `sovra mise-a-jour` prennent toujours la bonne. Les notes de version indiquent aussi la commande de mise à jour.
 
+### Documentation
+- README refondu : chiffres clés, cycle de vie tout-en-un (schéma et tableau des étapes, avec la part qui revient à une personne), trois sources d'installation, tableau des contrôles qualité, badge de la dernière publication.
+- Toutes les captures actualisées en 3.27.3 : 18 captures de la console en démonstration (la page Groupe & filiales avec un groupe de trois filiales), la marque d'exemple (console sombre et claire, aperçu). Les captures de terminal (plan, mise en service, **mise à jour puis retour arrière**) et celles du menu GRUB et de l'écran Plymouth proviennent des recettes automatiques réelles.
+
 ## 3.27.1 — mise à jour : la marque et les packs de la banque sont conservés
 
 ### Corrigé (constaté par la recette tout-en-un réelle de la 3.27.0)
