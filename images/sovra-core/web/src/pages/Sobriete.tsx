@@ -76,7 +76,7 @@ export default function Sobriete() {
             Le modèle est choisi pour tenir dans la mémoire qui reste après le système et les services, et non sur la RAM totale.
             {p.sources_empreinte !== 'mesure' && ' Les empreintes des services sont en partie estimées : « sovra sobriete mesurer » les remplace par des mesures.'}
           </p>
-          {p.avertissements?.map((a: string) => <div key={a} className="mt-2 text-sm text-amber-500">⚠ {a}</div>)}
+          {p.avertissements?.map((a: string) => <div key={a} className="mt-2 text-sm text-warn">⚠ {a}</div>)}
           {p.suggestions?.length > 0 && (
             <div className="mt-3 text-sm"><div className="label mb-1">Pour libérer de la mémoire</div>
               {p.suggestions.map((x: any) => <div key={x.couche}>{x.couche} : −{num(x.libere_go, 1)} Go — {x.perte}</div>)}</div>)}
@@ -140,7 +140,7 @@ export default function Sobriete() {
               {rec.memoire?.moteur_mesure_go != null && (
                 <div className="mt-1">Mémoire du modèle : {rec.memoire.moteur_mesure_go} Go mesurés pour {rec.memoire.moteur_estime_go ?? '—'} Go estimés — <b>{rec.memoire.verdict}</b></div>)}
               {(rec.memoire?.alerte_swap || rec.memoire?.oom?.length > 0) && (
-                <div className="mt-1 text-red-500">⚠ {rec.memoire.alerte_swap || `conteneurs tués faute de mémoire : ${rec.memoire.oom.join(', ')}`}</div>)}
+                <div className="mt-1 text-bad">⚠ {rec.memoire.alerte_swap || `conteneurs tués faute de mémoire : ${rec.memoire.oom.join(', ')}`}</div>)}
               <div className="mt-2 divide-y divide-line">
                 {rec.paliers?.map((x: any) => (
                   <div key={x.concurrence} className="flex justify-between py-1.5"><span>{x.concurrence} simultanée(s)</span>

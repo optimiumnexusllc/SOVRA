@@ -152,7 +152,7 @@ function CaseDetail({ id, onChange }: { id: string; onChange: () => void }) {
           </li>)
       })}</ol>
       {open && <div className="mt-4 flex gap-2">
-        <input className="input flex-1" placeholder="Ajouter un commentaire à la chronologie…" value={note} onChange={e => setNote(e.target.value)} />
+        <input aria-label="Commentaire à ajouter à la chronologie" className="input flex-1" placeholder="Ajouter un commentaire à la chronologie…" value={note} onChange={e => setNote(e.target.value)} />
         <button className="btn-ghost" disabled={note.trim().length < 3} onClick={async () => { await act('commentaire', { texte: note }); setNote('') }}>Ajouter</button>
       </div>}
 
@@ -160,7 +160,7 @@ function CaseDetail({ id, onChange }: { id: string; onChange: () => void }) {
         <div className="space-y-3 text-sm">
           <div className="grid grid-cols-2 gap-2">{Object.entries(d.qualifications).map(([k2, l]) => (
             <button key={k2} onClick={() => setQualif(k2)} className={cx('rounded-lg border px-3 py-2 text-left text-xs', qualif === k2 ? 'border-accent bg-accent/12' : 'border-line text-muted')}>{l as string}</button>))}</div>
-          <textarea className="input h-24 w-full" placeholder="Motif détaillé (pièces consultées, échanges, conclusion)…" value={motif} onChange={e => setMotif(e.target.value)} />
+          <textarea aria-label="Motif détaillé de la clôture" className="input h-24 w-full" placeholder="Motif détaillé (pièces consultées, échanges, conclusion)…" value={motif} onChange={e => setMotif(e.target.value)} />
           <div className={cx('rounded-lg p-3 text-xs', d.validation_requise[qualif] ? 'bg-warn/10' : 'bg-ink/5')}>
             {d.validation_requise[qualif] ? 'Dossier sensible : la clôture sera soumise à la validation de la conformité (quatre yeux).' : 'Clôture directe : dossier de priorité normale, qualification non sensible.'}
             {' '}Les alertes seront étiquetées « {qualif} » et serviront au réentraînement du modèle de fraude.

@@ -127,7 +127,7 @@ export default function Decisions() {
       <Modal open={!!dlg} onClose={() => setDlg(null)} title={dlg?.decision === 'approuvee' ? (dlg.a.signatures_requises > 1 ? `Signer la demande (${dlg.a.signatures_faites + 1}/${dlg.a.signatures_requises})` : 'Approuver la demande') : 'Rejeter la demande'}>
         <p className="mb-3 text-sm text-muted">{dlg?.a.title}</p>
         <label className="label">{needMotif ? `Motif (obligatoire, ${motifMin} caractères minimum)` : 'Commentaire (facultatif)'}</label>
-        <textarea className="input mt-1.5 min-h-24 w-full" value={comment} onChange={e => setComment(e.target.value)} autoFocus />
+        <textarea aria-label={needMotif ? `Motif (obligatoire, ${motifMin} caractères minimum)` : "Commentaire (facultatif)"} className="input mt-1.5 min-h-24 w-full" value={comment} onChange={e => setComment(e.target.value)} autoFocus />
         <p className="mt-2 text-[11px] text-muted">
           {dlg?.decision === 'approuvee' && dlg.a.signatures_requises - dlg.a.signatures_faites > 1 ? 'Après votre signature, la demande attend la signature suivante. ' : ''}
           Votre décision est horodatée et associée à votre identité (piste d'audit).</p>

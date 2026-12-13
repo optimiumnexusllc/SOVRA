@@ -108,8 +108,8 @@ function Detail({ id, meta, onChange }: { id: string; meta: any; onChange: () =>
         <button className="btn-ghost !py-1" disabled={locked} onClick={() => setF({ ...f, entrees: [...f.entrees, { nom: '', libelle: '', exemple: '' }] })}><Plus size={13} /> Entrée</button></div>
       {f.entrees.map((e: any, i: number) => (
         <div key={i} className="mt-2 grid grid-cols-[140px_1fr_1fr_auto] gap-2 text-sm">
-          {(['nom', 'libelle', 'exemple'] as const).map(k => <input key={k} className="input" disabled={locked} placeholder={k} value={e[k]} onChange={ev => setF({ ...f, entrees: f.entrees.map((x: any, j: number) => j === i ? { ...x, [k]: ev.target.value } : x) })} />)}
-          <button className="btn-ghost !px-2" disabled={locked} onClick={() => setF({ ...f, entrees: f.entrees.filter((_: any, j: number) => j !== i) })}><Trash2 size={13} /></button>
+          {(['nom', 'libelle', 'exemple'] as const).map(k => <input aria-label={`Entrée : ${k}`} key={k} className="input" disabled={locked} placeholder={k} value={e[k]} onChange={ev => setF({ ...f, entrees: f.entrees.map((x: any, j: number) => j === i ? { ...x, [k]: ev.target.value } : x) })} />)}
+          <button className="btn-ghost !px-2" disabled={locked} aria-label="Retirer cette entrée" onClick={() => setF({ ...f, entrees: f.entrees.filter((_: any, j: number) => j !== i) })}><Trash2 size={13} aria-hidden /></button>
         </div>))}
 
       <div className="mt-5 flex items-center justify-between"><span className="label">Étapes</span>
@@ -118,13 +118,13 @@ function Detail({ id, meta, onChange }: { id: string; meta: any; onChange: () =>
         <div key={i} className="mt-2 rounded-xl border border-line p-3 text-sm">
           <div className="flex items-center gap-2">
             <b className="w-6 text-muted">{i + 1}.</b>
-            <input className="input w-36" disabled={locked} value={e.id} onChange={ev => setStep(i, { id: ev.target.value })} />
-            <input className="input flex-1" disabled={locked} placeholder="Titre" value={e.titre} onChange={ev => setStep(i, { titre: ev.target.value })} />
-            <button className="btn-ghost !px-1.5" disabled={locked || i === 0} onClick={() => move(i, -1)}><ArrowUp size={13} /></button>
-            <button className="btn-ghost !px-1.5" disabled={locked || i === f.etapes.length - 1} onClick={() => move(i, 1)}><ArrowDown size={13} /></button>
-            <button className="btn-ghost !px-1.5" disabled={locked} onClick={() => setF({ ...f, etapes: f.etapes.filter((_: any, j: number) => j !== i) })}><Trash2 size={13} /></button>
+            <input aria-label={`Identifiant de l'étape ${i + 1}`} className="input w-36" disabled={locked} value={e.id} onChange={ev => setStep(i, { id: ev.target.value })} />
+            <input aria-label={`Titre de l'étape ${i + 1}`} className="input flex-1" disabled={locked} placeholder="Titre" value={e.titre} onChange={ev => setStep(i, { titre: ev.target.value })} />
+            <button className="btn-ghost !px-1.5" disabled={locked || i === 0} aria-label={`Monter l'étape ${i + 1}`} onClick={() => move(i, -1)}><ArrowUp size={13} aria-hidden /></button>
+            <button className="btn-ghost !px-1.5" disabled={locked || i === f.etapes.length - 1} aria-label={`Descendre l'étape ${i + 1}`} onClick={() => move(i, 1)}><ArrowDown size={13} aria-hidden /></button>
+            <button className="btn-ghost !px-1.5" disabled={locked} aria-label={`Supprimer l'étape ${i + 1}`} onClick={() => setF({ ...f, etapes: f.etapes.filter((_: any, j: number) => j !== i) })}><Trash2 size={13} aria-hidden /></button>
           </div>
-          <textarea className="input mt-2 h-16 w-full" disabled={locked} placeholder="Instruction de l'étape" value={e.instruction} onChange={ev => setStep(i, { instruction: ev.target.value })} />
+          <textarea aria-label={`Instruction de l'étape ${i + 1}`} className="input mt-2 h-16 w-full" disabled={locked} placeholder="Instruction de l'étape" value={e.instruction} onChange={ev => setStep(i, { instruction: ev.target.value })} />
           <div className="mt-2 flex flex-wrap items-center gap-1.5">{meta.outils.map((o: any) => (
             <button key={o.id} disabled={locked} title={o.description} onClick={() => setStep(i, { outils: toggle(e.outils, o.id) })}
               className={cx('rounded-md border px-2 py-0.5 text-[11px]', e.outils.includes(o.id) ? 'border-accent bg-accent/15' : 'border-line text-muted')}>{o.id}</button>))}
@@ -137,7 +137,7 @@ function Detail({ id, meta, onChange }: { id: string; meta: any; onChange: () =>
         <div className="space-y-2 rounded-xl bg-ink/[0.03] p-4">
           <div className="label flex items-center gap-2"><FlaskConical size={14} /> Essai en bac à sable</div>
           <p className="text-xs text-muted">La mission s'exécute réellement (modèle, connecteurs en lecture seule) sur le brouillon enregistré, mais aucune action n'est proposée pour de vrai et les points de contrôle ne créent aucune demande.</p>
-          {v.brouillon.entrees.map((e: any) => <input key={e.nom} className="input w-full text-sm" placeholder={`${e.libelle}${e.exemple ? ` (ex. ${e.exemple})` : ''}`} value={entrees[e.nom] || ''} onChange={ev => setEntrees({ ...entrees, [e.nom]: ev.target.value })} />)}
+          {v.brouillon.entrees.map((e: any) => <input aria-label={e.libelle} key={e.nom} className="input w-full text-sm" placeholder={`${e.libelle}${e.exemple ? ` (ex. ${e.exemple})` : ''}`} value={entrees[e.nom] || ''} onChange={ev => setEntrees({ ...entrees, [e.nom]: ev.target.value })} />)}
           <button className="btn-ghost w-full" disabled={dirty || v.erreurs.length > 0} onClick={() => act('/essai', 'POST', { entrees }, 'Mission d’essai lancée')}><FlaskConical size={14} /> Lancer un essai</button>
           {last && <button className="text-xs underline" onClick={() => go(`agents?mission=${last.mission_id}`)}>Dernier essai ({ago(last.le)}) : voir la mission</button>}
         </div>
@@ -148,7 +148,7 @@ function Detail({ id, meta, onChange }: { id: string; meta: any; onChange: () =>
               <div><div className="font-medium">{c.controle}</div><div className="text-xs text-muted">{c.detail}</div></div></div>))}
           {v.erreurs.length > 1 && <ul className="list-disc pl-6 text-xs text-bad">{v.erreurs.map((x: string) => <li key={x}>{x}</li>)}</ul>}
           {locked ? <button className="btn-primary w-full" onClick={() => go('decisions')}>Demande en attente de validation (conformité)</button> : <>
-            <textarea className="input h-14 w-full text-sm" placeholder="Motif de la publication (facultatif)" value={motif} onChange={e => setMotif(e.target.value)} />
+            <textarea aria-label="Motif de la publication (facultatif)" className="input h-14 w-full text-sm" placeholder="Motif de la publication (facultatif)" value={motif} onChange={e => setMotif(e.target.value)} />
             <button className="btn-primary w-full" disabled={dirty || !v.controles.every((c: any) => c.ok)} onClick={() => act('/publication', 'POST', { motif }, 'Publication soumise à la conformité (quatre yeux)')}><Rocket size={14} /> Demander la publication</button></>}
         </div>
       </div>

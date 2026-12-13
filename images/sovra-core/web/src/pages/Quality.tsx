@@ -5,7 +5,7 @@ import { api } from '../lib/api'
 import { usePoll } from '../lib/hooks'
 import { ago, day, num } from '../lib/format'
 import { useApp } from '../App'
-import { Badge, Card, Empty, PageHeader, Spinner, Stat, cx, useToast } from '../components/ui'
+import { Badge, Card, Empty, PageHeader, Spinner, Stat, cx, useToast, encre } from '../components/ui'
 
 const VERIF = [['verifie', 'Vérifiées', '#10b981'], ['a_verifier', 'À vérifier', '#f59e0b'], ['non_source', 'Non sourcées', '#ef4444']] as const
 
@@ -93,7 +93,7 @@ export default function Quality() {
                   ))}</div></td>
                   <td><Badge tone={r.verification === 'verifie' ? 'ok' : 'warn'}>{r.verification || '—'}</Badge></td>
                   <td className="tabular-nums text-muted">{num(r.latence_ms / 1000, 1)} s</td>
-                  <td className="pr-5 text-right font-semibold tabular-nums" style={{ color: r.score >= 0.8 ? '#10b981' : r.score >= 0.6 ? '#f59e0b' : '#ef4444' }}>
+                  <td className="pr-5 text-right font-semibold tabular-nums" style={{ color: encre(r.score >= 0.8 ? '#10b981' : r.score >= 0.6 ? '#f59e0b' : '#ef4444') }}>
                     {r.regression && <span className="mr-2 align-middle"><Badge tone="bad">recul (avant : {num(r.score_precedent * 100)} %)</Badge></span>}{num(r.score * 100)} %</td>
                 </tr>
                 {open === r.id && (
@@ -160,7 +160,7 @@ function Retours() {
                   <div className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg bg-ink/5 p-3 text-xs text-muted">{r.reponse}</div>
                   {r.statut === 'a_traiter' ? (
                     <div className="mt-3 flex items-end gap-2">
-                      <textarea rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="Note de clôture (correction apportée, ou motif du classement)…"
+                      <textarea aria-label="Note de clôture" rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="Note de clôture (correction apportée, ou motif du classement)…"
                         className="input flex-1 resize-none" />
                       <button className="btn-ghost" disabled={note.trim().length < 5} onClick={() => close(r.id, 'sans_suite')}>Sans suite</button>
                       <button className="btn-primary" disabled={note.trim().length < 5} onClick={() => close(r.id, 'corrige')}><Check size={14} /> Corrigé</button>

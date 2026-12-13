@@ -5,6 +5,7 @@ import { usePoll } from '../lib/hooks'
 import { num } from '../lib/format'
 import { useApp } from '../App'
 import { Badge, Card, Empty, PageHeader, Skeleton, Spinner, Stat, cx, useToast } from '../components/ui'
+import { useDialog } from '../components/useDialog'
 import { FIAB, MiseEnService, Rapprochements } from './NexusMes'
 
 type Op = { id: string; capacite: string; description: string; fiabilite?: string; fiabilite_locale?: string; parametres: { nom: string; type?: string; obligatoire?: boolean; defaut?: unknown }[] }
@@ -70,7 +71,7 @@ export default function Connectors() {
         ))}
         <div className="relative ml-auto w-64">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <input className="input !py-2 !pl-9" placeholder="Rechercher une solution…" value={q} onChange={e => setQ(e.target.value)} />
+          <input className="input !py-2 !pl-9" aria-label="Rechercher une solution" placeholder="Rechercher une solution…" value={q} onChange={e => setQ(e.target.value)} />
         </div>
       </div>
 
@@ -123,7 +124,7 @@ export default function Connectors() {
                     {isAdmin && <button className="btn-ghost !py-1.5 text-xs" disabled={testing === c.id || c.statut === 'desactive'} onClick={() => test(c)}>
                       {testing === c.id ? <Spinner size={13} /> : <PlugZap size={13} />} Tester
                     </button>}
-                    <button className="btn-ghost !py-1.5 text-xs" onClick={() => setSel(c)}>Détails <ChevronRight size={13} /></button>
+                    <button className="btn-ghost !py-1.5 text-xs" aria-haspopup="dialog" aria-label={`Détails du connecteur ${c.nom}`} onClick={() => setSel(c)}>Détails <ChevronRight size={13} aria-hidden /></button>
                   </div>
                 </Card>
               )
@@ -178,16 +179,19 @@ function McpServers() {
 
 function Detail({ c, onClose, ressources }: { c: Conn; onClose: () => void; ressources: Record<string, string> }) {
   const { me } = useApp()
+  const ref = useDialog<HTMLDivElement>(true, onClose)
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-sm" onClick={onClose}>
-      <div className="h-full w-full max-w-2xl overflow-y-auto border-l border-line bg-elev p-6 shadow-2xl rise" onClick={e => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-sm" role="presentation"
+      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby="connecteur-titre"
+        className="h-full w-full max-w-2xl overflow-y-auto border-l border-line bg-elev p-6 shadow-2xl rise">
         <div className="flex items-start justify-between gap-4">
           <div>
             <div className="label">{ressources[c.ressource]}</div>
-            <h2 className="mt-1 text-2xl font-semibold">{c.nom}</h2>
+            <h2 id="connecteur-titre" className="mt-1 text-2xl font-semibold">{c.nom}</h2>
             <div className="text-sm text-muted">{c.editeur}</div>
           </div>
-          <button className="btn-ghost !p-2" onClick={onClose}><X size={16} /></button>
+          <button className="btn-ghost !p-2" onClick={onClose} aria-label="Fermer la fiche du connecteur"><X size={16} aria-hidden /></button>
         </div>
         <p className="mt-4 text-sm text-muted">{c.description}</p>
         <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
@@ -200,7 +204,7 @@ function Detail({ c, onClose, ressources }: { c: Conn; onClose: () => void; ress
           <div className="mt-5 rounded-xl border border-warn/30 bg-warn/8 p-4">
             <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-warn"><AlertTriangle size={15} />
               {c.a_renseigner.length ? 'Paramètres à renseigner dans connecteurs.yaml' : `Pour passer en production (mode ${MODE[c.mode_conseille]}), à renseigner dans connecteurs.yaml`}</div>
-            <div className="max-h-40 overflow-y-auto font-mono text-[11.5px] leading-relaxed text-muted">{(c.a_renseigner.length ? c.a_renseigner : c.a_renseigner_production).map(p => <div key={p}>{p}</div>)}</div>
+            <div tabIndex={0} role="region" aria-label="Paramètres à renseigner" className="max-h-40 overflow-y-auto font-mono text-[11.5px] leading-relaxed text-muted">{(c.a_renseigner.length ? c.a_renseigner : c.a_renseigner_production).map(p => <div key={p}>{p}</div>)}</div>
           </div>
         )}
         {!!c.sorties_non_validees?.length && <div className="mt-4 rounded-xl border border-bad/30 bg-bad/8 p-3 text-xs text-bad">
@@ -307,8 +311,8 @@ function ImportDoc({ serveur, regles }: { serveur: string; regles: any[] }) {
     <div className="mt-2 rounded-lg bg-ink/[0.03] p-2.5 text-xs">
       <div className="text-muted">Lecture des ressources : {regles.map((r: any) => `${r.prefixe}${r.roles.length ? ` (${r.roles.join(', ')})` : ''}`).join(' · ')}</div>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <input className="input !py-1 min-w-[260px] flex-1 text-xs" placeholder="URI du document à importer dans la base (ex. docs://politiques/change)" value={uri} onChange={e => setUri(e.target.value)} />
-        <select className="input !w-auto !py-1 text-xs" value={espace} onChange={e => setEspace(e.target.value)}>
+        <input className="input !py-1 min-w-[260px] flex-1 text-xs" aria-label="URI du document à importer" placeholder="URI du document à importer dans la base (ex. docs://politiques/change)" value={uri} onChange={e => setUri(e.target.value)} />
+        <select className="input !w-auto !py-1 text-xs" aria-label="Espace documentaire de destination" value={espace} onChange={e => setEspace(e.target.value)}>
           {['general', 'conformite', 'risques', 'credit', 'reglementaire', 'rh'].map(x => <option key={x}>{x}</option>)}</select>
         <button className="btn-ghost !py-1 text-xs" disabled={!uri || busy} onClick={go}>{busy ? <Spinner size={12} /> : null} Importer (resynchronisé toutes les 6 h)</button>
       </div>

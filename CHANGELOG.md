@@ -2,6 +2,58 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.29.0 — Console accessible (WCAG 2.2 AA), contrôlée à chaque modification
+
+### Audit de départ (console 3.28.0)
+- **axe-core** (WCAG 2.2 A et AA), 15 pages × 2 thèmes, plus palette et conversation : 5 règles en échec.
+  - **Contraste** : 299 éléments, tous en thème clair (texte secondaire à 4,29:1, accent doré sur fond doré à 2,2:1, badges succès, information, alerte et danger entre 1,9 et 3,2:1).
+  - **Boutons sans nom** : 18 (icônes seules). **Champs sans libellé** : 12, dont les curseurs du simulateur de risque.
+  - **Zones défilantes** inaccessibles au clavier : 4. **Cible trop petite** : 1 (suppression d'une conversation).
+- **Analyse statique** du code : 93 constats.
+  - Éléments cliquables non atteignables au clavier : palette, fenêtres, tiroir, zone de dépôt.
+  - Fenêtres sans rôle `dialog`, sans piège de focus et sans retour du focus.
+  - Aucun lien d'évitement, aucune annonce de changement de page, notifications muettes pour les lecteurs d'écran.
+
+### Corrections
+- **Contrastes** : jetons d'encre dédiés au texte (`--accent-texte`, `--ok-texte`, `--warn-texte`, `--bad-texte`, `--info-texte`, `--orange-texte`), tous à 4,5:1 au moins dans les deux thèmes. Le texte secondaire du thème clair passe à 5,75:1.
+  - Les teintes vives restent sur les jauges, barres et pastilles.
+  - Les chiffres colorés (supervision, surveillance, qualité, risque) et le bouton « Rejeter » utilisent désormais l'encre lisible.
+- **Marque blanche** : l'encre de texte est **calculée à partir de la couleur de la banque**, pour chaque thème. Vérifié sur six couleurs, dont un jaune vif, un vert fluo et un bleu nuit : toutes entre 4,9 et 14,3:1.
+- **Noms accessibles** sur chaque bouton à icône, et icônes décoratives masquées. Libellés sur chaque champ ; les curseurs sont reliés à leur intitulé et à leur valeur ; interrupteurs exposés en `switch`.
+- **Connexion** : libellé relié au champ, erreur annoncée et reliée au champ, saisie automatique du mot de passe.
+- **Fenêtres** (`useDialog`, nouveau) : rôle `dialog` nommé par son titre, focus entrant, Tab piégé, Échap, focus rendu au déclencheur. S'applique aux fenêtres modales, à la palette et au tiroir de connecteur.
+- **Palette de commandes** : modèle combobox et liste d'options, option active annoncée.
+- **Navigation** :
+  - lien « Aller au contenu » ;
+  - menu nommé, avec la page courante signalée ;
+  - au changement de page, titre de l'onglet mis à jour, annonce et focus sur le contenu.
+- **Clavier** :
+  - la zone de dépôt de documents et le versement d'un fichier d'origine se font au clavier ;
+  - les actions révélées au survol apparaissent aussi au focus ;
+  - les zones défilantes reçoivent le focus.
+- **Notifications** : annoncées aux lecteurs d'écran. Une erreur est annoncée immédiatement, dure 12 s et peut être fermée.
+- **Focus visible** contrasté dans les deux thèmes. **Animations réduites** à la demande du système.
+
+### Garde en CI (nouveau)
+`deploy/ci/accessibilite.py` tourne dans le job « Image SOVRA Core », contre l'image construite. Il est bloquant ; en local : `make a11y`.
+- axe-core, figé par le `package-lock.json` de la console, sur les pages, les fenêtres, le tiroir et la réponse de l'assistant.
+- Parcours clavier complet.
+- **Trouvé par la garde, corrigé** :
+  - Le focus n'était pas rendu au bouton d'origine quand la fenêtre contenait un champ à focus automatique. Le déclencheur est désormais relevé avant l'ouverture.
+  - Une zone défilante du tiroir de connecteur n'était pas atteignable au clavier.
+
+### Vérifié
+- **axe-core** : 0 violation WCAG 2.2 AA sur 15 pages × 2 thèmes et dans tous les états contrôlés. Parcours clavier conforme.
+- **Analyse statique** : 6 constats restants, tous sur les toiles de fond cliquables des fenêtres. Ils sont voulus : Échap et le bouton « Fermer » en sont l'équivalent au clavier.
+- `tsc` et construction de la console.
+
+### Reste à vérifier
+- Recette avec NVDA et VoiceOver sur les parcours métier.
+- Écran de connexion hors démonstration.
+- Alternatives textuelles de certains graphiques.
+- Zoom à 200 % et largeur de 320 px.
+- Voir [docs/accessibilite.md](docs/accessibilite.md).
+
 ## 3.28.0 — Kubernetes durci et recetté sur un vrai cluster, audit de sécurité de l'application
 
 ### Kubernetes : six modes de défaillance

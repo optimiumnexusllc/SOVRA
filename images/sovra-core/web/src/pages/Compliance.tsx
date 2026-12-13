@@ -86,7 +86,7 @@ function Integrity() {
               <button className="btn-ghost !py-1.5 text-xs" onClick={() => download('/api/audit/sceaux', 'sovra-sceaux.jsonl')}><Download size={13} /> Sceaux</button>
             </div>
           </div>
-          <div className="max-h-[480px] overflow-auto">
+          <div className="max-h-[480px] overflow-auto" tabIndex={0} role="region" aria-label="Dernières entrées du journal d’audit">
             <table className="w-full text-[12px]"><thead className="sticky top-0 bg-elev"><tr className="text-left text-[10px] uppercase tracking-wider text-muted"><th className="px-4 py-2">N°</th><th>Quand</th><th>Événement</th><th>Acteur</th><th>Objet</th><th className="pr-4">Empreinte ← précédente</th></tr></thead>
               <tbody>{(j?.entrees || []).map((e: any) => (
                 <tr key={e.seq} className="border-t border-line"><td className="px-4 py-1.5 tabular-nums">{e.seq}</td><td className="whitespace-nowrap text-muted">{ago(e.ts)}</td>
@@ -142,7 +142,7 @@ function Registry() {
               <Badge tone={tone(s.classe_risque)}>{s.classe_risque}</Badge>
             </div>
             <p className="mt-2 text-sm text-muted">{s.finalite}</p>
-            <p className="mt-2 text-xs leading-relaxed text-muted/90">{s.justification}</p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">{s.justification}</p>
             <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-lg bg-ink/[0.035] px-3 py-2"><div className="text-[10px] uppercase tracking-wider text-muted">Modèle</div><div className="mt-0.5 break-all">{s.modele}</div></div>
               <div className="rounded-lg bg-ink/[0.035] px-3 py-2"><div className="text-[10px] uppercase tracking-wider text-muted">Dernière évaluation</div>

@@ -86,7 +86,7 @@ export default function ProfilEtablissement() {
           <div className="mt-2 space-y-2 text-xs">{Object.entries(params).map(([k, v]: [string, any]) => (
             <div key={k} className="flex items-center gap-2">
               <span className="flex-1">{v.libelle}<span className="block text-muted">pack : {v.valeur_pack === null || v.valeur_pack === undefined ? 'à renseigner' : v.unite === 'ratio' ? `${v.valeur_pack * 100} %` : nf(v.valeur_pack)} · {v.statut === 'a_confirmer' ? 'à confirmer' : 'en vigueur'}</span></span>
-              <input className="input w-28 text-right" placeholder={v.unite === 'ratio' ? '%' : v.unite === 'multiple' ? '×' : devise}
+              <input aria-label={v.libelle} className="input w-28 text-right" placeholder={v.unite === 'ratio' ? '%' : v.unite === 'multiple' ? '×' : devise}
                 value={f.parametres[k] === undefined || f.parametres[k] === null ? '' : v.unite === 'ratio' ? +(f.parametres[k] * 100).toFixed(4) : f.parametres[k]}
                 onChange={e => { const n = e.target.value === '' ? undefined : Number(e.target.value.replace(',', '.')); const ps = { ...f.parametres }; if (n === undefined || isNaN(n)) delete ps[k]; else ps[k] = v.unite === 'ratio' ? n / 100 : n; set('parametres', ps) }} />
             </div>))}</div>
@@ -117,17 +117,17 @@ export default function ProfilEtablissement() {
               <button title={x.retire ? 'Rétablir' : 'Retirer ce jour (décalé ou non chômé)'} onClick={() => set('feries', { ...fe, retraits: x.retire ? fe.retraits.filter((r: string) => r !== x.date) : [...fe.retraits, x.date] })}><Trash2 size={12} /></button>
             </div>))}
             {ajoutsBanque.map((a: any) => <div key={a.date} className="flex items-center gap-2 border-b border-line/50 py-1.5"><span className="w-20 tabular-nums">{a.date.split('-').reverse().join('/')}</span><span className="flex-1">{a.libelle}</span><Badge tone="info">ajouté</Badge>
-              <button onClick={() => set('feries', { ...fe, ajouts: fe.ajouts.filter((x: any) => x.date !== a.date) })}><Trash2 size={12} /></button></div>)}</div>
+              <button aria-label={`Retirer le jour férié du ${a.date}`} onClick={() => set('feries', { ...fe, ajouts: fe.ajouts.filter((x: any) => x.date !== a.date) })}><Trash2 size={12} aria-hidden /></button></div>)}</div>
           <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3 text-xs">
-            <input type="date" className="input" value={ajout.date} onChange={e => setAjout({ ...ajout, date: e.target.value })} />
-            <input className="input flex-1" placeholder="Libellé (fête décalée, jour chômé exceptionnel…)" value={ajout.libelle} onChange={e => setAjout({ ...ajout, libelle: e.target.value })} />
+            <input aria-label="Date du jour férié" type="date" className="input" value={ajout.date} onChange={e => setAjout({ ...ajout, date: e.target.value })} />
+            <input aria-label="Libellé du jour férié" className="input flex-1" placeholder="Libellé (fête décalée, jour chômé exceptionnel…)" value={ajout.libelle} onChange={e => setAjout({ ...ajout, libelle: e.target.value })} />
             <button className="btn-ghost" disabled={!ajout.date || ajout.libelle.length < 3} onClick={() => { set('feries', { ...fe, ajouts: [...fe.ajouts, ajout] }); setAjout({ date: '', libelle: '' }) }}><Plus size={13} /> Ajouter</button>
           </div>
           <div className="px-5 pb-3 text-[11px] text-muted">Fêtes musulmanes : dates estimées par calcul astronomique ; l'État les fixe à l'observation de la lune. Confirmez-les ou décalez-les dès l'annonce officielle.</div></>}
       </Card>
 
       <Card className="flex flex-wrap items-center gap-3 p-4">
-        <input className="input flex-1" placeholder="Motif de la modification (facultatif)" value={motif} onChange={e => setMotif(e.target.value)} />
+        <input aria-label="Motif de la modification (facultatif)" className="input flex-1" placeholder="Motif de la modification (facultatif)" value={motif} onChange={e => setMotif(e.target.value)} />
         <button className="btn-primary" disabled={!!data.demande_id || !f.pays.length} onClick={submit}><Send size={14} /> Soumettre à validation (quatre yeux)</button>
       </Card>
     </div>

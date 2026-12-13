@@ -85,12 +85,14 @@ export default function Knowledge() {
             onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
             onDrop={e => { e.preventDefault(); setDrag(false); send(Array.from(e.dataTransfer.files)) }}
             onClick={() => fileRef.current?.click()}
+            role="button" tabIndex={0} aria-describedby="formats-acceptes"
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click() } }}
             className={cx('grid cursor-pointer place-items-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition',
               drag ? 'scale-[1.01] border-accent bg-accent/8' : 'border-line hover:border-accent/50 hover:bg-ink/[0.02]')}>
-            <div className={cx('mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-accent/12 text-accent transition', drag && 'scale-110')}><UploadCloud size={26} /></div>
+            <div className={cx('mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-accent/12 text-accent transition', drag && 'scale-110')}><UploadCloud size={26} aria-hidden /></div>
             <div className="font-medium">Glissez vos documents ici, ou cliquez pour parcourir</div>
-            <div className="mt-1 text-sm text-muted">PDF, Word, PowerPoint, Excel, HTML, images scannées (OCR), Markdown, texte — 100 Mo max.</div>
-            <input ref={fileRef} type="file" multiple hidden onChange={e => { send(Array.from(e.target.files || [])); e.target.value = '' }} />
+            <div id="formats-acceptes" className="mt-1 text-sm text-muted">PDF, Word, PowerPoint, Excel, HTML, images scannées (OCR), Markdown, texte — 100 Mo max.</div>
+            <input ref={fileRef} type="file" multiple hidden aria-label="Documents à verser" onChange={e => { send(Array.from(e.target.files || [])); e.target.value = '' }} />
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted">Espace de destination :</span>
@@ -144,7 +146,7 @@ export default function Knowledge() {
         <form onSubmit={search} className="flex gap-2">
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-            <input className="input !pl-10" value={q} onChange={e => setQ(e.target.value)} placeholder="Tester la recherche : « pièces justificatives pour un professionnel », « seuil d'endettement »…" />
+            <input aria-label="Tester la recherche documentaire" className="input !pl-10" value={q} onChange={e => setQ(e.target.value)} placeholder="Tester la recherche : « pièces justificatives pour un professionnel », « seuil d'endettement »…" />
           </div>
           <button className="btn-primary" disabled={searching}>{searching ? <Spinner size={15} className="!text-[#1a1404]" /> : <Search size={15} />} Rechercher</button>
         </form>
@@ -175,9 +177,9 @@ export default function Knowledge() {
           <div className="font-semibold">Documents <span className="text-muted">({docs.length})</span></div>
           <div className="flex items-center gap-2">
             <button className={cx('chip cursor-pointer', histo && '!border-accent !bg-accent/12 !text-ink')} onClick={() => setHisto(!histo)}><History size={12} /> Versions remplacées</button>
-            <input className="input !w-64 !py-2" placeholder="Filtrer…" value={filter} onChange={e => setFilter(e.target.value)} />
+            <input aria-label="Filtrer les documents" className="input !w-64 !py-2" placeholder="Filtrer…" value={filter} onChange={e => setFilter(e.target.value)} />
           </div>
-          <input ref={versionRef} type="file" hidden onChange={e => { sendVersion(e.target.files?.[0]); e.target.value = '' }} />
+          <input ref={versionRef} type="file" hidden aria-label="Nouvelle version du document" onChange={e => { sendVersion(e.target.files?.[0]); e.target.value = '' }} />
         </div>
         {!data ? <div className="space-y-2 p-5">{[0, 1, 2].map(i => <Skeleton key={i} className="h-10" />)}</div>
           : !docs.length ? <Empty icon={Layers} title="Aucun document">Déposez vos procédures, politiques et notes pour alimenter les assistants.</Empty>
@@ -211,11 +213,13 @@ export default function Knowledge() {
                     <td className="whitespace-nowrap pr-4 text-right">
                       {d.status === 'pret' && <button className="btn-ghost !p-2 opacity-0 transition group-hover:opacity-100" title="Déposer une nouvelle version"
                         onClick={() => { setCible(d); setTimeout(() => versionRef.current?.click(), 0) }}><FilePlus2 size={14} /></button>}
-                      {reviewer && d.status === 'remplace' && <label className="btn-ghost !p-2 cursor-pointer opacity-0 transition group-hover:opacity-100" title="Fournir le fichier d'origine (vérifié par son empreinte SHA-256)">
-                        <UploadCloud size={14} /><input type="file" hidden onChange={e => { supplyOriginal(d, e.target.files?.[0]); e.target.value = '' }} /></label>}
+                      {reviewer && d.status === 'remplace' && <label className="btn-ghost !p-2 cursor-pointer opacity-0 transition group-hover:opacity-100" title="Fournir le fichier d'origine (vérifié par son empreinte SHA-256)"
+                        role="button" tabIndex={0} aria-label={`Fournir le fichier d'origine de ${d.titre}`}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.querySelector('input')?.click() } }}>
+                        <UploadCloud size={14} aria-hidden /><input type="file" hidden tabIndex={-1} onChange={e => { supplyOriginal(d, e.target.files?.[0]); e.target.value = '' }} /></label>}
                       {reviewer && d.status === 'remplace' && !d.retablissement_demande && <button className="btn-ghost !p-2 opacity-0 transition group-hover:opacity-100" title="Rétablir cette version (décision à quatre yeux)"
                         onClick={() => restore(d)}><RotateCcw size={14} /></button>}
-                      {reviewer && <button className="btn-ghost !p-2 opacity-0 transition group-hover:opacity-100 hover:!text-bad" onClick={() => del(d.id, d.titre)}><Trash2 size={14} /></button>}
+                      {reviewer && <button className="btn-ghost !p-2 opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 hover:!text-bad" aria-label={`Supprimer ${d.titre}`} onClick={() => del(d.id, d.titre)}><Trash2 size={14} aria-hidden /></button>}
                     </td>
                   </tr>
                 ))}
@@ -311,7 +315,7 @@ function SuiteBuilder({ open, onClose }: { open: boolean; onClose: () => void })
           {cas.length === 0 ? <div className="text-xs text-muted">Aucune question validée : le jeu de démonstration est utilisé.</div> :
             <div className="max-h-48 space-y-1 overflow-y-auto">{cas.map((x, i) => (
               <div key={i} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5"><span className="flex-1">{x.question}</span><span className="text-xs text-muted">→ {x.attendu}</span>
-                <button className="btn-ghost !p-1" onClick={() => setCas(cas.filter((_, k) => k !== i))}><Trash2 size={12} /></button></div>))}</div>}</div>
+                <button className="btn-ghost !p-1" aria-label="Retirer ce cas" onClick={() => setCas(cas.filter((_, k) => k !== i))}><Trash2 size={12} aria-hidden /></button></div>))}</div>}</div>
         <div><div className="label mb-2">Propositions ({data.candidats.length})</div>
           <div className="max-h-72 space-y-1 overflow-y-auto">{data.candidats.map((x: any) => (
             <label key={x.id} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-1.5 hover:bg-ink/[0.03]">

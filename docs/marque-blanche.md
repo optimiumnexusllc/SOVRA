@@ -89,6 +89,7 @@ Gabarits disponibles dans les textes : `{nom}`, `{nom_court}`, `{organisation}`,
 - **Souveraineté** : les logos sont des fichiers locaux, embarqués dans la configuration de la console. Aucune URL externe n'est acceptée.
 - **Échappement par contexte** : séquences de getty dans `/etc/issue`, chaînes du shell dans l'accueil et l'invite, valeurs GRUB, chaînes Plymouth. Une marque contenant `$(…)`, des accents graves, des guillemets ou des barres obliques n'exécute rien et ne casse aucun fichier (testé).
 - **Retour arrière exact** : chaque fichier remplacé est sauvegardé une fois, dans son état d'origine (`/var/lib/sovra/marque/`) ; `sovra marque restaurer` remet chaque fichier tel qu'il était et supprime ceux qui ont été créés (testé octet pour octet).
+- **Lisibilité garantie** : une couleur de marque trop claire (un jaune vif sur fond blanc, par exemple) n'est jamais employée telle quelle pour du texte. La console en dérive une encre lisible, assombrie ou éclaircie jusqu'au contraste WCAG AA (4,5:1) contre le fond du thème. Les aplats, jauges et pastilles gardent la couleur exacte de la banque. Voir [Accessibilité](accessibilite.md).
 - **Idempotence** : relancer l'application ne réécrit rien si la marque n'a pas changé.
 - **Distributions** : Debian et Ubuntu (`/boot/grub`, `update-grub`, `update-motd.d`), RHEL, Rocky et Alma (`/boot/grub2`, `grub2-mkconfig`, accueil par `profile.d`). Plymouth est appliqué s'il est installé ; sinon, c'est signalé.
 

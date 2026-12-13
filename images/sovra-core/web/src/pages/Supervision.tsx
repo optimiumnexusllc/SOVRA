@@ -5,7 +5,7 @@ import { api } from '../lib/api'
 import { useApp } from '../App'
 import { usePoll } from '../lib/hooks'
 import { ago, num } from '../lib/format'
-import { Badge, Card, PageHeader, Skeleton, StatusDot, Tabs, cx, useToast } from '../components/ui'
+import { Badge, Card, PageHeader, Skeleton, StatusDot, Tabs, cx, useToast, encre } from '../components/ui'
 import { LiveArea } from './Dashboard'
 
 export default function Supervision() {
@@ -24,7 +24,7 @@ export default function Supervision() {
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 stagger">
         {[['Services', r?.total, 'var(--ink)'], ['Opérationnels', r?.operationnels, '#10b981'], ['Dégradés', r?.degrades, '#f59e0b'], ['Hors service', r?.hors_service, '#ef4444']].map(([l, v, c]) => (
-          <Card key={l as string} className="p-5"><div className="label">{l}</div><div className="mt-2 text-4xl font-semibold tabular-nums" style={{ color: c as string }}>{v ?? '—'}</div></Card>
+          <Card key={l as string} className="p-5"><div className="label">{l}</div><div className="mt-2 text-4xl font-semibold tabular-nums" style={{ color: encre(c as string) }}>{v ?? '—'}</div></Card>
         ))}
       </div>
 

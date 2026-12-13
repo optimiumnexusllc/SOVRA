@@ -68,7 +68,7 @@ export function MiseEnService({ c }: { c: any }) {
         <div className="mt-3 flex flex-wrap gap-2">
           {sqlMode && <button className="btn-ghost text-xs" disabled={!!busy} onClick={async () => setReco(await call('reco', () => api(`/api/connectors/${c.id}/reconnaissance`, { method: 'POST' })))}>
             {busy === 'reco' ? <Spinner size={13} /> : <ScanSearch size={13} />} Reconnaître la base</button>}
-          <select className="input !w-auto !py-1.5 text-xs" value={learnOp} onChange={e => { setLearnOp(e.target.value); setLearned(null) }}>
+          <select aria-label="Opération dont apprendre la correspondance" className="input !w-auto !py-1.5 text-xs" value={learnOp} onChange={e => { setLearnOp(e.target.value); setLearned(null) }}>
             <option value="">Apprendre la correspondance d'une opération…</option>
             {c.operations.map((o: any) => <option key={o.id} value={o.id}>{o.id} ({o.capacite})</option>)}</select>
         </div>
@@ -87,7 +87,7 @@ export function MiseEnService({ c }: { c: any }) {
         {learnOp && (() => {
           const op = c.operations.find((o: any) => o.id === learnOp)
           return <div className="mt-3 space-y-2 text-xs">
-            <div className="flex flex-wrap gap-2">{(op?.parametres || []).map((p: any) => <input key={p.nom} className="input !w-40 !py-1.5" placeholder={p.nom + (p.obligatoire ? ' *' : '')} value={lparams[p.nom] || ''} onChange={e => setLparams({ ...lparams, [p.nom]: e.target.value })} />)}</div>
+            <div className="flex flex-wrap gap-2">{(op?.parametres || []).map((p: any) => <input aria-label={p.nom} key={p.nom} className="input !w-40 !py-1.5" placeholder={p.nom + (p.obligatoire ? ' *' : '')} value={lparams[p.nom] || ''} onChange={e => setLparams({ ...lparams, [p.nom]: e.target.value })} />)}</div>
             {needsExt && <label className="flex items-center gap-2 text-warn"><input type="checkbox" checked={ext} onChange={e => setExt(e.target.checked)} /><ShieldAlert size={13} /> Essai ponctuel vers {c.sorties_externes.join(', ')} (hors réseau de la banque, tracé)</label>}
             <button className="btn-ghost !py-1.5 text-xs" disabled={!!busy} onClick={async () => setLearned(await call('learn', () => api(`/api/connectors/${c.id}/apprentissage`, { method: 'POST', json: { operation: learnOp, parametres: lparams, essai_externe: ext } })))}>
               {busy === 'learn' ? <Spinner size={13} /> : <Wand2 size={13} />} Appeler et apprendre</button>
@@ -113,7 +113,7 @@ export function MiseEnService({ c }: { c: any }) {
           <Controles c={c} draft={draft} ops={opsOfMode} onSave={saveDraft} />
           <div className="flex flex-wrap items-center gap-2">Paramètres d'essai complémentaires :
             {['client_id', 'compte_id', 'date', 'msisdn', 'reference'].filter(k => opsOfMode.some((o: any) => o.parametres?.some((p: any) => p.nom === k))).map(k => (
-              <input key={k} className="input !w-36 !py-1" placeholder={k} defaultValue={draft.essai?.[k] || ''} disabled={!!draft.demande_id}
+              <input aria-label={k} key={k} className="input !w-36 !py-1" placeholder={k} defaultValue={draft.essai?.[k] || ''} disabled={!!draft.demande_id}
                 onBlur={e => e.target.value !== (draft.essai?.[k] || '') && saveDraft({ ...draft, essai: { ...draft.essai, [k]: e.target.value } }, 'Paramètre d’essai enregistré')} />))}</div>
           {needsExt && <label className="flex items-center gap-2 text-warn"><input type="checkbox" checked={ext} onChange={e => setExt(e.target.checked)} /><ShieldAlert size={13} /> Autoriser l'essai ponctuel hors réseau pour la recette (tracé)</label>}
           <button className="btn-ghost !py-1.5 text-xs" disabled={!!busy || !!draft.demande_id} onClick={() => call('rec', () => api(`/api/connectors/${c.id}/recette`, { method: 'POST', json: { essai_externe: ext } }))}>
@@ -137,7 +137,7 @@ export function MiseEnService({ c }: { c: any }) {
         <div className="flex items-center gap-2 font-medium"><Send size={15} className="text-accent" /> 3. Demander la mise en service</div>
         <div className="mt-1 text-xs text-muted">Possible après une recette réussie du brouillon actuel (moins de 24 h). Signatures : administrateur (DSI) puis conformité ou direction.</div>
         {draft?.demande_id ? <button className="btn-ghost mt-2 text-xs text-warn" onClick={() => go('decisions')}>Demande en attente de signature</button>
-          : <div className="mt-2 flex gap-2"><input className="input flex-1 !py-1.5 text-xs" placeholder="Motif (facultatif)" value={motif} onChange={e => setMotif(e.target.value)} />
+          : <div className="mt-2 flex gap-2"><input aria-label="Motif (facultatif)" className="input flex-1 !py-1.5 text-xs" placeholder="Motif (facultatif)" value={motif} onChange={e => setMotif(e.target.value)} />
             <button className="btn-primary !py-1.5 text-xs" disabled={!recOk || !!busy} onClick={() => call('act', () => api(`/api/connectors/${c.id}/activation`, { method: 'POST', json: { recette_id: rec.id, motif } }), 'Mise en service soumise à validation')}>Soumettre (quatre yeux)</button></div>}
       </Card>
     </div>
@@ -160,18 +160,18 @@ function Controles({ c, draft, ops, onSave }: { c: any; draft: any; ops: any[]; 
       <div className="text-muted">Relevez quelques valeurs dans {c.nom} (nom d'un client, solde à un arrêté, total des mouvements d'une période close) : SOVRA les compare à la recette, puis chaque jour.</div>
       {list.map(x => <div key={x.id} className="mt-1 flex items-center gap-2"><Badge tone="info">{x.operation}</Badge>
         <span className="flex-1">{x.type}{x.champ ? ` de ${x.champ}` : ''} pour {Object.entries(x.parametres || {}).map(([k, v]) => `${k}=${v}`).join(', ') || 'tous'} = <b>{String(x.attendu)}</b>{x.tolerance ? ` ± ${x.tolerance}` : ''} <span className="text-muted">({x.source})</span></span>
-        {!draft.demande_id && <button onClick={() => save(list.filter(y => y.id !== x.id), 'Point de contrôle retiré')}><Trash2 size={12} /></button>}</div>)}
+        {!draft.demande_id && <button aria-label="Retirer ce point de contrôle" onClick={() => save(list.filter(y => y.id !== x.id), 'Point de contrôle retiré')}><Trash2 size={12} aria-hidden /></button>}</div>)}
       {!draft.demande_id && <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <select className="input !w-auto !py-1" value={f.operation} onChange={e => setF({ ...f, operation: e.target.value, parametres: {} })}>{ops.map((o: any) => <option key={o.id} value={o.id}>{o.id}</option>)}</select>
-        <select className="input !w-auto !py-1" value={f.type} onChange={e => setF({ ...f, type: e.target.value })}><option value="valeur">valeur d'un champ</option><option value="nombre">nombre de lignes</option><option value="somme">somme d'un champ</option></select>
-        {f.type !== 'nombre' && <input className="input !w-28 !py-1" placeholder="champ (nom, solde…)" value={f.champ} onChange={e => setF({ ...f, champ: e.target.value })} />}
-        {(op?.parametres || []).map((p: any) => <input key={p.nom} className="input !w-28 !py-1" placeholder={p.nom} value={f.parametres[p.nom] || ''} onChange={e => setF({ ...f, parametres: { ...f.parametres, [p.nom]: e.target.value } })} />)}
-        <input className="input !w-28 !py-1" placeholder="valeur attendue" value={f.attendu} onChange={e => setF({ ...f, attendu: e.target.value })} />
-        <input className="input !w-20 !py-1" placeholder="tolérance" value={f.tolerance} onChange={e => setF({ ...f, tolerance: e.target.value })} />
-        <input className="input !w-48 !py-1" placeholder="source (écran, état, date)" value={f.source} onChange={e => setF({ ...f, source: e.target.value })} />
+        <select aria-label="Opération du contrôle" className="input !w-auto !py-1" value={f.operation} onChange={e => setF({ ...f, operation: e.target.value, parametres: {} })}>{ops.map((o: any) => <option key={o.id} value={o.id}>{o.id}</option>)}</select>
+        <select aria-label="Type de contrôle" className="input !w-auto !py-1" value={f.type} onChange={e => setF({ ...f, type: e.target.value })}><option value="valeur">valeur d'un champ</option><option value="nombre">nombre de lignes</option><option value="somme">somme d'un champ</option></select>
+        {f.type !== 'nombre' && <input aria-label="Champ contrôlé" className="input !w-28 !py-1" placeholder="champ (nom, solde…)" value={f.champ} onChange={e => setF({ ...f, champ: e.target.value })} />}
+        {(op?.parametres || []).map((p: any) => <input aria-label={p.nom} key={p.nom} className="input !w-28 !py-1" placeholder={p.nom} value={f.parametres[p.nom] || ''} onChange={e => setF({ ...f, parametres: { ...f.parametres, [p.nom]: e.target.value } })} />)}
+        <input aria-label="Valeur attendue" className="input !w-28 !py-1" placeholder="valeur attendue" value={f.attendu} onChange={e => setF({ ...f, attendu: e.target.value })} />
+        <input aria-label="Tolérance" className="input !w-20 !py-1" placeholder="tolérance" value={f.tolerance} onChange={e => setF({ ...f, tolerance: e.target.value })} />
+        <input aria-label="Source de la valeur attendue" className="input !w-48 !py-1" placeholder="source (écran, état, date)" value={f.source} onChange={e => setF({ ...f, source: e.target.value })} />
         <button className="btn-ghost !py-1" onClick={async () => { await save([...list, f], 'Point de contrôle ajouté'); setF({ ...empty, operation: f.operation }) }}><Plus size={12} /> Ajouter</button></div>}
       {manquantes.length > 0 && <div className="mt-2 text-warn">Sans point de contrôle : {manquantes.map((o: any) => o.id).join(', ')}.
-        {!draft.demande_id && <span className="ml-1">Dérogation motivée : <input className="input !inline !w-72 !py-0.5" placeholder="motif (20 caractères au moins)" value={der} onChange={e => setDer(e.target.value)}
+        {!draft.demande_id && <span className="ml-1">Dérogation motivée : <input aria-label="Motif de la dérogation" className="input !inline !w-72 !py-0.5" placeholder="motif (20 caractères au moins)" value={der} onChange={e => setDer(e.target.value)}
           onBlur={() => der !== (draft.derogation_controles?.motif || '') && onSave({ ...draft, derogation_controles: der ? { motif: der } : null }, 'Dérogation enregistrée (visible des signataires)')} /></span>}</div>}
     </div>
   )
@@ -199,7 +199,7 @@ export function Rapprochements() {
   return (
     <div className="mt-8">
       <div className="mb-3 flex items-center gap-2"><ArrowLeftRight size={16} className="text-accent" /><h2 className="flex-1 text-lg font-semibold">Rapprochement mobile money ↔ compte miroir</h2>
-        {canRun && <input type="date" className="input !w-auto !py-1.5 text-xs" value={jour} onChange={e => setJour(e.target.value)} />}</div>
+        {canRun && <input aria-label="Jour du rapprochement" type="date" className="input !w-auto !py-1.5 text-xs" value={jour} onChange={e => setJour(e.target.value)} />}</div>
       {!cfgs.length ? <Card><Empty icon={ArrowLeftRight} title="Aucun rapprochement configuré">Associez un opérateur (relevé ou API) au compte miroir du core banking.</Empty></Card> :
         <div className="grid gap-3 lg:grid-cols-2">{cfgs.map(cf => {
           const last = (data.rapports || []).filter((r: any) => r.configuration === cf.id)

@@ -170,5 +170,20 @@ jobs:
           for i in $(seq 1 60); do curl -fsS http://localhost:8080/api/health && break; sleep 2; done
           curl -fsS http://localhost:8080/api/health | grep -q '"status":"ok"'
           curl -fsS http://localhost:8080/ | grep -qi '<div id="root">'
+      # Accessibilité (WCAG 2.2 AA) sur l'image réellement construite : axe-core épinglé par le
+      # package-lock de la console, parcours clavier (évitement, focus, dialogues). Bloquant.
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: images/sovra-core/web/package-lock.json }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Accessibilité de la console (WCAG 2.2 AA)
+        run: |
+          (cd images/sovra-core/web && npm ci --no-audit --no-fund)
+          pip install -q playwright==1.63.0 && python -m playwright install --with-deps chromium >/dev/null
+          python deploy/ci/accessibilite.py http://localhost:8080 \
+            images/sovra-core/web/node_modules/axe-core/axe.min.js accessibilite.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: rapport-accessibilite, path: accessibilite.json, if-no-files-found: ignore }
       - if: failure()
         run: docker logs core

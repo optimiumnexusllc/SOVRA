@@ -175,7 +175,7 @@ export default function Assistant() {
           {sorted.map(c => (
             <div key={c.id} className={cx('group flex items-center rounded-lg pr-1', c.id === cid ? 'bg-ink/6' : 'hover:bg-ink/4')}>
               <button onClick={() => { setCid(c.id); setPanel(null) }} className="min-w-0 flex-1 truncate px-3 py-2 text-left text-[13px] text-muted cursor-pointer">{c.title}</button>
-              <button className="hidden p-1 text-muted hover:text-bad group-hover:block cursor-pointer" onClick={() => remove(c.id)} title="Supprimer définitivement"><Trash2 size={13} /></button>
+              <button className="p-1.5 text-muted opacity-0 hover:text-bad group-hover:opacity-100 cursor-pointer" onClick={() => remove(c.id)} title="Supprimer définitivement" aria-label={`Supprimer définitivement la conversation « ${c.title || 'sans titre'} »`}><Trash2 size={13} aria-hidden /></button>
             </div>
           ))}
         </div>
@@ -235,15 +235,15 @@ export default function Assistant() {
                         {m.verification && <VerifBadge v={m.verification} />}
                         <CopyBtn text={m.content} />
                         {m.meta && <>
-                          <button className={cx('chip cursor-pointer', m.rating === 1 && '!border-ok !text-ok')} onClick={() => rate(i, 1)}><ThumbsUp size={12} /></button>
-                          <button className={cx('chip cursor-pointer', m.rating === -1 && '!border-bad !text-bad')} onClick={() => rate(i, -1)}><ThumbsDown size={12} /></button>
+                          <button className={cx('chip cursor-pointer', m.rating === 1 && '!border-ok !text-ok')} aria-label="Réponse utile" aria-pressed={m.rating === 1} onClick={() => rate(i, 1)}><ThumbsUp size={12} aria-hidden /></button>
+                          <button className={cx('chip cursor-pointer', m.rating === -1 && '!border-bad !text-bad')} aria-label="Réponse à améliorer" aria-pressed={m.rating === -1} onClick={() => rate(i, -1)}><ThumbsDown size={12} aria-hidden /></button>
                           <span className="ml-1 text-[11px] text-muted">{num(m.meta.latency_ms / 1000, 1)} s{m.meta.tools ? ` · ${m.meta.tools} outil(s)` : ''}</span>
                         </>}
                       </div>
                     )}
                     {critique?.i === i && (
                       <div className="card flex items-end gap-2 p-2 rise">
-                        <textarea autoFocus rows={2} value={critique.text} onChange={e => setCritique({ i, text: e.target.value })}
+                        <textarea aria-label="Ce qui ne va pas dans la réponse" autoFocus rows={2} value={critique.text} onChange={e => setCritique({ i, text: e.target.value })}
                           placeholder="Qu'est-ce qui ne va pas ? (information erronée, source manquante, mauvais outil…)"
                           className="flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted" />
                         <button className="btn-ghost !py-1.5 text-xs" onClick={() => rate(i, -1, '')}>Passer</button>
@@ -261,7 +261,7 @@ export default function Assistant() {
         <div className="border-t border-line bg-bg/60 px-6 pb-5 pt-4 backdrop-blur-xl">
           <div className="mx-auto max-w-3xl">
             <div className="card flex items-end gap-2 bg-elev/80 p-2 focus-within:border-accent/50 focus-within:ring-4 focus-within:ring-accent/10">
-              <textarea ref={ta} rows={1} value={input} placeholder={`Écrire à ${asst?.name || "l'assistant"}…`}
+              <textarea aria-label={`Message à ${asst?.name || "l'assistant"}`} ref={ta} rows={1} value={input} placeholder={`Écrire à ${asst?.name || "l'assistant"}…`}
                 onChange={e => { setInput(e.target.value); e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 200) + 'px' }}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
                 className="max-h-[200px] flex-1 resize-none bg-transparent px-3 py-2.5 text-[15px] outline-none placeholder:text-muted" />
@@ -288,7 +288,7 @@ export default function Assistant() {
         <div className="hidden w-[380px] shrink-0 flex-col border-l border-line bg-elev/40 backdrop-blur-xl xl:flex rise">
           <div className="flex items-center justify-between border-b border-line px-5 py-4">
             <div className="font-semibold">Sources citées</div>
-            <button className="btn-ghost !p-1.5" onClick={() => setPanel(null)}><X size={15} /></button>
+            <button className="btn-ghost !p-1.5" onClick={() => setPanel(null)} aria-label="Fermer le panneau"><X size={15} aria-hidden /></button>
           </div>
           <div className="flex-1 space-y-3 overflow-y-auto p-4">
             {panel.sources.map(s => (
@@ -377,7 +377,7 @@ function VerifBadge({ v }: { v: NonNullable<Msg['verification']> }) {
 function CopyBtn({ text }: { text: string }) {
   const [ok, setOk] = useState(false)
   return (
-    <button className="chip cursor-pointer hover:text-ink" onClick={() => { navigator.clipboard?.writeText(text).catch(() => {}); setOk(true); setTimeout(() => setOk(false), 1500) }}>
+    <button className="chip cursor-pointer hover:text-ink" aria-label={ok ? 'Copié' : 'Copier la réponse'} onClick={() => { navigator.clipboard?.writeText(text).catch(() => {}); setOk(true); setTimeout(() => setOk(false), 1500) }}>
       {ok ? <Check size={12} /> : <Copy size={12} />}
     </button>
   )

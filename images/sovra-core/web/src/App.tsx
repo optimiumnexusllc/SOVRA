@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
   Activity, BadgeCheck, Building2, Leaf, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Search, Server, ShieldAlert, Sun, Workflow,
@@ -65,6 +65,18 @@ export default function App({ config }: { config: Config }) {
     return () => window.removeEventListener('keydown', f)
   }, [])
 
+  // Changement de page (application à page unique) : titre de l'onglet, annonce aux lecteurs d'écran et focus
+  // placé sur le contenu (WCAG 2.4.2, 2.4.3, 4.1.3) — sauf au premier affichage.
+  const titrePage = NAV.find(n => n.id === route)?.label || config.brand.name
+  const [annonce, setAnnonce] = useState('')
+  const premiere = useRef(true)
+  useEffect(() => {
+    document.title = `${titrePage} · ${config.brand.tab_title || config.brand.name}`
+    if (premiere.current) { premiere.current = false; return }
+    setAnnonce(`Page ${titrePage}`)
+    document.getElementById('contenu')?.focus({ preventScroll: true })
+  }, [route, titrePage, config.brand])
+
   const nav = NAV.filter(n => (!n.layer || config.enabled_layers.includes(n.layer) || config.demo)
     && (n.id !== 'groupe' || me?.groupe?.actif))
   const commands: Cmd[] = useMemo(() => [
@@ -100,6 +112,8 @@ export default function App({ config }: { config: Config }) {
   return (
     <AppCtx.Provider value={{ config, me, go, status, refreshStatus }}>
       <div className="mesh flex h-full">
+        <button className="lien-evitement" onClick={() => document.getElementById('contenu')?.focus()}>Aller au contenu</button>
+        <div className="sr-only" role="status" aria-live="polite">{annonce}</div>
         {/* Barre latérale */}
         <aside className="hidden w-[248px] shrink-0 flex-col border-r border-line bg-elev/40 backdrop-blur-xl lg:flex">
           <div className="flex items-center gap-3 px-5 pb-6 pt-6">
@@ -109,7 +123,7 @@ export default function App({ config }: { config: Config }) {
               <div className="text-[11px] text-muted">{config.brand.organization}</div>
             </div>
           </div>
-          <nav className="flex-1 space-y-5 overflow-y-auto px-3">
+          <nav aria-label="Navigation principale" className="flex-1 space-y-5 overflow-y-auto px-3">
             {['Pilotage', 'Métier', 'Plateforme'].map(sec => (
               <div key={sec}>
                 <div className="label mb-1.5 px-3 !text-[10px]">{sec}</div>
@@ -117,13 +131,13 @@ export default function App({ config }: { config: Config }) {
                   const active = route === n.id
                   const count = n.id === 'decisions' ? pending?.approvals?.length : 0
                   return (
-                    <button key={n.id} onClick={() => go(n.id)}
+                    <button key={n.id} onClick={() => go(n.id)} aria-current={active ? 'page' : undefined}
                       className={cx('group relative mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition cursor-pointer',
                         active ? 'bg-accent/12 font-medium text-ink' : 'text-muted hover:bg-ink/5 hover:text-ink')}>
                       {active && <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-accent" />}
-                      <n.icon size={18} className={active ? 'text-accent' : ''} />
+                      <n.icon size={18} aria-hidden className={active ? 'text-accent' : ''} />
                       <span className="flex-1 text-left">{n.label}</span>
-                      {!!count && <span className="rounded-full bg-accent px-1.5 text-[11px] font-bold text-[#1a1404]">{count}</span>}
+                      {!!count && <span className="rounded-full bg-accent px-1.5 text-[11px] font-bold text-[#1a1404]">{count}<span className="sr-only"> à signer</span></span>}
                     </button>
                   )
                 })}
@@ -146,7 +160,7 @@ export default function App({ config }: { config: Config }) {
             <div className="px-5 pb-4 text-[10.5px] leading-relaxed text-muted">
               {config.brand.footer && <div>{config.brand.footer}</div>}
               {config.brand.support?.courriel && <div>Support : <a className="hover:text-accent" href={`mailto:${config.brand.support.courriel}`}>{config.brand.support.courriel}</a>{config.brand.support.telephone ? ` · ${config.brand.support.telephone}` : ''}</div>}
-              {config.brand.powered_by && <div className="opacity-70">{config.brand.powered_by}</div>}
+              {config.brand.powered_by && <div>{config.brand.powered_by}</div>}
             </div>
           )}
         </aside>
@@ -154,7 +168,7 @@ export default function App({ config }: { config: Config }) {
         {/* Contenu */}
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-bg/70 px-5 backdrop-blur-xl lg:px-8">
-            <select className="input !w-auto lg:hidden" value={route} onChange={e => go(e.target.value)}>
+            <select aria-label="Aller à la page" className="input !w-auto lg:hidden" value={route} onChange={e => go(e.target.value)}>
               {nav.map(n => <option key={n.id} value={n.id}>{n.label}</option>)}
             </select>
             <button onClick={() => setPalette(true)}
@@ -165,7 +179,7 @@ export default function App({ config }: { config: Config }) {
             <div className="flex-1" />
             {me?.groupe?.actif && (
               (me.groupe.perimetre?.length || 0) > 1 ? (
-                <select className="input !w-auto" title="Filiale active : seules ses données sont visibles" value={me.groupe.filiale}
+                <select aria-label="Filiale active" className="input !w-auto" title="Filiale active : seules ses données sont visibles" value={me.groupe.filiale}
                   onChange={e => { setFiliale(e.target.value); window.location.reload() }}>
                   {me.groupe.perimetre!.map(f => <option key={f} value={f}>{me.groupe!.filiales?.[f]?.nom || f}</option>)}
                 </select>
@@ -187,7 +201,8 @@ export default function App({ config }: { config: Config }) {
               </div>
             )}
           </header>
-          <main key={route} className={cx('flex-1 overflow-y-auto', route === 'assistant' ? '' : 'px-5 py-7 lg:px-8')}>
+          <main key={route} id="contenu" tabIndex={0} aria-label={titrePage}
+            className={cx('flex-1 overflow-y-auto focus:outline-none', route === 'assistant' ? '' : 'px-5 py-7 lg:px-8')}>
             {page}
           </main>
         </div>
