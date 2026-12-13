@@ -11,7 +11,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 [![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.28.0-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.29.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
@@ -236,6 +236,7 @@ Chaque modification passe par GitHub Actions :
 | **Intégration continue** | Contrôles statiques, près de 500 tests automatisés, rendu des configurations CPU / GPU, validation Docker Compose et Kubernetes (schémas officiels), image SOVRA Core, laboratoire réseau du noyau pour la fédération entre pays |
 | **Démarrage à la marque** | Menu GRUB réel dans une machine virtuelle et écran Plymouth réel, contrôlés sur la capture (couleur de la marque à l’écran), puis retour à l'état d'origine |
 | **Recette Kubernetes** | Cluster kind réel : cœur de la plateforme appliqué sans avertissement Pod Security « restricted », pod privilégié refusé, Internet injoignable depuis un pod, isolation entre espaces de noms, images déployées par empreinte |
+| **Accessibilité** | Console contrôlée sur l'image construite : axe-core (WCAG 2.2 AA) sur les 15 pages dans les deux thèmes, palette, dialogues, tiroir, réponse de l'assistant ; parcours clavier (lien d'évitement, focus au changement de page, focus piégé et rendu). Bloquant |
 | **Dépendances** | Installation stricte par empreintes, vulnérabilités connues (pip-audit, npm audit) à chaque modification |
 | **Recette tout-en-un** | Sur une machine Ubuntu vierge : installation par l'amorçage vérifié, mise en service et procès-verbal, marque partout, captures, **mise à jour réelle** depuis git, contrôle d'intégrité du journal d'audit, **retour arrière réel** |
 | **Publication** | Paquet, empreintes SHA-256, attestation de provenance et image GHCR, créés automatiquement à chaque changement de version |
@@ -251,6 +252,7 @@ Chaque version du [journal des versions](CHANGELOG.md) indique ce qui a été te
 | [Exploitation](docs/exploitation.md) | Commande `sovra`, sauvegardes, mises à jour, industrialisation, développement |
 | [Marque blanche](docs/marque-blanche.md) | Habillage de la console, de la connexion et du serveur (accueil, shell, GRUB, démarrage) |
 | [Sécurité](docs/securite.md) | Mesures intégrées, vérifications, points à recetter |
+| [Accessibilité](docs/accessibilite.md) | Conformité WCAG 2.2 AA de la console, marque blanche lisible, contrôle automatique, points à vérifier |
 | [Kubernetes](docs/kubernetes.md) | Manifestes durcis (six modes de défaillance), réseau en confiance nulle, recette réelle |
 | [Journal des versions](CHANGELOG.md) | Toutes les évolutions, avec ce qui a été testé et ce qui reste à vérifier |
 

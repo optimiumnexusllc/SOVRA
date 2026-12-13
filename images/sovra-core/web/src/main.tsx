@@ -31,9 +31,11 @@ function Login({ config, onDone }: { config: Config; onDone: () => void }) {
             e.preventDefault(); setBusy(true); setErr('')
             try { await localLogin(pw); onDone() } catch (x) { setErr((x as Error).message) } finally { setBusy(false) }
           }}>
-            <label className="label">Mot de passe administrateur</label>
-            <input className="input" type="password" autoFocus value={pw} onChange={e => setPw(e.target.value)} />
-            {err && <p className="text-sm text-bad">{err}</p>}
+            <label className="label" htmlFor="mot-de-passe">Mot de passe administrateur</label>
+            <input id="mot-de-passe" className="input" type="password" autoFocus autoComplete="current-password" required
+              aria-invalid={err ? true : undefined} aria-describedby={err ? 'erreur-connexion' : undefined}
+              value={pw} onChange={e => setPw(e.target.value)} />
+            {err && <p id="erreur-connexion" role="alert" className="text-sm text-bad">{err}</p>}
             <button className="btn-primary w-full !py-3" disabled={busy || !pw}>
               {busy ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />} Se connecter
             </button>

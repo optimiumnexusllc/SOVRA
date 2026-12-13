@@ -3,7 +3,7 @@ import { Bar as RBar, BarChart, Cell, ReferenceLine, ResponsiveContainer, Toolti
 import { Landmark, ShieldAlert } from 'lucide-react'
 import { api } from '../lib/api'
 import { eur, num, pct } from '../lib/format'
-import { Badge, Card, PageHeader, Tabs, cx } from '../components/ui'
+import { Badge, Card, PageHeader, Tabs, cx, encre } from '../components/ui'
 import Models from './RiskModels'
 
 const LEVEL_COLOR: Record<string, string> = { faible: '#10b981', 'modéré': '#f59e0b', 'élevé': '#f97316', critique: '#ef4444' }
@@ -18,7 +18,7 @@ function Gauge({ value, color, label, sub }: { value: number; color: string; lab
           strokeDasharray={c} strokeDashoffset={c * (1 - v)} style={{ transition: 'stroke-dashoffset .8s cubic-bezier(.2,.8,.2,1), stroke .4s', filter: `drop-shadow(0 0 10px ${color}66)` }} />
       </svg>
       <div className="absolute inset-x-0 bottom-1 text-center">
-        <div className="text-4xl font-semibold tabular-nums" style={{ color }}>{label}</div>
+        <div className="text-4xl font-semibold tabular-nums" style={{ color: encre(color) }}>{label}</div>
         {sub && <div className="text-xs text-muted">{sub}</div>}
       </div>
     </div>
@@ -26,17 +26,18 @@ function Gauge({ value, color, label, sub }: { value: number; color: string; lab
 }
 
 function Field({ label, value, children }: { label: string; value?: string; children: React.ReactNode }) {
+  // <label> : le curseur porte le nom du champ et sa valeur affichée (WCAG 1.3.1, 4.1.2)
   return (
-    <div>
+    <label className="block">
       <div className="mb-1.5 flex justify-between text-sm"><span className="text-muted">{label}</span>{value && <span className="font-semibold tabular-nums">{value}</span>}</div>
       {children}
-    </div>
+    </label>
   )
 }
 const Range = (p: React.InputHTMLAttributes<HTMLInputElement>) => <input type="range" className="w-full accent-[var(--accent)]" {...p} />
 function Toggle({ on, set, label }: { on: boolean; set: (v: boolean) => void; label: string }) {
   return (
-    <button type="button" onClick={() => set(!on)} className="flex w-full items-center justify-between rounded-xl border border-line px-3.5 py-2.5 text-sm cursor-pointer">
+    <button type="button" role="switch" aria-checked={on} onClick={() => set(!on)} className="flex w-full items-center justify-between rounded-xl border border-line px-3.5 py-2.5 text-sm cursor-pointer">
       <span>{label}</span>
       <span className={cx('relative h-5 w-9 rounded-full transition', on ? 'bg-accent' : 'bg-ink/15')}>
         <span className={cx('absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all', on ? 'left-[18px]' : 'left-0.5')} />
@@ -80,7 +81,7 @@ function Fraud() {
             <div className="min-w-[200px] flex-1">
               <Badge tone={res?.niveau === 'faible' ? 'ok' : res?.niveau === 'modéré' ? 'warn' : 'bad'}>Risque {res?.niveau}</Badge>
               <div className="mt-3 text-sm text-muted">Décision recommandée</div>
-              <div className="text-xl font-semibold" style={{ color }}>{res?.decision}</div>
+              <div className="text-xl font-semibold" style={{ color: encre(color) }}>{res?.decision}</div>
               <div className="mt-3 text-xs text-muted">Modèle : {res?.source} · profil moyen : {res ? pct(res.score_reference * 100, 1) : '—'}</div>
             </div>
           </div>

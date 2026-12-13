@@ -151,7 +151,7 @@ export function Packs() {
           <div className="max-h-[55vh] overflow-auto text-sm"><Markdown text={fiche.md} /></div>
           {attente[fiche.id] ? <div className="text-xs text-warn">Validation en attente de la seconde signature.</div> : <div className="space-y-2 border-t border-line pt-3">
             <div className="text-xs text-muted">{fiche.f?.validation_a_jour ? 'Fiche déjà validée ; une nouvelle relecture la remplacera.' : 'Relisez la fiche contre les textes officiels, puis soumettez sa validation (seconde signature de la conformité).'}</div>
-            <textarea className="input h-16 w-full" placeholder="Ce qui a été vérifié (textes consultés, écarts corrigés…)" value={vcom} onChange={e => setVcom(e.target.value)} />
+            <textarea aria-label="Ce qui a été vérifié" className="input h-16 w-full" placeholder="Ce qui a été vérifié (textes consultés, écarts corrigés…)" value={vcom} onChange={e => setVcom(e.target.value)} />
             <button className="btn-primary" onClick={() => validate({ cible: 'fiche', ident: fiche.id, commentaire: vcom }, () => setFiche(null))}><ShieldCheck size={14} /> Valider cette fiche</button>
           </div>}
         </div>}
@@ -159,14 +159,14 @@ export function Packs() {
       <Modal open={!!conf} onClose={() => setConf(null)} title="Confirmer un texte sur pièce">
         {conf && <div className="space-y-3 text-sm">
           <div className="text-muted">{conf.r.titre}</div>
-          <select className="input w-full" value={conf.statut} onChange={e => setConf({ ...conf, statut: e.target.value })}>
+          <select aria-label="Statut du texte" className="input w-full" value={conf.statut} onChange={e => setConf({ ...conf, statut: e.target.value })}>
             <option value="en_vigueur">En vigueur</option><option value="abroge">Abrogé</option></select>
-          <select className="input w-full" value={conf.document_id} onChange={e => setConf({ ...conf, document_id: e.target.value })}>
+          <select aria-label="Texte officiel (pièce obligatoire)" className="input w-full" value={conf.document_id} onChange={e => setConf({ ...conf, document_id: e.target.value })}>
             <option value="">— Texte officiel (pièce obligatoire) —</option>
             {(off?.documents || []).map((d: any) => <option key={d.id} value={d.id}>{d.titre} (v{d.version})</option>)}</select>
           <div className="text-[11px] text-muted">Le texte officiel se verse d'abord dans Connaissance, espace « réglementaire ». Son empreinte est enregistrée avec la confirmation.</div>
-          {conf.r.pays && <input className="input w-full" placeholder="Intitulé exact du texte national (numéro, date)" value={conf.titre_local} onChange={e => setConf({ ...conf, titre_local: e.target.value })} />}
-          <textarea className="input h-16 w-full" placeholder="Commentaire (facultatif)" value={conf.commentaire} onChange={e => setConf({ ...conf, commentaire: e.target.value })} />
+          {conf.r.pays && <input aria-label="Intitulé exact du texte national" className="input w-full" placeholder="Intitulé exact du texte national (numéro, date)" value={conf.titre_local} onChange={e => setConf({ ...conf, titre_local: e.target.value })} />}
+          <textarea aria-label="Commentaire (facultatif)" className="input h-16 w-full" placeholder="Commentaire (facultatif)" value={conf.commentaire} onChange={e => setConf({ ...conf, commentaire: e.target.value })} />
           <button className="btn-primary w-full" onClick={() => validate({ cible: 'reference', ident: conf.r.code, statut: conf.statut, document_id: conf.document_id, titre_local: conf.titre_local, commentaire: conf.commentaire }, () => setConf(null))}>Soumettre à la seconde signature</button>
         </div>}
       </Modal>
@@ -217,21 +217,21 @@ export function Obligations() {
       {rows.some(o => o.periodes.some((p: any) => p.echeance_estimee)) && <div className="border-t border-line px-5 py-2 text-[11px] text-muted">* échéance calculée avec une fête à date estimée (fêtes musulmanes) : confirmez-la dans le profil de l'établissement.</div>}
       <Modal open={!!done} onClose={() => setDone(null)} title={done ? `Attester la réalisation — ${done.p.periode}` : ''}>
         {done && <div className="space-y-3 text-sm"><div className="text-muted">{done.o.libelle}</div>
-          <textarea className="input h-20 w-full" placeholder="Preuve ou référence de la remise (date, numéro d'envoi, accusé de réception…)" value={preuve} onChange={e => setPreuve(e.target.value)} />
+          <textarea aria-label="Preuve ou référence de la remise" className="input h-20 w-full" placeholder="Preuve ou référence de la remise (date, numéro d'envoi, accusé de réception…)" value={preuve} onChange={e => setPreuve(e.target.value)} />
           <button className="btn-primary w-full" onClick={submit}>Attester (tracé dans le journal d'audit)</button></div>}
       </Modal>
       <Modal open={!!param} onClose={() => setParam(null)} title="Paramétrer l'échéance">
         {param && <div className="space-y-3 text-sm"><div className="text-muted">{param.o.libelle}</div>
-          <select className="input w-full" value={param.periodicite} onChange={e => setParam({ ...param, periodicite: e.target.value })}>{Object.entries(PER).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <select aria-label="Périodicité" className="input w-full" value={param.periodicite} onChange={e => setParam({ ...param, periodicite: e.target.value })}>{Object.entries(PER).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           {param.periodicite !== 'a_parametrer' && <>
-            <select className="input w-full" value={param.type} onChange={e => setParam({ ...param, type: e.target.value })}>
+            <select aria-label="Règle d'échéance" className="input w-full" value={param.type} onChange={e => setParam({ ...param, type: e.target.value })}>
               <option value="jours_ouvres_apres_fin">N jours ouvrés après la fin de période</option>
               <option value="jours_calendaires_apres_fin">N jours calendaires après la fin de période</option>
               <option value="fin_de_mois_apres">Fin du N-ième mois après la fin de période</option>
               <option value="date">Date fixe de l'année suivante (rapports annuels)</option></select>
-            {param.type === 'date' ? <div className="flex gap-2"><input className="input w-full" type="number" min={1} max={12} value={param.mois} onChange={e => setParam({ ...param, mois: e.target.value })} placeholder="mois" />
-              <input className="input w-full" type="number" min={1} max={31} value={param.jour} onChange={e => setParam({ ...param, jour: e.target.value })} placeholder="jour" /></div>
-              : <input className="input w-full" type="number" min={1} max={90} value={param.n} onChange={e => setParam({ ...param, n: e.target.value })} />}</>}
+            {param.type === 'date' ? <div className="flex gap-2"><input aria-label="Mois" className="input w-full" type="number" min={1} max={12} value={param.mois} onChange={e => setParam({ ...param, mois: e.target.value })} placeholder="mois" />
+              <input aria-label="Jour" className="input w-full" type="number" min={1} max={31} value={param.jour} onChange={e => setParam({ ...param, jour: e.target.value })} placeholder="jour" /></div>
+              : <input aria-label="Nombre de jours" className="input w-full" type="number" min={1} max={90} value={param.n} onChange={e => setParam({ ...param, n: e.target.value })} />}</>}
           <button className="btn-primary w-full" onClick={saveParam}>Enregistrer (tracé dans le journal d'audit)</button></div>}
       </Modal>
     </Card>

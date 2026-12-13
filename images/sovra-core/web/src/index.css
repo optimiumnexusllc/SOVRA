@@ -26,8 +26,17 @@
   --card: #ffffff;
   --line: rgb(15 23 42 / 0.08);
   --ink: #0f172a;
-  --muted: #64748b;
+  --muted: #556070;            /* 5,7:1 sur les cartes grisées (WCAG 1.4.3) */
   --glow: rgb(201 162 39 / 0.10);
+  /* Couleurs employées comme TEXTE : assombries en thème clair pour atteindre 4,5:1 (WCAG 1.4.3), y compris sur
+     les fonds teintés des pastilles. Les fonds, bordures et graphiques gardent la couleur vive de la marque.
+     Pour une marque blanche, la console les recalcule à partir des couleurs de la marque (lib/marque.tsx). */
+  --accent-texte: #7a5e00;
+  --ok-texte: #047857;
+  --warn-texte: #b45309;
+  --bad-texte: #b91c1c;
+  --info-texte: #0369a1;
+  --orange-texte: #c2410c;
   color-scheme: light;
 }
 .dark {
@@ -38,8 +47,21 @@
   --ink: #e8ecf4;
   --muted: #8b97ad;
   --glow: rgb(201 162 39 / 0.14);
+  --accent-texte: var(--accent);
+  --ok-texte: var(--ok, #10b981);
+  --warn-texte: var(--warn, #f59e0b);
+  --bad-texte: var(--bad, #ef4444);
+  --info-texte: #38bdf8;
+  --orange-texte: #fb923c;
   color-scheme: dark;
 }
+
+/* Hors couche (cascade layers) : l'emporte sur les utilitaires de Tailwind, survol compris. */
+.text-accent, .hover\:text-accent:hover, .prose-sovra a { color: var(--accent-texte); }
+.text-ok, .hover\:text-ok:hover { color: var(--ok-texte); }
+.text-warn, .hover\:text-warn:hover { color: var(--warn-texte); }
+.text-bad, .hover\:text-bad:hover { color: var(--bad-texte); }
+.text-info { color: var(--info-texte); }
 
 html, body, #root { height: 100%; }
 body {
@@ -69,7 +91,7 @@ body {
   }
   .btn-primary { @apply bg-accent text-[var(--on-accent,#1a1404)] hover:brightness-110 shadow-[0_6px_20px_-6px_var(--accent)]; }
   .btn-ghost { @apply border border-line hover:bg-ink/5; }
-  .btn-danger { @apply bg-bad/15 text-bad hover:bg-bad/25; }
+  .btn-danger { @apply bg-bad/15 hover:bg-bad/25; color: var(--bad-texte); }
   .input {
     @apply w-full rounded-xl border border-line bg-elev/60 px-3.5 py-2.5 text-sm outline-none
       transition placeholder:text-muted focus:border-accent/60 focus:ring-4 focus:ring-accent/10;
@@ -126,10 +148,26 @@ body {
 .prose-sovra table { width: 100%; border-collapse: collapse; margin: .8em 0; font-size: .88rem; }
 .prose-sovra th, .prose-sovra td { border-bottom: 1px solid var(--line); padding: .5em .7em; text-align: left; }
 .prose-sovra th { color: var(--muted); font-weight: 600; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; }
-.prose-sovra a { color: var(--accent); }
+
 .cite {
   display: inline-flex; align-items: center; justify-content: center; min-width: 1.35em; height: 1.35em;
   padding: 0 .3em; margin: 0 .1em; border-radius: 6px; font-size: .72em; font-weight: 700; vertical-align: .15em;
   background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); cursor: pointer;
 }
 .cite:hover { background: var(--accent); color: #1a1404; }
+
+/* ── Accessibilité (WCAG 2.2 AA) ───────────────────────────────────────────── */
+/* Focus toujours visible au clavier (2.4.7, 2.4.11), contrasté (≥ 3:1) dans les deux thèmes. */
+:focus-visible { outline: 2px solid var(--accent-texte); outline-offset: 2px; border-radius: 6px; }
+.input:focus-visible { outline: 2px solid var(--accent-texte); outline-offset: 1px; }
+/* Actions révélées au survol : visibles aussi au clavier. */
+.group:focus-within .group-hover\:opacity-100, .group-hover\:opacity-100:focus-visible { opacity: 1; }
+/* Lien d'évitement : invisible jusqu'au premier Tab. */
+.lien-evitement { position: absolute; left: 1rem; top: -4rem; z-index: 70; padding: .6rem 1rem; border-radius: .75rem;
+  background: var(--elev); color: var(--ink); box-shadow: 0 10px 30px rgb(0 0 0 / .25); }
+.lien-evitement:focus { top: 1rem; }
+/* Mouvements réduits à la demande du système (2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

@@ -39,12 +39,12 @@ export default function Groupe() {
                     <tr key={f.id}>
                       <td className="px-4 py-2 font-medium">{f.nom}{f.id === g.siege && <Badge tone="accent">siège</Badge>}{f.id === g.filiale && <Badge>active</Badge>}
                         {f.instance === 'nationale' && <span title="Données hébergées dans le pays : volumes remis et signés par l’instance nationale"><Badge tone="info">instance nationale</Badge></span>}
-                        {f.erreur && <div className="text-xs text-red-500">{f.erreur}</div>}</td>
+                        {f.erreur && <div className="text-xs text-bad">{f.erreur}</div>}</td>
                       <td className="px-4 py-2">{f.pays}</td>
                       <td className="px-4 py-2">{f.regulateur || f.zone?.toUpperCase()}</td>
-                      <td className="px-4 py-2">{f.devise}{f.devise_matrice !== f.devise && <span className="text-amber-500" title="Matrice de délégation pas encore convertie : profil réglementaire à valider"> ⚠ matrice en {f.devise_matrice}</span>}</td>
+                      <td className="px-4 py-2">{f.devise}{f.devise_matrice !== f.devise && <span className="text-warn" title="Matrice de délégation pas encore convertie : profil réglementaire à valider"> ⚠ matrice en {f.devise_matrice}</span>}</td>
                       {['documents', 'connecteurs', 'decisions_en_attente', 'alertes_ouvertes', 'dossiers_ouverts', 'interactions'].map(k => <td key={k} className="px-4 py-2 tabular-nums">{num(f[k], 0)}</td>)}
-                      <td className="px-4 py-2">{f.profil_version ? `v${f.profil_version}` : <span className="text-amber-500">à valider</span>}</td>
+                      <td className="px-4 py-2">{f.profil_version ? `v${f.profil_version}` : <span className="text-warn">à valider</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -78,13 +78,13 @@ export default function Groupe() {
           <Card className="mt-4 p-5 rise">
             <h2 className="text-lg font-semibold">Clés et liaisons</h2>
             {gv?.coffre && <p className="mt-1 text-sm text-muted">Clés des filiales : {gv.coffre.source === 'openbao' ? 'désenveloppées par le coffre OpenBao (jamais sur disque)' : 'fichiers sur le serveur'} · avec clé : {gv.coffre.filiales_avec_cle.join(', ') || '—'}
-              {gv.coffre.sans_cle_exigee.length > 0 && <span className="text-red-500"> · écriture refusée faute de clé : {gv.coffre.sans_cle_exigee.join(', ')}</span>}</p>}
+              {gv.coffre.sans_cle_exigee.length > 0 && <span className="text-bad"> · écriture refusée faute de clé : {gv.coffre.sans_cle_exigee.join(', ')}</span>}</p>}
             {Object.values(g.filiales || {}).some((f: any) => f.distante) && (
               <div className="mt-3">
                 <button className="btn-ghost" onClick={tester}>Tester les liaisons avec les instances nationales</button>
                 {sonde && Object.entries(sonde.instances).map(([f, r]: any) => (
                   <div key={f} className="mt-2 text-sm">{r.tls === 'ok' && r.signature === 'ok' && !r.alerte ? '✔' : '✘'} {f} — TLS {r.tls} {r.protocole || ''} · certificat {r.certificat_jours_restants ?? '—'} j · signature {r.signature} · {r.latence_ms ?? '—'} ms · horloge {r.decalage_horloge_s ?? '—'} s
-                    {(r.erreur_tls || r.erreur || r.alerte) && <div className="text-xs text-red-500">{r.erreur_tls || r.erreur || r.alerte}</div>}</div>
+                    {(r.erreur_tls || r.erreur || r.alerte) && <div className="text-xs text-bad">{r.erreur_tls || r.erreur || r.alerte}</div>}</div>
                 ))}
               </div>
             )}

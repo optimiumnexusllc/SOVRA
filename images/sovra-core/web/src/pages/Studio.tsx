@@ -156,7 +156,7 @@ function Try({ id }: { id: string }) {
   return (
     <div className="space-y-3">
       <div className="rounded-lg bg-accent/10 px-3 py-2 text-xs">Bac à sable : le brouillon répond, lit les systèmes en lecture seule, mais aucune proposition d'action n'est créée.</div>
-      <div className="flex gap-2"><input className="input flex-1" placeholder="Posez une question au brouillon…" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && q.trim() && run()} />
+      <div className="flex gap-2"><input aria-label="Question au brouillon" className="input flex-1" placeholder="Posez une question au brouillon…" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && q.trim() && run()} />
         <button className="btn-primary" disabled={busy || !q.trim()} onClick={run}>{busy ? <Spinner size={14} /> : <Play size={14} />} Essayer</button></div>
       {r && <div className="rounded-xl border border-line p-4">
         <div className="mb-2 flex flex-wrap gap-2 text-xs">{r.outils.map((t: string, i: number) => <Badge key={i} tone="info">{t}</Badge>)}<Badge tone={r.verification === 'verifie' ? 'ok' : 'warn'}>{r.verification || 'non vérifiée'}</Badge><span className="text-muted">{(r.latence_ms / 1000).toFixed(1)} s</span></div>
@@ -177,11 +177,11 @@ function TestsTab({ v, act }: any) {
       <div className="space-y-2">
         {rows.map((r, i) => (
           <div key={i} className="grid gap-2 rounded-lg border border-line p-3 text-xs md:grid-cols-[2fr_1fr_1fr_1fr_auto]">
-            <input className="input" placeholder="Question" value={r.question} onChange={ev => setRows(rows.map((x, j) => j === i ? { ...x, question: ev.target.value } : x))} />
-            <input className="input" placeholder="Doit contenir (a, b)" value={r.contient} onChange={ev => setRows(rows.map((x, j) => j === i ? { ...x, contient: ev.target.value } : x))} />
-            <input className="input" placeholder="Outils attendus" value={r.outils} onChange={ev => setRows(rows.map((x, j) => j === i ? { ...x, outils: ev.target.value } : x))} />
-            <input className="input" placeholder="Ne doit pas contenir" value={r.exclut} onChange={ev => setRows(rows.map((x, j) => j === i ? { ...x, exclut: ev.target.value } : x))} />
-            <button className="btn-ghost !px-2" onClick={() => setRows(rows.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
+            <input aria-label={`Question du cas ${i + 1}`} className="input" placeholder="Question" value={r.question} onChange={ev => setRows(rows.map((x, j) => j === i ? { ...x, question: ev.target.value } : x))} />
+            <input aria-label={`Doit contenir (cas ${i + 1})`} className="input" placeholder="Doit contenir (a, b)" value={r.contient} onChange={ev => setRows(rows.map((x, j) => j === i ? { ...x, contient: ev.target.value } : x))} />
+            <input aria-label={`Outils attendus (cas ${i + 1})`} className="input" placeholder="Outils attendus" value={r.outils} onChange={ev => setRows(rows.map((x, j) => j === i ? { ...x, outils: ev.target.value } : x))} />
+            <input aria-label={`Ne doit pas contenir (cas ${i + 1})`} className="input" placeholder="Ne doit pas contenir" value={r.exclut} onChange={ev => setRows(rows.map((x, j) => j === i ? { ...x, exclut: ev.target.value } : x))} />
+            <button className="btn-ghost !px-2" aria-label={`Retirer le cas ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}><Trash2 size={13} aria-hidden /></button>
           </div>))}
         <div className="flex flex-wrap gap-2">
           <button className="btn-ghost" onClick={() => setRows([...rows, { question: '', contient: '', exclut: '', outils: '', sources: '' }])}><Plus size={14} /> Ajouter un cas</button>
@@ -220,7 +220,7 @@ function Publication({ v, act, go }: any) {
           <div key={c.controle} className="flex items-start gap-2 text-sm">{c.ok ? <CheckCircle2 size={16} className="mt-0.5 text-ok" /> : <XCircle size={16} className="mt-0.5 text-bad" />}
             <div><div className="font-medium">{c.controle}</div><div className="text-xs text-muted">{c.detail}</div></div></div>))}
         {v.statut === 'en_validation' ? <button className="btn-primary w-full" onClick={() => go('decisions')}>Demande en attente de validation (conformité)</button> : <>
-          <textarea className="input h-16 w-full text-sm" placeholder="Motif de la publication (facultatif)" value={motif} onChange={e => setMotif(e.target.value)} />
+          <textarea aria-label="Motif de la publication (facultatif)" className="input h-16 w-full text-sm" placeholder="Motif de la publication (facultatif)" value={motif} onChange={e => setMotif(e.target.value)} />
           <button className="btn-primary w-full" disabled={!v.controles.conforme} onClick={() => act('/publication', 'POST', { motif }, 'Publication soumise à la conformité (quatre yeux)')}><Rocket size={14} /> Demander la publication</button></>}
       </div>
       <div className="space-y-3">

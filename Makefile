@@ -2,7 +2,7 @@
 VERSION := $(shell cat VERSION)
 DIST    := dist
 
-.PHONY: help lint test test-core web demo plan-cpu plan-gpu k8s-validate verrou-python package bundle clean
+.PHONY: help lint test test-core web a11y demo plan-cpu plan-gpu k8s-validate verrou-python package bundle clean
 
 help:            ## Liste des cibles
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -24,6 +24,9 @@ test-core:       ## Tests de bout en bout de SOVRA Core (mode démo, sans dépen
 
 web:             ## Construit la console web (React/Vite) dans images/sovra-core/static
 	cd images/sovra-core/web && npm ci --no-audit --no-fund && npm run build
+
+a11y:            ## Garde d'accessibilité WCAG 2.2 AA (axe-core + clavier) contre une console en marche (URL=…)
+	python3 deploy/ci/accessibilite.py $${URL:-http://localhost:8080} images/sovra-core/web/node_modules/axe-core/axe.min.js
 
 demo: web        ## Lance la console de démonstration en local (http://localhost:8080)
 	cd images/sovra-core && SOVRA_DEMO=1 python3 -m uvicorn app.main:app --port 8080

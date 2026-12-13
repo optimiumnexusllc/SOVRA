@@ -4,7 +4,7 @@ import { api, streamGet } from '../lib/api'
 import { usePoll } from '../lib/hooks'
 import { ago, eur, num } from '../lib/format'
 import { useApp } from '../App'
-import { Badge, Bar, Card, Empty, Modal, PageHeader, StatusDot, cx, useToast } from '../components/ui'
+import { Badge, Bar, Card, Empty, Modal, PageHeader, StatusDot, cx, useToast, encre } from '../components/ui'
 
 type Alert = {
   id: string; source: string; reference: string; score: number; niveau: string; motifs: string[]; statut: string
@@ -65,7 +65,7 @@ export default function Surveillance() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 stagger">
         {[['Critiques', count('critique'), '#ef4444'], ['Élevées', count('élevé'), '#f97316'], ['Modérées', count('modéré'), '#f59e0b'],
           ['Propositions quatre yeux', open.filter(a => a.action_id).length, 'var(--accent)']].map(([l, v, c]) => (
-          <Card key={l as string} className="p-5"><div className="label">{l}</div><div className="mt-2 text-4xl font-semibold tabular-nums" style={{ color: c as string }}>{v as number}</div></Card>
+          <Card key={l as string} className="p-5"><div className="label">{l}</div><div className="mt-2 text-4xl font-semibold tabular-nums" style={{ color: encre(c as string) }}>{v as number}</div></Card>
         ))}
       </div>
 
@@ -87,7 +87,7 @@ export default function Surveillance() {
               {alerts.map(a => (
                 <button key={a.id} onClick={() => setSel(a)}
                   className={cx('flex w-full items-center gap-3 px-5 py-3 text-left transition hover:bg-ink/[0.03] cursor-pointer',
-                    fresh.has(a.id) && 'bg-accent/10', sel?.id === a.id && 'bg-ink/[0.05]', a.statut === 'close' && 'opacity-50')}>
+                    fresh.has(a.id) && 'bg-accent/10', sel?.id === a.id && 'bg-ink/[0.05]', a.statut === 'close' && 'text-muted')}>
                   <span className="h-9 w-1 shrink-0 rounded-full" style={{ background: LEVEL[a.niveau]?.color }} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -144,7 +144,7 @@ export default function Surveillance() {
 
       <Modal open={closing} onClose={() => setClosing(false)} title="Clore l'alerte">
         <label className="label">Motif de clôture (obligatoire, tracé)</label>
-        <textarea className="input mt-1.5 min-h-24" value={comment} onChange={e => setComment(e.target.value)} autoFocus />
+        <textarea aria-label="Motif de clôture (obligatoire, tracé)" className="input mt-1.5 min-h-24" value={comment} onChange={e => setComment(e.target.value)} autoFocus />
         <div className="mt-4 flex justify-end gap-2">
           <button className="btn-ghost" onClick={() => setClosing(false)}>Annuler</button>
           <button className="btn-primary" disabled={comment.trim().length < 5} onClick={() => sel && update(sel, 'close', comment)}>Clore</button>

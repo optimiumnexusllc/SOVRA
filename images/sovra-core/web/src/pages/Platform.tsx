@@ -59,7 +59,7 @@ export default function Platform() {
                 <Badge tone={on ? 'ok' : 'neutral'}>{on ? 'active' : 'désactivée'}</Badge>
               </div>
               <p className="mt-2 text-sm text-muted">{l.mission}</p>
-              <p className="mt-1 text-xs text-muted/80">{POWERED[l.id]}</p>
+              <p className="mt-1 text-xs text-muted">{POWERED[l.id]}</p>
               {on && links.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {links.map(u => <a key={u.url} href={u.url} target="_blank" rel="noreferrer" className="chip hover:border-accent/50 hover:text-ink">{u.name} <ExternalLink size={11} /></a>)}
