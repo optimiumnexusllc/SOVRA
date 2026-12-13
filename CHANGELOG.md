@@ -2,7 +2,15 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
-## 3.30.1 — Captures actualisées, indicateur de focus des champs
+## 3.30.2 — Tests de fumée tolérants aux erreurs transitoires après mise à jour
+
+- **Trouvé par la garde de publication** : la 3.30.1 n'a PAS été publiée. Sa recette tout-en-un a échoué juste après la mise à jour réelle, sur le test « CODEX · RAG sourcé » (HTTP 500).
+  - Cause : SOVRA Core venait d'être recréé avec une nouvelle adresse, et la passerelle LiteLLM gardait l'ancienne quelques secondes en cache DNS (« No route to host »).
+  - Effet chez la banque : un court instant d'erreurs de conversation juste après une mise à jour, et une recette signalée « incomplète » à tort.
+- **Correctif** : un test de fumée en erreur transitoire (5xx ou aucune réponse) est réessayé jusqu'à 3 fois, à 10 s d'intervalle. Un refus (401, 403, 404…) n'est jamais réessayé et échoue tout de suite.
+- Comprend les changements de la 3.30.1 (captures actualisées, indicateur de focus des champs).
+
+## 3.30.1 — Captures actualisées, indicateur de focus des champs (non publiée)
 
 - **Captures** : les 18 pages de la console (thème sombre et clair, palette, conversation) et les 3 captures de marque blanche (console aux couleurs d'une banque fictive, sombre et clair, aperçu de la marque) sont refaites sur la 3.30.
   - Elles montrent les couleurs lisibles du thème clair (3.29), les « seuils internes » du simulateur de prêt et les libellés de décision servis par le serveur (3.30).

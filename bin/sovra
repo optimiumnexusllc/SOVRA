@@ -297,8 +297,15 @@ cmd_test() {
   local d fails=0 key code
   d="$(env_get SOVRA_DOMAIN)"; key="$(env_get LITELLM_MASTER_KEY)"
   check() { # nom attendu commande…
+    # une erreur transitoire (5xx ou aucune réponse) est réessayée : juste après une mise à jour, un service
+    # recréé change d'adresse et la passerelle garde l'ancienne quelques secondes en cache DNS
     local name="$1" expect="$2"; shift 2
-    local got; got="$("$@" 2>/dev/null || true)"
+    local got essai
+    for essai in 1 2 3 4; do
+      got="$("$@" 2>/dev/null || true)"
+      [[ "$got" =~ $expect || ! ( -z "$got" || "$got" =~ ^5[0-9][0-9]$ ) ]] && break
+      (( essai < 4 )) && sleep 10
+    done
     if [[ "$got" =~ $expect ]]; then ok "$name"; else warn "$name (obtenu : ${got:-rien})"; fails=$((fails+1)); fi
   }
   layer_on() { python3 -c "import json,sys;sys.exit(0 if '$1' in json.load(open('$GEN/summary.json'))['layers'] else 1)"; }
