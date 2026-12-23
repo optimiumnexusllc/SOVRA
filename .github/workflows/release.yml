@@ -133,7 +133,7 @@ jobs:
           ```
           NOTES
           sed -i "s/__TAG__/v$V/" /tmp/notes.md   # amorçage pris sur l'étiquette publiée, jamais sur main
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with: { subject-path: "dist/sovra-*.tar.gz" }
       - name: Publication (crée l'étiquette sur le commit publié si elle n'existe pas)
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -186,7 +186,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
             org.opencontainers.image.vendor=Optimium Nexus LLC
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-name: ${{ steps.meta.outputs.nom }}
           subject-digest: ${{ steps.build.outputs.digest }}
