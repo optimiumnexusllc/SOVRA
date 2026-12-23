@@ -1,6 +1,9 @@
 # SOVRA Core — API IA (RAG hybride, agents, décisions, scoring, supervision) + console web
 # ── Étape 1 : console web (React / Vite / Tailwind) ───────────────────────────
-FROM node:22-alpine AS web
+# images de base : étiquette par défaut ; la publication les fige par EMPREINTE (--build-arg, résolue en CI)
+ARG NODE_IMAGE=node:22-alpine
+ARG PYTHON_IMAGE=python:3.12-slim
+FROM ${NODE_IMAGE} AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -8,7 +11,7 @@ COPY web/ ./
 RUN npm run build
 
 # ── Étape 2 : service Python ─────────────────────────────────────────────────
-FROM python:3.12-slim
+FROM ${PYTHON_IMAGE}
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STATIC_DIR=/srv/static
 # Versions et empreintes figées (requirements.lock, généré depuis requirements.txt) : une dépendance republiée ou
 # piégée sur l'index est refusée à l'installation.

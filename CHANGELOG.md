@@ -2,6 +2,96 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.31.0 — Sept limites levées : sorties réseau, paquets signés, chaîne d'approvisionnement, reprises sûres
+
+Les sept limites laissées ouvertes par la revue 3.30 sont traitées. Le diff a été relu par deux relecteurs indépendants (sécurité, correction) avant publication. Ils ont trouvé **23 défauts dans mes propres changements**, dont 3 graves ; tous sont corrigés et testés, détaillés plus bas.
+
+### Sorties réseau sous Docker Compose : Internet refusé aux conteneurs
+- **`sovra sorties`** (`plan`, `appliquer`, `suspendre [min]`, `etat`) : chaîne iptables dans `DOCKER-USER` appliquée au trafic qui sort du réseau SOVRA.
+  - Autorisés : réponses aux connexions établies, flux entre conteneurs, réseaux privés de la banque (RFC 1918, CGNAT), destinations publiques déclarées avec un motif (`platform.sorties.autorisees`).
+  - Le reste est journalisé (`SOVRA-SORTIE-REFUSEE`) puis refusé.
+  - L'adresse de métadonnées des clouds (169.254.169.254) n'est pas autorisée.
+- **Mise en service** : nouvelle étape « sorties », avant la recette, qui prouve donc le fonctionnement sous restriction. Une minuterie repose les règles au démarrage puis toutes les 5 minutes ; `sovra apply`, `sovra up` et `sovra restore` les reposent aussi.
+- **Sûreté de la pose** :
+  - chaîne neuve construite complète puis basculée d'un coup, jamais de chaîne vide en service ;
+  - pose sous verrou ;
+  - `etat` vérifie que les règles visent le pont ACTUEL et se terminent par le refus ;
+  - réseau en IPv6 : refus d'annoncer une protection incomplète.
+- **Suspension** (téléchargement d'un modèle) : journalisée, reprise automatique vérifiée, respectée par la minuterie et par `sovra apply`. Refusée si la reprise automatique ne peut pas être programmée.
+- **Recette tout-en-un réelle**, chaque contrôle pouvant échouer :
+  - témoin interne (PostgreSQL joignable) ;
+  - Internet refusé depuis SOVRA Core ;
+  - suspension puis reprise ;
+  - réseau recréé par `sovra down`/`up` : règles reposées, Internet toujours refusé.
+
+### Paquets signés par l'éditeur
+- **`lib/signature.py`** (Ed25519). La publication signe `SHA256SUMS`, puis le serveur vérifie avec la clé publique de la version **déjà installée** (`deploy/cle-publication.pub`).
+- **Vérification sans fenêtre d'échange** : les empreintes sont lues une seule fois ; le paquet est copié dans un répertoire privé, haché puis extrait depuis cette copie.
+- **Mise à jour depuis git** (paquet reconstruit, non signé) : acceptée sur un serveur à clé épinglée seulement avec `--accepter-non-signe` (décision de l'opérateur), jamais par une mise à jour programmée. Un code non signé ne peut ni changer ni retirer la clé épinglée.
+- **Publication** :
+  - dépendance de signature installée par empreintes, dans une étape sans la clé ;
+  - clé rangée dans l'environnement GitHub `publication` (à protéger par des relecteurs) ;
+  - publication refusée si la clé publique est livrée mais le secret absent.
+- **Clé privée** : générée hors du dépôt, en `*.key` (exclu des paquets), sans écrasement possible.
+- **Livraisons hors ligne** : `SHA256SUMS.sig` voyage avec le paquet (`--telecharger-seulement`, Ansible, `--paquet`).
+- **À faire par l'éditeur** pour activer la signature : créer la clé (`docs/securite.md`, « Clé de publication »). D'ici là, l'intégrité repose sur SHA-256 et l'attestation de provenance. La première version qui livre la clé est acceptée sur confiance initiale ; comparez l'empreinte hors ligne.
+
+### Chaîne d'approvisionnement
+- **Actions GitHub** : les 35 usages sont épinglés par SHA de commit (dernière version de chaque version majeure). Dependabot propose les mises à jour.
+- **Images de base** de SOVRA Core (Node, Python) et d'AUGUR MLflow : passées en argument de construction ; la publication les résout en empreinte puis construit dessus.
+
+### Autres limites levées
+- **Documentation de l'API** (`API_DOCS=1`) : `swagger-ui-dist`, figé par `package-lock.json`, est servi par la plateforme. Plus de CDN, la politique de sécurité du contenu de la page n'autorise plus aucune origine externe.
+- **CDC Debezium sur Oracle** :
+  - instantané initial sans verrou de table (`snapshot.locking.mode: none`) ;
+  - configuration générée seulement avec l'accord écrit du DBA (`cdc.validation_dba`), car LogMiner écrit dans une table technique de la base source.
+- **Instance de traitement** : l'instance élue vérifie toutes les 15 s qu'elle tient son verrou PostgreSQL. Connexion coupée (redémarrage, bascule) : elle arrête ses tâches et se remet en attente. Testé sur un vrai PostgreSQL (`pg_terminate_backend`).
+- **Décision interrompue** (arrêt brutal entre la dernière signature et la décision) : reprise par l'instance de traitement après 15 min de garde.
+  - La demande est d'abord réservée par écriture conditionnelle.
+  - L'effet de bord est rejoué, puis la décision, elle aussi conditionnelle, est enregistrée.
+  - La signature humaine manquante est journalisée, et la décision est signée « SOVRA (reprise pour … ) ».
+  - Si l'effet échoue, la signature est annulée.
+  - Une signature humaine encore en cours ne peut plus décider en double : erreur 409.
+
+### Défauts trouvés par la relecture du diff, corrigés avant publication
+- **Graves** :
+  - la reprise pouvait concourir avec un signataire lent : double effet de bord, ou décision avec une signature manquante → réservation et décision conditionnelles ;
+  - filtre rouvert en silence après `sovra down`/`up`, alors que `etat` le disait « en place » → minuterie, repose après `up`, `etat` vérifiant le pont actuel ;
+  - signature contournée automatiquement sur les serveurs installés depuis git, et clé épinglée effaçable par un code non signé → décision explicite, clé préservée.
+- **Moyens** :
+  - lecture vérifiée puis relue (fenêtre d'échange) ;
+  - dépendance de signature non figée, dans l'étape qui détient la clé ;
+  - suspension sans reprise garantie ;
+  - pose non atomique et non sérialisée ;
+  - `sovra apply` qui coupait une suspension ;
+  - `.sig` oublié dans les livraisons hors ligne et Ansible ;
+  - étape de recette dont les contrôles ne pouvaient pas échouer.
+- **Faibles** :
+  - 169.254.0.0/16 autorisé ;
+  - IPv6 non signalé ;
+  - clé privée pouvant atterrir dans `deploy/` ;
+  - `etat` sans root ;
+  - message d'erreur de mise en service ;
+  - noms `./` dans `SHA256SUMS` ;
+  - effet « après » perdu si la reprise est interrompue ;
+  - escalade arrêtée par une reprise en échec.
+
+### Vérifié
+- **Tests** :
+  - filtre de sorties avec iptables et Docker simulés (bascule, pont recréé, chaîne incomplète, IPv6, suspension) ;
+  - signature (paquet substitué avec empreintes cohérentes, autre clé, paquet altéré, signature absente, copie privée, noms préfixés) ;
+  - reprise des décisions (reprise, garde, réservation contre signataire lent, effet en échec) ;
+  - vigie ;
+  - documentation de l'API sans CDN ;
+  - CDC sans accord refusé ;
+  - élection sur PostgreSQL réel.
+- Lint, suites complètes, garde d'accessibilité et de politique de sécurité du contenu, captures refaites.
+
+### Reste à vérifier
+- Création de la clé de publication par l'éditeur.
+- Résolveurs DNS publics à déclarer si les conteneurs doivent résoudre des noms externes.
+- Images de base d'AUGUR Lab et de Presidio, encore prises par étiquette.
+
 ## 3.30.2 — Tests de fumée tolérants aux erreurs transitoires après mise à jour
 
 - **Trouvé par la garde de publication** : la 3.30.1 n'a PAS été publiée. Sa recette tout-en-un a échoué juste après la mise à jour réelle, sur le test « CODEX · RAG sourcé » (HTTP 500).

@@ -59,11 +59,32 @@ Voir [SECURITY.md](../SECURITY.md).
 7. Groupes multi-filiales : `sovra groupe sonde --recette` sur le vrai réseau entre pays, `sovra groupe annuaire --ldap --diagnostic` et `--keycloak-verifier` sur l'annuaire de la banque.
 8. Le scellement du coffre par HSM (configuration générée et testée, non exécutée faute de HSM).
 
-**Limites connues** (revue de code 3.30, à traiter) :
+**Limites de 3.30 levées en 3.31** :
 
-- **Sorties réseau sous Docker Compose** : le réseau des conteneurs n'est pas encore `internal` ; la souveraineté repose sur le pare-feu de la banque. Sous Kubernetes, le refus sortant par défaut est appliqué et recetté.
-- **Signature des paquets** : l'intégrité est vérifiée par SHA-256 et l'attestation de provenance GitHub, pas encore par une signature à clé épinglée sur le serveur (minisign/cosign).
-- **Images de base** (`FROM` des images construites par SOVRA) et actions GitHub épinglées par étiquette, pas encore par empreinte.
-- **Documentation interactive de l'API** (`API_DOCS=1`, désactivée par défaut) : chargée depuis un CDN externe.
-- **CDC Debezium (Oracle LogMiner)** : le connecteur écrit dans une table technique de la base source ; à valider par le DBA comme exception à la lecture seule.
-- **Instance de traitement unique** : la perte de connexion de l'instance élue n'est pas encore détectée par elle-même (deux instances pourraient sceller un court moment).
+- **Sorties réseau sous Docker Compose** : à la mise en service, Internet est refusé aux conteneurs (chaîne `SOVRA-SORTIES` dans `DOCKER-USER`). Restent ouverts les réseaux privés de la banque et les destinations publiques déclarées (`platform.sorties.autorisees`, avec un motif). Les règles sont reposées au démarrage du serveur et après `sovra apply`. `sovra sorties suspendre 60` rouvre temporairement (nouveau modèle à télécharger), journalisé, avec reprise automatique. Prouvé à chaque recette tout-en-un : Internet injoignable depuis SOVRA Core, flux internes intacts. Sous Kubernetes, les NetworkPolicy font de même.
+- **Signature des paquets** : la publication signe `SHA256SUMS` (Ed25519). Le serveur vérifie avec la clé publique de la version **déjà installée** : un paquet d'une autre origine est refusé, même apporté sur un support partagé en site isolé. **Mise en route par l'éditeur** : voir « Clé de publication » ci-dessous. Tant que la clé n'est pas créée, l'intégrité repose sur SHA-256 et l'attestation de provenance.
+- **Actions GitHub** épinglées par SHA de commit (mises à jour proposées par Dependabot) ; **images de base** de SOVRA Core figées par empreinte au moment de la publication.
+- **Documentation interactive de l'API** (`API_DOCS=1`) servie par la plateforme elle-même, sans CDN.
+- **CDC Debezium sur Oracle** : instantané initial sans verrou de table. La configuration n'est générée qu'avec l'accord écrit du DBA (`cdc.validation_dba`), car LogMiner écrit dans une table technique de la base source.
+- **Instance de traitement unique** : l'instance élue vérifie toutes les 15 s qu'elle tient toujours son verrou. Si sa connexion à PostgreSQL est coupée (redémarrage, bascule), elle arrête ses tâches et se remet en attente pendant qu'une autre reprend.
+- **Décision interrompue** : un arrêt brutal entre la dernière signature et l'enregistrement de la décision est rattrapé par l'instance de traitement, après 2 minutes de garde. Elle rejoue l'effet de bord (idempotent) puis enregistre la décision ; si l'effet échoue, la signature est annulée et la demande redevient signable.
+
+### Clé de publication (à faire une fois par l'éditeur)
+
+```bash
+python3 lib/signature.py generer ~/cle-sovra      # sur un poste de confiance, jamais sur un serveur de production
+```
+
+1. Créer l'environnement GitHub **`publication`** (Settings → Environments), le protéger par des relecteurs requis, puis y copier le contenu de `~/cle-sovra/cle-privee.key` comme secret **`SOVRA_CLE_SIGNATURE`**, puis conserver ce fichier hors ligne (coffre, support chiffré) ou le détruire.
+2. Placer `~/cle-sovra/cle-publication.pub` dans `deploy/` du dépôt et publier une version.
+3. À partir de la version suivante, chaque serveur mis à jour exige la signature. Comparez l'empreinte affichée (`python3 lib/signature.py empreinte`) avec celle communiquée par l'éditeur hors ligne.
+
+Une mise à jour depuis git (`--source git`) reconstruit le paquet sur place, sans signature de l'éditeur : sur un serveur à clé épinglée, elle n'est acceptée que sur décision explicite de l'opérateur (`sudo sovra mise-a-jour --source git --accepter-non-signe`), jamais par une mise à jour programmée. L'exception est journalisée, et un code non signé ne peut ni changer ni retirer la clé épinglée.
+
+**Limites restantes** :
+
+- Les sorties réseau filtrées sont celles d'IPv4 ; si Docker a IPv6 activé sur le réseau SOVRA, filtrez aussi au pare-feu de la banque.
+- Les images de base d'AUGUR Lab et de l'analyseur Presidio restent prises par étiquette (images optionnelles, construites sur le serveur).
+- Un résolveur DNS public utilisé par le serveur doit être déclaré dans `platform.sorties.autorisees`, sinon les conteneurs ne résolvent plus les noms externes ; c'est voulu (le DNS est un canal de sortie).
+- La signature des paquets n'est active qu'une fois la clé de publication créée par l'éditeur. La première version qui livre la clé est acceptée sur confiance initiale : comparez son empreinte (`python3 lib/signature.py empreinte`) avec celle communiquée hors ligne.
+- Les étiquettes git ne sont pas signées : la mise à jour depuis git reste une exception, consentie explicitement par l'opérateur.

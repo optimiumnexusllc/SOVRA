@@ -498,3 +498,26 @@ def test_revue_330_sur_postgresql(store, monkeypatch):
         finally:
             groupe.configurer(None)
     asyncio.run(go())
+
+
+def test_instance_elue_detecte_la_perte_de_son_verrou(pg_dsn):
+    """3.31 : connexion de l'instance élue coupée (redémarrage ou bascule de PostgreSQL) → elle le SAIT (vigie),
+    pendant qu'une autre reprend le rôle ; elle peut ensuite redevenir candidate sans erreur."""
+    import asyncio
+
+    async def go():
+        a, b = PgStore(pg_dsn), PgStore(pg_dsn)
+        await a.init()
+        await b.init()
+        assert await a.prendre_role_traitement() and await a.toujours_elu()
+        pid = await a._conn_traitement.fetchval("SELECT pg_backend_pid()")
+        await b.pool.execute("SELECT pg_terminate_backend($1)", pid)       # coupure de la session de A
+        await asyncio.sleep(0.3)
+        assert await a.toujours_elu() is False                              # A se sait déchue
+        assert await b.prendre_role_traitement() is True                   # B reprend le rôle
+        assert await a.prendre_role_traitement() is False                  # A redevient candidate, sans exception
+        for s in (a, b):
+            await s._liberer_conn_traitement()
+            await s.pool.close()
+        assert await MemStore().toujours_elu() is True
+    asyncio.run(go())

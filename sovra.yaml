@@ -62,6 +62,11 @@ platform:
     key_file: ""                          # si provided : clé privée (PEM)
     ca_file: ""                           # si provided : chaîne de l'AC interne de la banque
   offline: false                          # true = air-gap (aucun accès Internet, cf. sovra bundle)
+  sorties:                                # sorties réseau des conteneurs (Docker Compose ; Kubernetes : NetworkPolicy)
+    mode: restreint                       # restreint : Internet refusé aux conteneurs à la mise en service | ouvert
+    # internes: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]   # réseaux de la banque autorisés
+    autorisees: []                        # destinations publiques déclarées, ex.
+    #   - { cidr: 203.0.113.10/32, ports: [443], motif: "miroir de modèles de la banque" }
   registry_mirror: ""                     # ex. "harbor.banque.local/sovra/" (préfixe d'images)
   http_port: 80
   https_port: 443

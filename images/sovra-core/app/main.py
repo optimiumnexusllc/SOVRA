@@ -205,7 +205,7 @@ async def lifespan(app):
         else:
             STATE["election"] = asyncio.create_task(_election(store, codex, decisions))
     yield
-    for k in ("election", "menage", "slo", "diffusion", "mcp_client", "federation", "reindex"):
+    for k in ("election", "vigie", "menage", "slo", "diffusion", "mcp_client", "federation", "reindex"):
         if t := STATE.pop(k, None):
             t.cancel()
     await STATE["surveillance"].stop()
@@ -215,9 +215,34 @@ async def lifespan(app):
     await audit.JOURNAL.stop()
 
 
+async def _arreter_traitement(decisions):
+    """Rôle perdu : toutes les tâches de l'instance de traitement s'arrêtent AVANT qu'un autre processus les reprenne."""
+    STATE["traitement"] = False
+    for k in ("menage", "slo", "diffusion", "federation", "reindex"):
+        if t := STATE.pop(k, None):
+            t.cancel()
+    await STATE["surveillance"].stop()
+    STATE["missions"].stop()
+    await decisions.stop()
+    await audit.JOURNAL.stop()
+
+
+async def _vigie_traitement(store, codex, decisions, every=15):
+    """Instance élue : vérifie qu'elle tient toujours son verrou ; sinon s'arrête et se remet en attente."""
+    while STATE.get("traitement"):
+        await asyncio.sleep(every)
+        if not await store.toujours_elu():
+            logging.getLogger("sovra.traitement").critical(
+                "instance de traitement : verrou PostgreSQL perdu (connexion coupée) — tâches arrêtées, remise en attente")
+            await _arreter_traitement(decisions)
+            STATE["election"] = asyncio.create_task(_election(store, codex, decisions))
+            return
+
+
 def _demarrer_traitement(store, codex, decisions):
     """Tâches de l'instance de traitement UNIQUE (un seul processus parmi les workers et réplicas)."""
     STATE["traitement"] = True
+    STATE["vigie"] = asyncio.create_task(_vigie_traitement(store, codex, decisions))
     STATE["surveillance"].start()
     STATE["missions"].start()  # reprise des missions dont le bail a expiré
     decisions.start()  # escalade des demandes échues (instance de traitement unique)
@@ -319,8 +344,19 @@ async def _housekeeping(store):
 # Documentation interactive de l'API : démonstration ou API_DOCS=1 seulement (cartographie de l'API non publiée)
 _DOCS = settings.DEMO or os.environ.get("API_DOCS") == "1"
 app = FastAPI(title=f"{settings.BRAND} Core", version=settings.VERSION, lifespan=lifespan,
-              docs_url="/api/docs" if _DOCS else None, openapi_url="/api/openapi.json" if _DOCS else None)
+              docs_url=None, openapi_url="/api/openapi.json" if _DOCS else None)
 S = STATE  # raccourci
+
+if _DOCS:
+    from fastapi.openapi.docs import get_swagger_ui_html
+
+    @app.get("/api/docs", include_in_schema=False)
+    async def documentation_api():
+        # swagger-ui-dist copié dans la console construite (web/scripts/copier-api-docs.mjs) : souveraineté, la page
+        # ne charge rien hors de la plateforme
+        return get_swagger_ui_html(openapi_url="/api/openapi.json", title=f"{settings.BRAND} Core — API",
+                                   swagger_js_url="/api-docs/swagger-ui-bundle.js",
+                                   swagger_css_url="/api-docs/swagger-ui.css", swagger_favicon_url="data:,")
 
 
 def _origine(url):
@@ -336,10 +372,9 @@ def entetes_securite(docs=False):
     csp = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
            f"font-src 'self' data:; connect-src 'self'{' ' + sso if sso else ''}; frame-src 'none'; "
            f"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'{' ' + sso if sso else ''}")
-    if docs:  # page Swagger UI seule (démonstration / API_DOCS=1) : scripts et feuilles du CDN de FastAPI
-        csp = csp.replace("script-src 'self'", "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net") \
-                 .replace("style-src 'self'", "style-src 'self' https://cdn.jsdelivr.net") \
-                 .replace("img-src 'self'", "img-src 'self' https://fastapi.tiangolo.com")
+    if docs:  # page Swagger UI seule (démonstration / API_DOCS=1) : fichiers servis par la plateforme, aucun CDN ;
+        # seul le petit script d'initialisation de la page est en ligne
+        csp = csp.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
     return [(b"content-security-policy", csp.encode()), (b"x-content-type-options", b"nosniff"),
             (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"),
             (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=()"),

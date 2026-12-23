@@ -341,11 +341,64 @@ class Decisions:
             "decision": decision, "rang": idx + 1, "sur": len(sigs), "roles": sigs[idx]["roles"], "commentaire": comment})
         if not final:
             return self.decorate(upd, user)
-        res = await self.store.decide_approval(aid, decision, user.get("name"), comment)
+        res = await self.store.decide_approval_if(aid, sigs, decision, user.get("name"), comment)
+        if res is None:  # reprise par l'instance de traitement entre-temps : une seule décision, jamais deux
+            raise DecisionError(409, "Décision déjà reprise par l'instance de traitement : rechargez")
         await self._event(aid, "decision", user.get("name"), {"statut": decision})
         if hook:
             await hook("apres", res)
         return self.decorate(res, user)
+
+    # ── Reprise d'une décision interrompue ────────────────────────────────────
+    REPRISE_APRES_S = 900
+
+    async def reprendre(self, a, delai_s=None):
+        """Arrêt brutal entre la dernière signature (déjà enregistrée) et l'enregistrement de la décision : la demande
+        restait « en attente » sans signature possible. L'instance de traitement termine le travail À L'IDENTIQUE.
+
+        Garde-fous (revue 3.31) : délai de 15 min (signature encore en cours, horloges décalées) ; la demande est
+        d'abord RÉSERVÉE par écriture conditionnelle (marque « reprise »), si bien qu'un signataire encore actif ne
+        peut plus ni décider ni annuler ; la décision elle-même est conditionnelle (jamais deux décisions) ; si l'effet
+        de bord échoue, seule la reprise qui tient la réservation annule la dernière signature."""
+        sigs = a.get("signatures") or []
+        rejet = next((s for s in sigs if s.get("decision") == "rejetee"), None)
+        if not sigs or not (rejet or all(s.get("par") for s in sigs)) or any(s.get("reprise") for s in sigs):
+            return None
+        derniere = rejet or max(sigs, key=lambda s: s.get("le") or "")
+        delai = self.REPRISE_APRES_S if delai_s is None else delai_s
+        if derniere.get("le") and (now() - parse_ts(derniere["le"])).total_seconds() < delai:
+            return None
+        i = sigs.index(derniere)
+        reserve = [dict(x) for x in sigs]
+        reserve[i]["reprise"] = now().isoformat()
+        if not await self.store.update_approval_if(a["id"], sigs, signatures=reserve):
+            return None  # un signataire ou une autre instance a agi entre-temps
+        decision, par = ("rejetee" if rejet else "approuvee"), derniere.get("par") or "SOVRA"
+        auteur = f"SOVRA (reprise pour {par})"
+        # la signature humaine n'avait pas été journalisée (arrêt avant) : elle l'est, marquée comme reprise
+        await self._event(a["id"], "signature", par, {"decision": decision, "rang": i + 1, "sur": len(sigs),
+                                                        "roles": derniere.get("roles"), "reprise": True})
+        hook = self.hooks.get(a["kind"])
+        if hook:
+            try:
+                await hook("avant", {**a, "signatures": reserve, "status": decision, "decided_by": par,
+                                     "comment": derniere.get("commentaire")})
+            except Exception as e:
+                annule = [dict(x) for x in reserve]
+                annule[i] = {"roles": annule[i]["roles"], "par": None, "le": None, "commentaire": None}
+                await self.store.update_approval_if(a["id"], reserve, signatures=annule)
+                await self._event(a["id"], "reprise_echec", auteur, {"erreur": str(e)[:200]})
+                return "signature_annulee"
+
+        async def finir():  # protégé de l'annulation (perte du rôle de traitement) : décision et effets « après »
+            res = await self.store.decide_approval_if(a["id"], reserve, decision, par, derniere.get("commentaire"))
+            if res is None:
+                return None
+            await self._event(a["id"], "decision", auteur, {"statut": decision, "reprise": True})
+            if hook:
+                await hook("apres", res)
+            return decision
+        return await asyncio.shield(finir())
 
     # ── Escalade ──────────────────────────────────────────────────────────────
     async def escalate_due(self):
@@ -353,6 +406,11 @@ class Decisions:
         done = 0
         for a in await self.store.list_approvals("en_attente"):
             a = await self.ensure(a)
+            try:
+                if await self.reprendre(a):
+                    continue
+            except Exception:  # une reprise en échec n'empêche ni les autres reprises ni les escalades
+                log.exception("reprise de la demande %s", a.get("id"))
             lvl = a.get("niveau_escalade") or 0
             mx = self.matrice(a.get("filiale"))
             if a.get("echeance") is None or parse_ts(a["echeance"]) > now() or lvl >= len(mx["escalade"]):
@@ -382,6 +440,7 @@ class Decisions:
     async def stop(self):
         if self._task:
             self._task.cancel()
+            self._task = None  # redémarrable (rôle de traitement perdu puis repris)
 
     # ── Indicateurs ───────────────────────────────────────────────────────────
     async def indicators(self, user=None):

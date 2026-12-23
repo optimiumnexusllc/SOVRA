@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Place disque (images et modèle)
         run: |
@@ -69,6 +69,36 @@ jobs:
           ! grep -q "HORIZON" /etc/issue
           test ! -e /etc/default/grub.d/90-sovra-marque.cfg
 
+      - name: Sorties réseau restreintes (Internet refusé aux conteneurs, flux internes intacts)
+        run: |
+          set -euo pipefail
+          sudo sovra sorties etat                          # code non nul si les règles ne visent pas le pont actuel
+          CORE="$(sudo docker ps -q --filter label=com.docker.compose.service=sovra-core | head -1)"
+          [ -n "$CORE" ] || { echo "::error::conteneur sovra-core introuvable"; exit 1; }
+          # sonde : 0 = connecté, 3 = refusé ou injoignable (seuls résultats attendus), autre = sonde en panne
+          sonde() { sudo docker exec "$CORE" python -c "
+          import socket, sys
+          try:
+              socket.create_connection((sys.argv[1], int(sys.argv[2])), 6); sys.exit(0)
+          except (ConnectionRefusedError, OSError):
+              sys.exit(3)" "$1" "$2"; }
+          attendre() { local r=0; sonde "$1" "$2" || r=$?; [ "$r" = "$3" ] || { echo "::error::$4 (code $r, attendu $3)"; exit 1; }; echo "✔ $4"; }
+          attendre bastion-postgres 5432 0 "témoin : flux interne vers PostgreSQL"
+          attendre 1.1.1.1 443 3 "Internet refusé à SOVRA Core"
+          sudo journalctl -t sovra-sorties --no-pager | tail -3
+          sudo sovra sorties suspendre 5
+          attendre 1.1.1.1 443 0 "suspension : Internet joignable"
+          sudo sovra sorties appliquer --si-non-suspendu | grep -q "suspendues"   # la minuterie respecte la suspension
+          sudo sovra sorties appliquer
+          attendre 1.1.1.1 443 3 "reprise : Internet de nouveau refusé"
+          sudo sovra sorties etat
+          # réseau recréé (sovra down / up) : règles reposées sur le nouveau pont
+          sudo sovra down && sudo sovra up && sudo sovra sorties etat
+          CORE="$(sudo docker ps -q --filter label=com.docker.compose.service=sovra-core | head -1)"
+          attendre 1.1.1.1 443 3 "après sovra down/up : Internet toujours refusé"
+          for i in $(seq 1 90); do curl -fsk https://sovra.ci.local/api/health >/dev/null 2>&1 && break; sleep 5; done
+          curl -fsk https://sovra.ci.local/api/health >/dev/null
+
       - name: Captures de la console déployée
         if: success()
         run: |
@@ -87,7 +117,7 @@ jobs:
           sudo git config --global --add safe.directory '*'
           sudo sovra mise-a-jour --verifier --source git --url file:///tmp/depot | tee /tmp/verif.txt
           grep -q "$V → $N" /tmp/verif.txt
-          sudo SOVRA_ATTENTE_MIN=20 sovra mise-a-jour --source git --url file:///tmp/depot --sans-marque
+          sudo SOVRA_ATTENTE_MIN=20 sovra mise-a-jour --source git --url file:///tmp/depot --sans-marque --accepter-non-signe
           test "$(sovra version)" = "SOVRA $N"
           curl -fsk https://sovra.ci.local/api/health | python3 -c "import json,sys; h=json.load(sys.stdin); assert h['version']=='$N', h"
           sudo grep -q "^source=git" /opt/sovra/.provenance
@@ -138,7 +168,7 @@ jobs:
           mkdir -p recette && sudo cp -r /opt/sovra/generated/mise-en-service recette/ 2>/dev/null || true
           sudo cp /var/log/sovra-install.log recette/ 2>/dev/null || true
           sudo chown -R "$USER" recette && cp -r captures recette/ 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
           name: recette-tout-en-un

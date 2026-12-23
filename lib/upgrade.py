@@ -249,6 +249,47 @@ class Upgrader:
         self.home, self.points, self.ops, self.log = Path(home), Path(points), ops or Ops(Path(home)), log
 
     # ── Paquet ────────────────────────────────────────────────────────────────
+    def verifier_signature(self, pkg, non_signe=None):
+        """Signature Ed25519 de SHA256SUMS, vérifiée avec la clé publique de la version DÉJÀ installée (épinglée) :
+        un paquet d'une autre origine est refusé, même accompagné d'empreintes cohérentes."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import hashlib
+        from signature import SignatureError, verifier_octets
+        cle = self.home / "deploy" / "cle-publication.pub"
+        if not cle.exists():
+            self.log("  ! Signature non vérifiée : aucune clé de publication épinglée sur ce serveur (versions < 3.31 "
+                     "ou clé non encore créée par l'éditeur) — intégrité par SHA-256 seulement.")
+            return "non_configuree", pkg
+        if non_signe:
+            self.log(f"  ! Paquet construit sur place, non signé, accepté sur décision de l'opérateur : {non_signe}")
+            return f"non_signe ({non_signe})", pkg
+        d = Path(pkg).resolve().parent
+        try:
+            if not (d / "SHA256SUMS").exists():
+                raise SignatureError("SHA256SUMS absent à côté du paquet")
+            if not (d / "SHA256SUMS.sig").exists():
+                raise SignatureError("signature absente (SHA256SUMS.sig) : paquet non signé, refusé "
+                                     "(mise à jour depuis git : --accepter-non-signe, décision explicite)")
+            # octets lus UNE fois, vérifiés puis analysés ; paquet copié dans un répertoire privé, haché puis extrait
+            # depuis cette copie : rien ne peut être échangé entre la vérification et l'installation
+            sums = (d / "SHA256SUMS").read_bytes()
+            fp = verifier_octets(sums, (d / "SHA256SUMS.sig").read_text(), cle.read_text())
+        except SignatureError as e:
+            raise SystemExit(f"Mise à jour refusée : {e}")
+        copie = Path(tempfile.mkdtemp(prefix="sovra-verifie-")) / Path(pkg).name
+        shutil.copyfile(pkg, copie)
+        h = hashlib.sha256(copie.read_bytes()).hexdigest()
+        attendu = {}
+        for ligne in sums.decode().splitlines():
+            if ligne.strip():
+                empr, nom = ligne.split(None, 1)
+                nom = nom.strip().lstrip("*")
+                attendu[nom[2:] if nom.startswith("./") else nom] = empr
+        if attendu.get(Path(pkg).name) != h:
+            raise SystemExit(f"Mise à jour refusée : {Path(pkg).name} absent de SHA256SUMS signé ou empreinte différente")
+        self.log(f"  ✔ Signature de l'éditeur vérifiée (clé épinglée {fp})")
+        return "verifiee", copie
+
     def read_package(self, pkg):
         tmp = Path(tempfile.mkdtemp(prefix="sovra-paquet-"))
         with tarfile.open(pkg) as t:
@@ -336,8 +377,9 @@ class Upgrader:
             f.write(json.dumps({**entry, "le": now()}, ensure_ascii=False) + "\n")
 
     # ── Mise à jour ───────────────────────────────────────────────────────────
-    def upgrade(self, pkg, auto_rollback=True, delai=600, with_db=True):
+    def upgrade(self, pkg, auto_rollback=True, delai=600, with_db=True, non_signe=None):
         de = (self.home / "VERSION").read_text().strip()
+        self.signature, pkg = self.verifier_signature(pkg, non_signe)
         src, vers = self.read_package(pkg)
         try:
             v_nouv, v_inst = version_tuple(vers), version_tuple(de)
@@ -351,15 +393,23 @@ class Upgrader:
         point = self.create_point(de, vers, with_db)
         new_roots = sorted(p.name for p in src.iterdir())
         try:
+            cle = self.home / "deploy" / "cle-publication.pub"
+            cle_avant = cle.read_bytes() if cle.exists() else None
             self._replace_code(src_dir=src, roots=set(new_roots) | set(json.loads((point / "meta.json").read_text())
                                                                          ["racine_code"]))
+            # un code NON signé ne change jamais la clé épinglée (ni ne la retire) ; un code signé par cette clé peut
+            # la renouveler
+            if cle_avant is not None and self.signature != "verifiee":
+                cle.parent.mkdir(parents=True, exist_ok=True)
+                cle.write_bytes(cle_avant)
             self.ops.deploy()
             ok = self._healthy(vers, delai)
             err = None if ok else f"contrôle de santé en échec : SOVRA Core ne répond pas en {vers} après {delai} s"
         except Exception as e:  # installation ou déploiement en échec
             ok, err = False, str(e)[:400]
         if ok:
-            self._history({"de": de, "vers": vers, "point": point.name, "resultat": "reussie"})
+            self._history({"de": de, "vers": vers, "point": point.name, "resultat": "reussie",
+                           "signature": getattr(self, "signature", None)})
             self.log(f"SOVRA {vers} est en service. Retour arrière possible : sovra rollback {point.name}")
             return {"resultat": "reussie", "point": point.name}
         self.log(f"ÉCHEC : {err}")
@@ -415,8 +465,9 @@ def main(argv):
         if not args or args[0].startswith("-"):
             raise SystemExit("Usage : sovra upgrade <paquet.tar.gz> [--sans-retour-auto] [--delai s]")
         delai = int(args[args.index("--delai") + 1]) if "--delai" in args else 600
+        non_signe = args[args.index("--source-non-signee") + 1] if "--source-non-signee" in args else None
         r = u.upgrade(args[0], auto_rollback="--sans-retour-auto" not in args, delai=delai,
-                      with_db="--sans-base" not in args)
+                      with_db="--sans-base" not in args, non_signe=non_signe)
         return 0 if r["resultat"] == "reussie" else 1
     if cmd == "rollback":
         with_data = "--avec-donnees" in args

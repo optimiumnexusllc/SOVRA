@@ -89,7 +89,11 @@ modes:
 cdc:
   actif: false
   connecteur: io.debezium.connector.oracle.OracleConnector
+  # EXCEPTION DOCUMENTÉE À LA LECTURE SEULE : Oracle LogMiner écrit dans une table technique (LOG_MINING_FLUSH) du
+  # schéma de l'utilisateur CDC. Rien n'est généré sans « validation_dba » (nom du DBA, date) dans connecteurs.yaml.
+  validation_dba: A_RENSEIGNER
   configuration:
+    snapshot.locking.mode: none          # instantané initial sans verrou de table sur la base de production
     database.hostname: A_RENSEIGNER
     database.port: "1521"
     database.user: "${env:FLEXCUBE_CDC_USER}"

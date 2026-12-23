@@ -46,6 +46,8 @@ elif cmd == "doctor":
     out = "✔ Docker 27"
 elif cmd == "marque appliquer":
     out = "  ✔ Marque « SOVRA » appliquée au serveur : 13 fichier(s) écrit(s)\n    · Plymouth absent : écran de démarrage non installé (paquet plymouth)"
+elif cmd == "sorties appliquer":
+    out = "  ✔ Sorties restreintes sur br-0123456789ab : Internet refusé aux conteneurs"
 elif cmd.startswith("securite memoire"):
     out = "  Lecture de la mémoire par root : difficile : root ne lit plus la mémoire sans redémarrer"
 json.dump(etat, open(etat_f, "w"))
@@ -91,6 +93,10 @@ def test_premiere_mise_en_service_complete(site):
     actions = " ".join(pv["actions_humaines"])
     assert "Remettre les 5 parts" in actions and "AC interne" in actions and "*.ia.banque.local" in actions
     assert (site["systemd"] / "sovra-backup.timer").read_text().count("OnCalendar=*-*-* 02:30:00") == 1
+    # sorties réseau restreintes AVANT la recette (elle prouve le fonctionnement sous restriction), reposées au démarrage
+    assert e["appels"].index("sorties appliquer") < e["appels"].index("test")
+    assert "sovra sorties appliquer --si-non-suspendu" in (site["systemd"] / "sovra-sorties.service").read_text()
+    assert "OnUnitActiveSec=5min" in (site["systemd"] / "sovra-sorties.timer").read_text()
     md = (site["home"] / "generated/mise-en-service/pv-dernier.md").read_text()
     assert "Procès-verbal de mise en service — SOVRA 3.24.0" in md and "Responsable de la sécurité (RSSI)" in md
 

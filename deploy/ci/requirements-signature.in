@@ -1,0 +1,1 @@
+cryptography==46.0.3   # signature des paquets (release.yml) : figé par empreintes

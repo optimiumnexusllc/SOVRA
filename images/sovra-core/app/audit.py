@@ -317,6 +317,7 @@ class Journal:
     async def stop(self):
         if self._task:
             self._task.cancel()
+            self._task = None  # redémarrable (rôle de traitement perdu puis repris)
 
 
 JOURNAL = Journal()  # remplacé au démarrage (stockage, clé, copie externe)

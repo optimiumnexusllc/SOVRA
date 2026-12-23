@@ -23,6 +23,10 @@
       loop: ["{{ sovra_package }}", "{{ sovra_package | dirname }}/SHA256SUMS"]
       when: sovra_source == "paquet"
 
+    - name: Signature de l'éditeur (vérifiée par le serveur avec sa clé épinglée)
+      ansible.builtin.copy: { src: "{{ sovra_package | dirname }}/SHA256SUMS.sig", dest: /tmp/sovra-release/, mode: "0600" }
+      when: sovra_source == "paquet" and (sovra_package | dirname ~ '/SHA256SUMS.sig') is exists
+
     - name: Copier le paquet hors-ligne
       ansible.builtin.copy: { src: "{{ sovra_offline_bundle }}", dest: /tmp/sovra-offline.tar, mode: "0600" }
       when: sovra_offline_bundle | length > 0

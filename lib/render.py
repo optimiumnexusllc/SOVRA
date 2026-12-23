@@ -532,6 +532,7 @@ def render(args):
     conn_file, conn_secrets_file, conn_secrets = connectors_files(cfg, plan)
     write_file(GEN / "compose.connectors.yml", render_connectors_override(conn_file, conn_secrets_file, plan))
     files.append("generated/compose.connectors.yml")
+    valider_sorties(cfg, plan)
     hsm = valider_coffre_hsm(cfg, plan, conn_secrets) if plan.on("aegis") else None
     if hsm and not plan.errors:
         h, pin = hsm
@@ -799,6 +800,16 @@ def coffre_hsm_seal(h):
                f'  mechanism      = "{h.get("mechanism", "0x1087")}"',
                '  # code PIN : variable d\'environnement BAO_HSM_PIN (jamais dans ce fichier)', '}']
     return "\n".join(lignes) + "\n"
+
+
+def valider_sorties(cfg, plan):
+    """platform.sorties : erreur au rendu (et non à la mise en service) si une destination est mal déclarée."""
+    sys.path.insert(0, str(ROOT / "lib"))
+    from sorties import SortiesError, reglages
+    try:
+        reglages(cfg)
+    except SortiesError as e:
+        plan.errors.append(str(e))
 
 
 def jeton_hf(cfg, conn_secrets, old_env):

@@ -85,6 +85,7 @@ ${C_GOLD}Industrialisation${C_0}
   eval                    Banc d'évaluation des assistants (score par cas)
   bundle <fichier.tar>    Paquet hors-ligne (air-gap) : code + images [+ --with-models]
   load <fichier.tar>      Charge un paquet hors-ligne sur la machine cible
+  sorties plan|appliquer|suspendre [min]|etat  Internet refusé aux conteneurs (réseaux privés et destinations déclarées)
   mise-en-service [--depositaires D] [--etapes e1,e2] [--sans-<étape>]  Coffre, secrets, annuaire, durcissement,
                           sauvegardes, recette + procès-verbal (étapes choisies ou exclues)
   marque importer <marque.yaml> | plan|generer|apercu|appliquer|restaurer|etat   Marque blanche : console, connexion,
@@ -158,6 +159,14 @@ cmd_plan() {
   python3 "$SOVRA_HOME/lib/render.py" "$@"
 }
 
+# sorties restreintes déjà en service : reposées (le réseau a pu être recréé, son pont change alors de nom), sauf
+# pendant une suspension décidée par l'opérateur (téléchargement d'un modèle)
+_sorties_reposer() {
+  if systemctl is-enabled sovra-sorties.timer >/dev/null 2>&1 || systemctl is-enabled sovra-sorties.service >/dev/null 2>&1; then
+    python3 "$SOVRA_HOME/lib/sorties.py" appliquer --si-non-suspendu || warn "Sorties réseau : règles non reposées (sovra sorties appliquer)."
+  fi
+}
+
 cmd_apply() {
   local rescan="${1:-}"
   need_root
@@ -178,6 +187,7 @@ cmd_apply() {
     python3 "$SOVRA_HOME/lib/ops.py" keycloak-annuaire --attente 120 \
       || warn "Client Keycloak « sovra-annuaire » non vérifié : relancez « sovra keycloak annuaire » quand Keycloak répond."
   fi
+  _sorties_reposer
   ok "Plateforme déployée. Suivi du chargement du modèle : sovra wait"
 }
 
@@ -537,6 +547,7 @@ cmd_restore() {
     exit 1
   fi
   dc up -d --remove-orphans && ok "Plateforme relancée."
+  _sorties_reposer
 }
 
 cmd_connectors() {
@@ -833,7 +844,7 @@ main() {
     apply)      cmd_apply "$@" ;;
     plan)       cmd_plan "$@" ;;
     hw)         cmd_hw ;;
-    up)         dc up -d --remove-orphans ;;
+    up)         dc up -d --remove-orphans; _sorties_reposer ;;
     down)       dc down ;;
     restart)    dc restart "$@" ;;
     status|ps)  cmd_status ;;
@@ -877,6 +888,7 @@ main() {
     bundle)     cmd_bundle "$@" ;;
     load)       cmd_load "$@" ;;
     mise-en-service) need_root; python3 "$SOVRA_HOME/lib/mise_en_service.py" "$@" ;;
+    sorties)    [[ "${1:-plan}" == "plan" ]] || need_root; python3 "$SOVRA_HOME/lib/sorties.py" "${@:-plan}" ;;
     marque)     python3 "$SOVRA_HOME/lib/marque.py" "${@:-plan}" ;;
     backup)     cmd_backup "$@" ;;
     restore)    cmd_restore "$@" ;;

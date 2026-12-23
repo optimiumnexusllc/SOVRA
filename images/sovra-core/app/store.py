@@ -339,6 +339,9 @@ class MemStore:
     async def prendre_role_traitement(self):
         return True  # un seul processus (démonstration, tests)
 
+    async def toujours_elu(self):
+        return True
+
     async def init(self):
         return None
 
@@ -527,6 +530,15 @@ class MemStore:
         a = self.approvals[aid]
         a.update(status=status, decided_by=user, decided_at=now_iso(), comment=comment)
         return a
+
+    async def decide_approval_if(self, aid, expected_signatures, status, user, comment):
+        """Décision CONDITIONNELLE : seulement si la demande est encore en attente avec exactement ces signatures
+        (ni deux décisions, ni décision sur une signature annulée entre-temps)."""
+        a = self.approvals[aid]
+        if a.get("status") != "en_attente" or a.get("signatures") != expected_signatures:
+            return None
+        a.update(status=status, decided_by=user, decided_at=now_iso(), comment=comment)
+        return dict(a)
 
     async def update_approval_if(self, aid, expected_signatures, **kw):
         """Mise à jour conditionnelle (contrôle de concurrence) : échoue si les signatures ont changé entre-temps
@@ -824,7 +836,34 @@ class PgStore:
         pendant toute la vie du processus (libéré par PostgreSQL si le processus meurt : un autre le reprend)."""
         if getattr(self, "_conn_traitement", None) is None:
             self._conn_traitement = await self.pool.acquire()
-        return bool(await self._conn_traitement.fetchval("SELECT pg_try_advisory_lock($1)", VERROU_TRAITEMENT))
+        try:
+            return bool(await self._conn_traitement.fetchval("SELECT pg_try_advisory_lock($1)", VERROU_TRAITEMENT))
+        except Exception:  # connexion perdue (redémarrage ou bascule de PostgreSQL) : nouvelle connexion au tour suivant
+            await self._liberer_conn_traitement()
+            raise
+
+    async def toujours_elu(self):
+        """L'instance de traitement garde-t-elle son verrou ? Le verrou consultatif vit avec la SESSION : connexion
+        vivante = verrou tenu ; connexion coupée (redémarrage, bascule CloudNativePG, pg_terminate_backend) = verrou
+        perdu, déjà repris peut-être par un autre processus. Sans cette vigie, deux instances scellaient le journal."""
+        c = getattr(self, "_conn_traitement", None)
+        if c is None:
+            return False
+        try:
+            return bool(await asyncio.wait_for(c.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted AND pid=pg_backend_pid()"
+                " AND ((classid::bigint << 32) | objid::bigint) = $1)", VERROU_TRAITEMENT), 10))
+        except Exception:
+            await self._liberer_conn_traitement()
+            return False
+
+    async def _liberer_conn_traitement(self):
+        c, self._conn_traitement = getattr(self, "_conn_traitement", None), None
+        if c is not None:
+            try:
+                await self.pool.release(c)
+            except Exception:
+                pass
 
     async def init(self):
         import asyncpg
@@ -1029,6 +1068,14 @@ class PgStore:
             "UPDATE core_approvals SET status=$2, decided_by=$3, decided_at=now(), comment=$4 WHERE id=$1",
             aid, status, user, comment)
         return await self.get_approval(aid)
+
+    async def decide_approval_if(self, aid, expected_signatures, status, user, comment):
+        r = await self.pool.fetchrow(
+            "UPDATE core_approvals SET status=$3, decided_by=$4, decided_at=now(), comment=$5 WHERE id=$1 AND "
+            "status='en_attente' AND signatures IS NOT DISTINCT FROM $2::jsonb RETURNING *", aid,
+            None if expected_signatures is None else json.dumps(expected_signatures, ensure_ascii=False),
+            status, user, comment)
+        return _row(r) if r else None
 
     async def update_approval_if(self, aid, expected_signatures, **kw):
         cols, vals = [], []

@@ -33,7 +33,8 @@
 #  Commun :   --prefix DIR (défaut : /opt/sovra)   --yes
 #  Toutes les autres options sont transmises à install.sh (--domain, --config, --marque, --accelerator…).
 #
-#  Site isolé (air-gap) : télécharger sovra-X.Y.Z.tar.gz et SHA256SUMS sur un poste relais, les transférer,
+#  Mise à jour depuis git sur un serveur à clé de publication épinglée : --accepter-non-signe (décision explicite).
+#  Site isolé (air-gap) : télécharger sovra-X.Y.Z.tar.gz, SHA256SUMS et SHA256SUMS.sig sur un poste relais, les transférer,
 #  puis : sudo bash bootstrap.sh --paquet sovra-X.Y.Z.tar.gz --offline-bundle <paquet d'images>
 # ═══════════════════════════════════════════════════════════════════════════
 set -euo pipefail
@@ -42,7 +43,7 @@ set -euo pipefail
 main() {
 DEPOT="optimiumnexusllc/SOVRA"; VERSION=""; PAQUET=""; SEULEMENT=0; ARGS=()
 SOURCE=""; REF=""; URL=""; MODE="auto"; PREFIX="/opt/sovra"; MAJ_ARGS=(); RECETTE=1; SANS_MARQUE=0
-PROGRAMMER=""; AUTO=0
+PROGRAMMER=""; AUTO=0; NON_SIGNE=0
 DEST_RACINE="${SOVRA_SRC:-/opt/sovra-src}"
 SYSTEMD_DIR="${SOVRA_SYSTEMD_DIR:-/etc/systemd/system}"
 
@@ -65,6 +66,7 @@ while [[ $# -gt 0 ]]; do
     --appliquer-auto) AUTO=1; shift ;;
     --prefix) PREFIX="${2%/}"; shift 2 ;;
     --sans-retour-auto|--sans-base) MAJ_ARGS+=("$1"); shift ;;
+    --accepter-non-signe) NON_SIGNE=1; shift ;;
     --delai) MAJ_ARGS+=(--delai "$2"); shift 2 ;;
     --sans-recette) RECETTE=0; shift ;;
     --sans-marque) SANS_MARQUE=1; ARGS+=("$1"); shift ;;
@@ -116,6 +118,7 @@ esac
 if (( SEULEMENT )); then
   if [[ -n "$PAQUET_VERIFIE" ]]; then
     cp "$TMP/$NOM" "$TMP/SHA256SUMS" .
+    [[ -f "$TMP/SHA256SUMS.sig" ]] && cp "$TMP/SHA256SUMS.sig" .   # signature de l'éditeur, à transférer aussi
     ok "Téléchargé et vérifié : ./$NOM (installation : sudo bash bootstrap.sh --paquet ./$NOM ...)"
   else
     ok "Code obtenu dans $DEST (installation : sudo $DEST/bootstrap.sh ...)"
@@ -253,6 +256,7 @@ obtenir_paquet() {
     local sums; sums="$(dirname "$PAQUET")/SHA256SUMS"
     [[ -f "$sums" ]] || meurt "SHA256SUMS absent à côté du paquet : l'intégrité ne peut pas être vérifiée."
     cp "$PAQUET" "$sums" "$TMP/"
+    [[ -f "$sums.sig" ]] && cp "$sums.sig" "$TMP/"   # signature de l'éditeur (vérifiée par « sovra upgrade »)
     NOM="$(basename "$PAQUET")"
   else
     [[ -n "$VERSION" ]] || VERSION="$(derniere_version)"
@@ -262,6 +266,8 @@ obtenir_paquet() {
     info "SOVRA $VERSION — téléchargement depuis $DEPOT"
     curl -fsSL --retry 3 -o "$TMP/$NOM" "$base/$NOM" || meurt "Téléchargement impossible : $base/$NOM"
     curl -fsSL --retry 3 -o "$TMP/SHA256SUMS" "$base/SHA256SUMS" || meurt "SHA256SUMS introuvable pour v$VERSION"
+    # signature de l'éditeur (3.31 et suivantes) : vérifiée avec la clé épinglée de la version installée
+    curl -fsSL --retry 3 -o "$TMP/SHA256SUMS.sig" "$base/SHA256SUMS.sig" 2>/dev/null || rm -f "$TMP/SHA256SUMS.sig"
   fi
   ( cd "$TMP" && grep " \*\{0,1\}$NOM\$" SHA256SUMS | sed 's/ \*/  /' | sha256sum -c --quiet - ) \
     || meurt "Empreinte SHA-256 incorrecte pour $NOM : paquet altéré ou incomplet, installation refusée."
@@ -326,7 +332,12 @@ mettre_a_jour() {
   info "Mise à jour SOVRA $INSTALLEE → $VERSION ($PREFIX)"
   info "Point de restauration (code, configuration, images, base), déploiement, contrôle de santé, retour arrière automatique si échec."
   local code=0
-  SOVRA_HOME="$PREFIX" "$PREFIX/bin/sovra" upgrade "$paquet" "${MAJ_ARGS[@]}" || code=$?
+  # Paquet reconstruit depuis git ou une copie locale : il n'a pas de signature de l'éditeur. Sur un serveur dont la
+  # clé de publication est épinglée, il n'est accepté que sur DÉCISION EXPLICITE de l'opérateur
+  # (--accepter-non-signe), jamais par une mise à jour programmée ; l'exception est journalisée.
+  local signe=()
+  [[ -z "$PAQUET_VERIFIE" && "${NON_SIGNE:-0}" == 1 && "${AUTO:-0}" != 1 ]] && signe=(--source-non-signee "$SOURCE")
+  SOVRA_HOME="$PREFIX" "$PREFIX/bin/sovra" upgrade "$paquet" "${MAJ_ARGS[@]}" "${signe[@]}" || code=$?
   if (( code )); then
     rouge "  ✘ Mise à jour vers $VERSION non aboutie (code $code). Historique et points : sudo sovra points"
     return "$code"

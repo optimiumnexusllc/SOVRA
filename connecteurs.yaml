@@ -41,7 +41,7 @@ connecteurs:
     #           FROM vue_clients c
     #           WHERE (:client_id IS NULL OR c.num_client = :client_id)
     #           AND (:nom IS NULL OR UPPER(c.raison_sociale) LIKE '%' || UPPER(:nom) || '%')
-    # cdc: {actif: true, configuration: {database.hostname: 10.10.1.20, database.dbname: CBS, table.include.list: "..."}}
+    # cdc: {actif: true, validation_dba: "M. Koné (DBA), 2026-12-01", configuration: {database.hostname: 10.10.1.20, database.dbname: CBS, table.include.list: "..."}}
   amplitude: {actif: false, mode: sql}
   t24: {actif: false, mode: rest}
   flexcube: {actif: false, mode: sql}

@@ -12,14 +12,17 @@ Enchaîne, dans l'ordre et sans risque de double exécution (chaque étape véri
    7. memoire            fermeture des accès root à la mémoire (sovra securite memoire --appliquer)
    8. marque             serveur aux couleurs de la banque : accueil, bannières, invite, GRUB, écran de démarrage
    9. sauvegardes        sauvegarde quotidienne programmée (systemd), avec rétention
-  10. recette            tests de fumée de bout en bout
-  11. diagnostic         contrôle du système (ressources, ports, versions)
+  10. sorties            Internet refusé aux conteneurs (réseaux privés et destinations déclarées seulement),
+                         reposé à chaque démarrage (service sovra-sorties)
+  11. recette            tests de fumée de bout en bout, sorties restreintes
+  12. diagnostic         contrôle du système (ressources, ports, versions)
 
 puis écrit un PROCÈS-VERBAL de mise en service (Markdown + JSON) : ce qui a été fait, ce qui a échoué, et la
 liste des actions HUMAINES restantes (remise des parts, AC sur les postes, DNS…), qu'aucun script ne doit faire
 à la place d'une personne.
 
 Usage : sovra mise-en-service [--depositaires DOSSIER] [--sans-durcissement] [--sans-sauvegardes] [--sans-marque]
+                              [--sans-sorties]
                               [--attente MIN] [--etapes a,b,…] [--json]
 """
 import json
@@ -35,7 +38,7 @@ HOME = Path(os.environ.get("SOVRA_HOME") or Path(__file__).resolve().parents[1])
 GEN = HOME / "generated"
 DOSSIER = GEN / "mise-en-service"
 ETAPES = ["deploiement", "disponibilite", "coffre", "secrets", "cles_filiales", "annuaire", "memoire",
-          "marque", "sauvegardes", "recette", "diagnostic"]
+          "marque", "sauvegardes", "sorties", "recette", "diagnostic"]
 SYSTEMD = Path(os.environ.get("SOVRA_SYSTEMD_DIR", "/etc/systemd/system"))
 
 
@@ -266,6 +269,57 @@ WantedBy=timers.target
         deja = avant == [service, timer]
         return ("deja" if deja else "ok"), f"sauvegarde quotidienne à {heure} vers {rep}, {garder} gardées"
 
+    def sorties(self):
+        """Souveraineté sous Docker Compose : aucun conteneur ne joint Internet (Kubernetes : NetworkPolicy)."""
+        if self.o.get("sans_sorties"):
+            return "ignore", "sorties non restreintes (--sans-sorties) : les conteneurs joignent Internet"
+        mode = (((self.cfg.get("platform") or {}).get("sorties") or {}).get("mode", "restreint"))
+        if mode == "ouvert":
+            self.humain.append("Sorties réseau : platform.sorties.mode est « ouvert » — les conteneurs joignent "
+                               "Internet ; à justifier auprès du RSSI ou à repasser en « restreint ».")
+            return "averti", "mode ouvert : aucun filtrage des sorties"
+        # minuterie : repose les règles au démarrage puis toutes les 5 min (réseau recréé par sovra down/up,
+        # pare-feu rechargé), sauf pendant une suspension décidée par l'opérateur
+        service = f"""[Unit]
+Description=SOVRA — sorties réseau des conteneurs restreintes (Internet refusé, réseaux privés autorisés)
+After=docker.service sovra.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+Environment=SOVRA_HOME={HOME}
+ExecStart=/usr/local/bin/sovra sorties appliquer --si-non-suspendu
+"""
+        timer = """[Unit]
+Description=SOVRA — sorties réseau reposées au démarrage puis toutes les 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
+"""
+        if not (SYSTEMD.exists() and os.access(SYSTEMD, os.W_OK)):
+            self.humain.append("Sorties réseau : systemd indisponible — règles posées mais non reposées au redémarrage.")
+        else:
+            (SYSTEMD / "sovra-sorties.service").write_text(service)
+            (SYSTEMD / "sovra-sorties.timer").write_text(timer)
+            if shutil.which("systemctl") and not os.environ.get("SOVRA_SYSTEMD_DIR"):
+                subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+                r = subprocess.run(["systemctl", "enable", "--now", "sovra-sorties.timer"], capture_output=True,
+                                   text=True)
+                if r.returncode:
+                    self.humain.append("Sorties réseau : minuterie non activée (" + r.stderr.strip()[:120] + ").")
+        code, out = sovra("sorties", "appliquer", timeout=120)
+        dern = out.strip().splitlines()[-1] if out.strip() else ""
+        if code:
+            self.humain.append("Sorties réseau : règles non posées (" + (dern.strip(" ✘") or "échec") +
+                               ") — les conteneurs peuvent joindre Internet.")
+            return "ko", dern.strip(" ✘") or "échec"
+        return "ok", dern.strip(" ✔") or "sorties restreintes"
+
     def recette(self):
         def jouer():
             code, out = sovra("test", timeout=900)
@@ -392,6 +446,8 @@ def main(argv):
             o["sans_durcissement"] = True
         elif a == "--sans-sauvegardes":
             o["sans_sauvegardes"] = True
+        elif a == "--sans-sorties":
+            o["sans_sorties"] = True
         elif a == "--sans-marque":
             o["sans_marque"] = True
         elif a == "--json":

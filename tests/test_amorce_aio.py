@@ -90,7 +90,8 @@ def test_mise_a_jour_detectee_point_de_retour_et_recette(tmp_path):
     r = _lancer(tmp_path, "--source", "git", "--url", f"file://{d}", "--prefix", str(opt), "--domain", "x", "--yes")
     assert r.returncode == 0, r.stderr + r.stdout
     t = _trace(tmp_path)
-    assert t[0].startswith("SOVRA upgrade ") and t[0].endswith(".tar.gz")
+    assert t[0].startswith("SOVRA upgrade ") and ".tar.gz" in t[0]
+    assert "--source-non-signee" not in t[0]   # paquet reconstruit depuis git : jamais accepté non signé par défaut
     assert t[1] == "SOVRA mise-en-service --etapes disponibilite,marque,sauvegardes,recette,diagnostic"
     assert not any(x.startswith("INSTALL") for x in t)  # jamais une réinstallation par-dessus
     assert "ignorées pour une mise à jour : --domain x" in r.stdout
@@ -115,7 +116,7 @@ def test_sans_recette_et_sans_marque(tmp_path):
                 "--sans-retour-auto")
     assert r.returncode == 0, r.stderr
     t = _trace(tmp_path)
-    assert t[0].endswith("--sans-retour-auto") and t[1].endswith("--sans-marque")
+    assert "--sans-retour-auto" in t[0] and t[1].endswith("--sans-marque")
 
 
 def test_sans_recette(tmp_path):

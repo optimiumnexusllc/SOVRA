@@ -36,6 +36,11 @@ def main():
         cdc = c.get("cdc") or {}
         if not (c.get("actif") and cdc.get("actif")):
             continue
+        if "oracle" in str(cdc.get("connecteur", "")).lower() and not str(cdc.get("validation_dba") or "").strip():
+            print(f"✗ {cid} : exception à la lecture seule — Oracle LogMiner écrit dans une table technique de la base "
+                  "source ; renseignez cdc.validation_dba (nom du DBA, date) après son accord", file=sys.stderr)
+            errors += 1
+            continue
         missing = core.placeholders(cdc, "cdc")
         if missing:
             print(f"✗ {cid} : à renseigner → {', '.join(missing)}", file=sys.stderr)

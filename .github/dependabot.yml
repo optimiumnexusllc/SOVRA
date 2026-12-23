@@ -1,0 +1,8 @@
+# Actions GitHub épinglées par SHA de commit (chaîne d'approvisionnement) : Dependabot propose les mises à jour
+# (nouvelle version → nouveau SHA), revues comme tout changement avant fusion.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5

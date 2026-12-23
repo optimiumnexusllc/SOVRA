@@ -117,7 +117,8 @@ step "2/8 · Dépendances"
 if [[ -z "$BUNDLE" ]]; then
   [[ "$OS_FAMILY" == "debian" ]] && apt-get update -qq >/dev/null
   pkg_install curl openssl ca-certificates tar gzip
-  if [[ "$OS_FAMILY" == "debian" ]]; then pkg_install python3 python3-yaml iproute2; else pkg_install python3 python3-pyyaml iproute; fi
+  if [[ "$OS_FAMILY" == "debian" ]]; then pkg_install python3 python3-yaml python3-cryptography iproute2
+  else pkg_install python3 python3-pyyaml python3-cryptography iproute; fi
 fi
 python3 -c 'import yaml' 2>/dev/null || die "PyYAML indisponible (python3-yaml / python3-pyyaml)."
 ok "python3, PyYAML, openssl, curl"
