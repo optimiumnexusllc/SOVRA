@@ -85,7 +85,9 @@ Les sept limites laissées ouvertes par la revue 3.30 sont traitées. Le diff a 
   - documentation de l'API sans CDN ;
   - CDC sans accord refusé ;
   - élection sur PostgreSQL réel.
-- Lint, suites complètes, garde d'accessibilité et de politique de sécurité du contenu, captures refaites.
+- Lint, suites complètes (421 tests de SOVRA Core, 162 d'outillage), garde d'accessibilité et de politique de sécurité du contenu.
+- Recette tout-en-un réelle (GitHub Actions) : sorties restreintes prouvées, pont recréé par `sovra down`/`up` (br-b24d… → br-b4c4…) et règles reposées.
+- Captures : 21 captures de la console refaites. Les captures « terminal » sont désormais rendues depuis le journal réel de la recette par `deploy/ci/captures_terminal.py`, et une nouvelle capture montre les sorties restreintes.
 
 ### Reste à vérifier
 - Création de la clé de publication par l'éditeur.

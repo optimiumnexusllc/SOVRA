@@ -107,7 +107,10 @@ sudo sovra rollback                                  # retour à la version d'av
 <table>
 <tr>
 <td width="50%"><img src="docs/captures/terminal-mise-en-service.png" alt="Mise en service réelle"><br><b>Mise en service réelle</b> sur une machine Ubuntu vierge (recette GitHub Actions) : procès-verbal et actions humaines restantes.</td>
-<td width="50%"><img src="docs/captures/terminal-mise-a-jour.png" alt="Mise à jour réelle"><br><b>Mise à jour réelle</b> depuis git, recette après mise à jour, puis retour arrière.</td>
+<td width="50%"><img src="docs/captures/terminal-mise-a-jour.png" alt="Mise à jour réelle"><br><b>Mise à jour réelle</b> depuis git, recette après mise à jour, contrôle du journal d'audit, puis retour arrière.</td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/captures/terminal-sorties.png" alt="Sorties réseau restreintes, preuve réelle"><br><b>Sorties réseau restreintes</b>, preuve sur la même machine : flux interne accepté, Internet refusé aux conteneurs, suspension puis reprise, et règles reposées après recréation du réseau (<code>sovra down</code> / <code>up</code>).</td>
 </tr>
 </table>
 
