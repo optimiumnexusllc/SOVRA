@@ -22,6 +22,12 @@ La 3.33.1 n'a pas été publiée : sa recette tout-en-un a échoué, et la barri
 
 ### Vérifié
 - Lint, tests d'outillage et suites complètes.
+- Recette tout-en-un réelle 3.33.2, toutes recettes vertes, version publiée :
+  - installation épinglant 40 images ;
+  - mise à jour depuis git qui garde les 40 empreintes déployées, sans requête au registre ;
+  - retour arrière réussi sur des images épinglées ;
+  - DNS mesuré.
+- Captures « terminal » rendues depuis ce journal.
 - Travaux réels `hors-ligne` et `sorties-ipv6` verts sur le commit 3.33.1. La preuve hors ligne montre, avec Docker 28 et le magasin classique, que les références par empreinte sont **introuvables** après `docker load`, ce qui confirme le défaut corrigé en 3.33.1.
 
 ## 3.33.1 — Retour arrière réparé avec les images épinglées, paquet hors ligne fiable, DNS corrigé
