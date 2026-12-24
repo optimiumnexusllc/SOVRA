@@ -209,7 +209,12 @@ def test_pertes_aleatoires_de_paquets(lien):
     # TCP retransmet : rien n'est perdu ni corrompu jusqu'à 128 Ko ; le transfert d'1 Mo peut dépasser son délai
     # sous 5 % de pertes (débit TCP effondré), ce que la recette doit alors signaler comme un échec, pas masquer
     assert all(p["ok"] for p in gh["paliers"][:3]), gh["paliers"]
-    assert gh["taux_echec"] <= 0.25 and gh["latence_p95_ms"] > 150, gh  # mais le délai de retransmission se voit
+    assert gh["taux_echec"] <= 0.25, gh
+    # le délai de retransmission se voit : sur le transfert d'1 Mo (~700 paquets, probabilité de n'en perdre aucun
+    # ≈ 0,95^700 ≈ 1e-16), soit par une durée au-delà du délai minimal de retransmission TCP (200 ms), soit par un
+    # échec signalé. La latence p95 des 12 petits échanges, elle, dépend du tirage (instabilité vue en CI).
+    gros = gh["paliers"][-1]
+    assert gh["latence_p95_ms"] > 150 or not gros["ok"] or gros["duree_ms"] > 150, gh
 
 
 def test_coupure_franche_cache_et_recette_non_conforme(lien):

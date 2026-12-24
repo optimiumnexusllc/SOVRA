@@ -2,6 +2,15 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.32.1 — Publication de la 3.32 : test de pertes de paquets rendu déterministe
+
+La 3.32.0 n'a pas été publiée : la barrière de publication l'a refusée, car un travail de la CI était rouge sur son commit. Ce travail, `test_pertes_aleatoires_de_paquets` (laboratoire réseau du noyau), est statistique : 5 % de paquets perdus au hasard, puis une exigence que la latence p95 de 12 petits échanges dépasse 150 ms. Ce tirage avait déjà fait échouer la CI en 3.30.
+- L'assertion porte désormais sur le transfert d'1 Mo, environ 700 paquets ; la probabilité de n'en perdre aucun est d'environ 10⁻¹⁶. Ce transfert doit soit durer plus que le délai minimal de retransmission TCP, soit être signalé en échec.
+- La propriété vérifiée ne change pas : les pertes se voient, et ne sont jamais masquées. Seule disparaît la dépendance au hasard.
+- Le contenu de la 3.32.0 est inchangé.
+- Recettes réelles de la 3.32.0 : recette tout-en-un, recette Kubernetes et preuve IPv6 réelle (nouveau travail `sorties-ipv6`) toutes vertes.
+- Captures « terminal » refaites depuis le journal de cette recette.
+
 ## 3.32.0 — Sorties IPv6 filtrées, images de base toutes épinglées, Actions GitHub à jour
 
 Suite de la 3.31 : les limites restantes qui relevaient de SOVRA sont levées. Le diff a été relu par deux relecteurs indépendants (sécurité, correction). Ils n'ont trouvé aucun défaut grave ; leurs six remarques sont corrigées avant publication.
