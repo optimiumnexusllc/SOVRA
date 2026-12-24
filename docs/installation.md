@@ -63,7 +63,7 @@ sudo bash bootstrap.sh --source git --url https://git.banque.local/ia/SOVRA.git 
   --domain ia.banque.local --yes
 ```
 
-Le clonage prend l'étiquette de la **dernière version** (`git ls-remote`), ou celle de `--version` / `--ref` (étiquette, branche ou commit). Le code est placé dans `/opt/sovra-src/<version>` et l'origine (`url`, `ref`, `commit`) est écrite dans `.provenance`. Les mises à jour suivantes reprennent automatiquement la même source.
+Le clonage prend l'étiquette de la **dernière version** (`git ls-remote`), ou celle de `--version` / `--ref` (étiquette, branche ou commit). Le code est placé dans `/opt/sovra-src/<version>` et l'origine (`url`, `ref`, `commit`) est écrite dans `.provenance`. Les mises à jour suivantes reprennent automatiquement la même source. Sans paquet publié, il n'y a pas d'`images.lock` livré : l'installation épingle alors elle-même chaque image publique par son empreinte (lecture des manifestes des registres, rien n'est téléchargé), et chaque mise à jour depuis git fait de même pour sa propre version.
 
 ### C. Depuis une copie du dépôt
 

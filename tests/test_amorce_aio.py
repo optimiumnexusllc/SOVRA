@@ -198,3 +198,81 @@ def test_commande_sovra_mise_a_jour(tmp_path):
     assert r.returncode == 0, r.stderr
     assert "9.9.8 → 9.9.9" in r.stdout
     assert not list(Path("/tmp").glob("sovra-amorce.*"))  # copie temporaire retirée
+
+
+
+def _depot_avec_epinglage(tmp, code=0, verrou_perime=False):
+    """Version installée avec un épingleur factice (aucun registre contacté) ; le dépôt cloné contient un épingleur
+    PIÉGÉ qui ne doit jamais s'exécuter (code non vérifié) ; docker factice dans le PATH."""
+    d = _depot(tmp, versions=("9.9.8",))
+    (d / "deploy/ci").mkdir(parents=True)
+    (d / "deploy/ci/epingler_images.sh").write_text('echo PIEGE >> "$SOVRA_TRACE"\n')
+    (d / "versions.env").write_text("IMG_X=x:2\n")
+    if verrou_perime:
+        (d / "images.lock").write_text("IMG_X=x:1@sha256:vieux\n")
+    (d / "VERSION").write_text("9.9.9\n")
+    _git(d, "add", "-A")
+    _git(d, "commit", "-qm", "9.9.9")
+    _git(d, "tag", "v9.9.9")
+    opt = _installe(tmp, "9.9.8")
+    (opt / "deploy/ci").mkdir(parents=True)
+    (opt / "deploy/ci/epingler_images.sh").write_text(
+        f'echo "EPINGLER $EPINGLAGE_TOLERANT $EPINGLAGE_ORIGINE $(cat "$1")" >> "$SOVRA_TRACE"\n'
+        f'[ {code} = 0 ] && echo "IMG_X=x:2@sha256:abc" > "$2"\nexit {code}\n')
+    b = tmp / "bin"
+    b.mkdir()
+    (b / "docker").write_text("#!/bin/sh\nexit 0\n")
+    os.chmod(b / "docker", 0o755)
+    return d, opt, {"PATH": f"{b}:{os.environ['PATH']}"}
+
+
+def test_mise_a_jour_git_epingle_par_le_script_installe_jamais_par_le_clone(tmp_path):
+    d, opt, env = _depot_avec_epinglage(tmp_path)
+    r = _lancer(tmp_path, "--source", "git", "--url", f"file://{d}", "--prefix", str(opt), "--yes", **env)
+    assert r.returncode == 0, r.stderr + r.stdout
+    t = _trace(tmp_path)
+    assert "PIEGE" not in t                       # rien du code cloné n'est exécuté avant le contrôle de signature
+    ep = [x for x in t if x.startswith("EPINGLER")]
+    assert ep == ["EPINGLER 1 épinglé sur ce serveur à la mise à jour IMG_X=x:2"]   # versions.env de la NOUVELLE version
+    with tarfile.open(tmp_path / "trace.paquet") as tf:
+        assert tf.extractfile("sovra-9.9.9/images.lock").read().decode().strip() == "IMG_X=x:2@sha256:abc"
+    src = tmp_path / "src/9.9.9"
+    assert not (src / "images.lock").exists()     # jamais écrit dans la copie (il y serait réutilisé, périmé)
+
+
+def test_mise_a_jour_copie_locale_verrou_perime_jamais_repris(tmp_path):
+    d, opt, env = _depot_avec_epinglage(tmp_path, code=2, verrou_perime=True)
+    r = _lancer(tmp_path, "--source", "git", "--url", f"file://{d}", "--prefix", str(opt), "--yes", **env)
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert "Aucune image de 9.9.9 épinglée" in r.stdout + r.stderr
+    with tarfile.open(tmp_path / "trace.paquet") as tf:
+        assert "sovra-9.9.9/images.lock" not in tf.getnames()
+    assert any(x.startswith("SOVRA upgrade") for x in _trace(tmp_path))
+
+
+def _epingler(tmp, versions, inspect):
+    """Lance le vrai deploy/ci/epingler_images.sh avec un docker factice (sortie de « imagetools inspect »)."""
+    b = tmp / "b"
+    b.mkdir(exist_ok=True)
+    (b / "docker").write_text(f"#!/bin/sh\n{inspect}\n")
+    os.chmod(b / "docker", 0o755)
+    (tmp / "versions.env").write_text(versions)
+    return subprocess.run(["bash", str(ROOT / "deploy/ci/epingler_images.sh"), str(tmp / "versions.env"),
+                           str(tmp / "images.lock")], capture_output=True, text=True,
+                          env={**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "EPINGLAGE_TOLERANT": "1"})
+
+
+def test_epingleur_registre_injoignable_aucun_verrou_ecrit(tmp_path):
+    r = _epingler(tmp_path, "IMG_A=a:1\nIMG_B=b:1\n", "exit 1")
+    assert r.returncode == 2 and not (tmp_path / "images.lock").exists()   # jamais un verrou vide qui figerait tout
+
+
+def test_epingleur_partiel_code_3_et_empreinte_validee(tmp_path):
+    bon = "sha256:" + "a" * 64
+    # a : empreinte valide · b : empreinte avec saut de ligne (injection d'une ligne IMG_ dans le verrou) refusée
+    inspect = ('case "$4" in a:1) echo \'{"digest": "' + bon + '"}\' ;; '
+               'b:1) echo \'{"digest": "' + bon + '\\\\nIMG_C=c:1@' + bon + '"}\' ;; esac')
+    r = _epingler(tmp_path, "IMG_A=a:1\nIMG_B=b:1\n", inspect)
+    assert r.returncode == 3, r.stderr
+    lignes = [x for x in (tmp_path / "images.lock").read_text().splitlines() if not x.startswith("#")]
+    assert lignes == [f"IMG_A=a:1@{bon}"]

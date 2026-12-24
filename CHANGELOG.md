@@ -2,6 +2,44 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.33.0 — Images épinglées aussi sans paquet publié, mesure réelle du DNS sous restriction
+
+### Installation et mise à jour sans paquet publié : images épinglées sur le serveur
+- Sans `images.lock` livré, donc depuis git, une copie du dépôt ou tout paquet sans verrou, chaque image publique de `versions.env` est épinglée par empreinte **sur le serveur**, à l'installation (étape 6) et à chaque mise à jour depuis git. Plus aucune image n'est prise par étiquette dès qu'un registre répond.
+- **Sûreté du chemin de mise à jour** : le script d'épinglage exécuté est toujours celui de la version **déjà installée**. Le code cloné n'est lu que comme donnée (sa `versions.env`), et rien de lui ne s'exécute avant le contrôle de signature de `sovra upgrade`.
+- **Verrou** : il est écrit à part puis ajouté au paquet, jamais dans la copie de travail de l'opérateur, où il serait réutilisé, périmé, après le `git pull` suivant. Le verrou d'une source sans verrou livré est toujours refait, jamais repris d'une installation précédente.
+- **Miroir de la banque** (`platform.registry_mirror`) : les empreintes sont lues dans le miroir, celles qui y seront réellement tirées.
+- **Registre injoignable** :
+  - aucun verrou écrit, et le problème est signalé (code 2) ; avant, on risquait un verrou vide qui aurait empêché tout épinglage ultérieur ;
+  - verrou partiel signalé (code 3) ;
+  - délai borné à 30 s par image.
+- **Empreinte renvoyée par le registre** validée strictement (`sha256:` suivi de 64 caractères hexadécimaux) : un registre malveillant ne peut plus injecter de ligne dans le verrou.
+- **Recette tout-en-un** :
+  - verrou présent après l'installation (≥ 20 images) ;
+  - PostgreSQL réellement déployé par empreinte ;
+  - verrou refait par la version installée après la mise à jour depuis git.
+
+### DNS sous restriction des sorties : mesure en conditions réelles
+- La recette vérifie qu'une requête DNS **directe** vers un résolveur public (8.8.8.8:53) est refusée aux conteneurs.
+- Elle mesure aussi si la résolution des noms externes par le DNS intégré de Docker fonctionne sous restriction. La limite documentée depuis 3.31 (« un résolveur public utilisé par le serveur doit être déclaré ») reposait sur une hypothèse que je n'avais pas vérifiée ; elle sera corrigée d'après la mesure.
+
+### Relecture indépendante du diff
+- **Grave, corrigé avant publication** : ma première version exécutait en root le script d'épinglage du dépôt **cloné**, avant le contrôle de signature. Quiconque contrôle la source git aurait obtenu une exécution de code sans décision humaine.
+- **Moyens** :
+  - registre injoignable produisant un verrou vide, permanent et silencieux ;
+  - verrou périmé réutilisé (copie locale, réinstallation) ;
+  - miroirs ignorés (empreintes de l'amont, absentes d'un miroir reconstruit).
+- **Faibles** :
+  - empreinte non validée ;
+  - docker absent sans message ;
+  - garde manquante dans la recette ;
+  - documentation inexacte sur le chemin de la recette.
+- Tout est corrigé et testé, dont le test demandé par le relecteur : un épingleur piégé dans le dépôt cloné ne s'exécute jamais. Les nouveaux tests du vrai script couvrent le registre injoignable et l'empreinte piégée.
+
+### Vérifié
+- Lint, 171 tests d'outillage et 421 de SOVRA Core.
+- Recettes réelles sur ce commit avant toute publication : CI (dont la preuve IPv6), tout-en-un, Kubernetes.
+
 ## 3.32.1 — Publication de la 3.32 : test de pertes de paquets rendu déterministe
 
 La 3.32.0 n'a pas été publiée : la barrière de publication l'a refusée, car un travail de la CI était rouge sur son commit. Ce travail, `test_pertes_aleatoires_de_paquets` (laboratoire réseau du noyau), est statistique : 5 % de paquets perdus au hasard, puis une exigence que la latence p95 de 12 petits échanges dépasse 150 ms. Ce tirage avait déjà fait échouer la CI en 3.30.

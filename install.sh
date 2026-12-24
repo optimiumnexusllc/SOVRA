@@ -227,6 +227,24 @@ if [[ -n "$BUNDLE" ]]; then
   sovra load "$BUNDLE"
 else
   step "6/8 · Mode connecté (images tirées des registres)"
+  # sans paquet publié (installation depuis git ou une copie du dépôt), pas d'images.lock : les images sont épinglées
+  # ici, par empreinte, à l'installation. Toutes les reconstructions et tous les tirages suivants obtiennent alors
+  # exactement ces images, même si une étiquette est republiée en amont. Registre injoignable : étiquette gardée.
+  # décidé sur la SOURCE : un verrou livré (paquet publié) est gardé tel quel ; sinon il est refait, jamais réutilisé
+  # d'une installation précédente (il pourrait être périmé). Le script exécuté est celui qui vient d'être installé,
+  # issu de la source que l'opérateur a lui-même choisi d'installer.
+  if [[ ! -f "$SRC/images.lock" ]]; then
+    rm -f "$PREFIX/images.lock"
+    miroir="$(python3 -c 'import sys, yaml; print(((yaml.safe_load(open(sys.argv[1])) or {}).get("platform") or {}).get("registry_mirror") or "")' "$PREFIX/sovra.yaml" 2>/dev/null || true)"
+    r=0
+    EPINGLAGE_TOLERANT=1 EPINGLAGE_MIROIR="$miroir" EPINGLAGE_ORIGINE="épinglé sur ce serveur à l'installation" \
+      bash "$PREFIX/deploy/ci/epingler_images.sh" "$PREFIX/versions.env" "$PREFIX/images.lock" || r=$?
+    case "$r" in
+      0) ;;
+      3) warn "Certaines images n'ont pas pu être épinglées : elles sont prises par étiquette (liste ci-dessus)" ;;
+      *) warn "Aucune image épinglée (registre injoignable ?) : images prises par étiquette. Pour épingler plus tard : sudo bash $PREFIX/deploy/ci/epingler_images.sh $PREFIX/versions.env $PREFIX/images.lock, puis sudo sovra apply" ;;
+    esac
+  fi
 fi
 
 # ── 7. Génération + déploiement ─────────────────────────────────────────────

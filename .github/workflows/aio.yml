@@ -54,6 +54,21 @@ jobs:
           sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md || true
           sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
+      - name: Images épinglées sur le serveur (installation sans paquet publié, donc sans verrou livré)
+        run: |
+          set -euo pipefail
+          sudo head -3 /opt/sovra/images.lock
+          n=$(sudo grep -c "@sha256:" /opt/sovra/images.lock)
+          [ "$n" -ge 20 ] || { echo "::error::seulement $n image(s) épinglée(s)"; exit 1; }
+          # les images réellement déployées sont celles du verrou (empreintes), pas les étiquettes
+          c="$(sudo docker ps -q --filter label=com.docker.compose.service=bastion-postgres | head -1)"
+          [ -n "$c" ] || { echo "::error::conteneur bastion-postgres introuvable"; exit 1; }
+          img="$(sudo docker inspect --format '{{.Config.Image}}' "$c")"; echo "bastion-postgres → $img"
+          [[ "$img" == *@sha256:* ]] || { echo "::error::PostgreSQL déployé par étiquette"; exit 1; }
+          sudo grep -E "^IMG_(POSTGRES|PYTHON_BASE|NODE_BASE)=" /opt/sovra/images.lock
+          sudo grep -q "@sha256:" /opt/sovra/.env || { echo "::error::.env sans empreinte"; exit 1; }
+          echo "✔ $n image(s) épinglée(s) par empreinte sur ce serveur, utilisées par Docker Compose"
+
       - name: Marque blanche appliquée partout (console, connexion, serveur) puis retirée
         run: |
           set -x
@@ -86,6 +101,14 @@ jobs:
           attendre() { local r=0; sonde "$1" "$2" || r=$?; [ "$r" = "$3" ] || { echo "::error::$4 (code $r, attendu $3)"; exit 1; }; echo "✔ $4"; }
           attendre bastion-postgres 5432 0 "témoin : flux interne vers PostgreSQL"
           attendre 1.1.1.1 443 3 "Internet refusé à SOVRA Core"
+          # DNS : requête DIRECTE vers un résolveur public refusée ; résolution par le DNS intégré de Docker mesurée
+          attendre 8.8.8.8 53 3 "DNS direct vers un résolveur public refusé (TCP 53)"
+          sudo docker exec "$CORE" python -c "
+          import socket
+          try:
+              print('DNS intégré de Docker sous restriction : résolution externe OK →', socket.getaddrinfo('github.com', 443)[0][4][0])
+          except OSError as e:
+              print('DNS intégré de Docker sous restriction : résolution externe IMPOSSIBLE →', e)" | tee /tmp/dns-restreint.txt
           sudo journalctl -t sovra-sorties --no-pager | tail -3
           sudo sovra sorties suspendre 5
           attendre 1.1.1.1 443 0 "suspension : Internet joignable"
@@ -120,6 +143,9 @@ jobs:
           grep -q "$V → $N" /tmp/verif.txt
           sudo SOVRA_ATTENTE_MIN=20 sovra mise-a-jour --source git --url file:///tmp/depot --sans-marque --accepter-non-signe
           test "$(sovra version)" = "SOVRA $N"
+          # paquet reconstruit depuis git : verrou refait par le script DÉJÀ installé, pour la nouvelle version
+          sudo head -2 /opt/sovra/images.lock | tee /dev/stderr | grep -q "épinglé sur ce serveur à la mise à jour"
+          test "$(sudo grep -c '@sha256:' /opt/sovra/images.lock)" -ge 20
           curl -fsk https://sovra.ci.local/api/health | python3 -c "import json,sys; h=json.load(sys.stdin); assert h['version']=='$N', h"
           sudo grep -q "^source=git" /opt/sovra/.provenance
           sudo sovra points | tee /tmp/points.txt; grep -q "$V → $N" /tmp/points.txt

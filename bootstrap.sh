@@ -314,6 +314,26 @@ mettre_a_jour() {
   local paquet="$PAQUET_VERIFIE"
   if [[ -z "$paquet" ]]; then  # git ou copie locale : paquet construit comme « make package » (sans secrets ni .git)
     paquet="$TMP/sovra-$VERSION.tar.gz"
+    # pas de verrou publié : images de CETTE version (sa versions.env, lue comme DONNÉE) épinglées ici. Le script
+    # exécuté est celui de la version DÉJÀ INSTALLÉE : rien du code cloné ne s'exécute avant le contrôle de signature
+    # (sovra upgrade). Le verrou est écrit à part et ajouté au paquet : jamais dans la copie de travail ($DEST).
+    local verrou_dir="$TMP/verrou"; mkdir -p "$verrou_dir"
+    local epingleur="$PREFIX/deploy/ci/epingler_images.sh"
+    if [[ ! -f "$epingleur" ]]; then
+      avert "Version installée sans épinglage des images : images de $VERSION prises par étiquette"
+    elif ! command -v docker >/dev/null; then
+      avert "docker absent : images de $VERSION prises par étiquette"
+    else
+      local miroir r=0
+      miroir="$(python3 -c 'import sys, yaml; print(((yaml.safe_load(open(sys.argv[1])) or {}).get("platform") or {}).get("registry_mirror") or "")' "$PREFIX/sovra.yaml" 2>/dev/null || true)"
+      EPINGLAGE_TOLERANT=1 EPINGLAGE_MIROIR="$miroir" EPINGLAGE_ORIGINE="épinglé sur ce serveur à la mise à jour" \
+        bash "$epingleur" "$DEST/versions.env" "$verrou_dir/images.lock" || r=$?
+      case "$r" in
+        0) ;;
+        3) avert "Certaines images de $VERSION n'ont pas pu être épinglées : prises par étiquette (liste ci-dessus)" ;;
+        *) avert "Aucune image de $VERSION épinglée (registre injoignable ?) : images prises par étiquette" ;;
+      esac
+    fi
     local excl="$DEST/deploy/exclusions-paquet.txt"
     if [[ ! -f "$excl" ]]; then  # version antérieure à 3.30 : même liste, écrite ici
       excl="$TMP/exclusions-paquet.txt"
@@ -321,8 +341,11 @@ mettre_a_jour() {
         ./images/sovra-core/static node_modules __pycache__ .pytest_cache '*.key' '*.pem' '*.p12' '*.secrets.env' \
         vault-init.json > "$excl"
     fi
-    tar -C "$DEST" --exclude-from="$excl" \
-        --transform "s,^\.,sovra-$VERSION," -czf "$paquet" .
+    # le verrou de la copie de travail (éventuel, périmé) n'est jamais repris : seul celui produit ci-dessus l'est
+    local avec_verrou=(); [[ -f "$verrou_dir/images.lock" ]] && avec_verrou=(-C "$verrou_dir" images.lock)
+    tar -C "$DEST" --exclude-from="$excl" --exclude=./images.lock \
+        --transform "s,^\.,sovra-$VERSION," --transform "s,^images\.lock$,sovra-$VERSION/images.lock," \
+        -czf "$paquet" . "${avec_verrou[@]}"
   fi
   local ignorees=()
   for a in "${ARGS[@]}"; do [[ "$a" == --yes || "$a" == --sans-marque ]] || ignorees+=("$a"); done
