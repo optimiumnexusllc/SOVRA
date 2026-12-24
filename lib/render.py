@@ -497,7 +497,10 @@ def render(args):
     # images épinglées par empreinte (images.lock, produit à la publication) : Docker Compose les utilise aussi,
     # pas seulement Kubernetes. Une ligne n'est retenue que si elle épingle EXACTEMENT l'étiquette de versions.env
     # (un verrou périmé après modification de versions.env est ignoré pour cette image, et signalé).
-    verrou = load_env(ROOT / "images.lock") if (ROOT / "images.lock").exists() else {}
+    # Hors ligne (paquet « sovra bundle ») : les images sont chargées sous leur étiquette, chacune contrôlée contre
+    # son identifiant (empreinte de contenu) au « sovra load » ; une empreinte de REGISTRE y serait introuvable avec
+    # le magasin d'images classique de Docker (non restaurée par « docker load »), d'où les étiquettes.
+    verrou = load_env(ROOT / "images.lock") if (ROOT / "images.lock").exists() and not platf.get("offline") else {}
     for k, v in verrou.items():
         if k in versions and "@sha256:" in v:
             if v.split("@sha256:")[0] == versions[k]:

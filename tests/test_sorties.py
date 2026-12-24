@@ -180,3 +180,10 @@ def test_suspension_respectee_par_la_minuterie(pare_feu, tmp_path):
 
 def test_metadonnees_cloud_jamais_autorisees_par_defaut():
     assert not any(c.startswith("169.254") for c in sorties.INTERNES)
+
+
+def test_resolveurs_publics_signales(tmp_path):
+    f = tmp_path / "resolv.conf"
+    f.write_text("# x\nnameserver 127.0.0.53\nnameserver 10.0.0.2\nnameserver 168.63.129.16\nnameserver fe80::1%eth0\n"
+                 "nameserver 2001:4860:4860::8888\noptions edns0\n")
+    assert sorties.resolveurs_publics((str(tmp_path / "absent"), str(f))) == ["168.63.129.16", "2001:4860:4860::8888"]

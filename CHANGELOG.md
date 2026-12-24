@@ -2,6 +2,51 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.33.1 — Retour arrière réparé avec les images épinglées, paquet hors ligne fiable, DNS corrigé
+
+La 3.33.0 n'a pas été publiée : sa recette tout-en-un a échoué, ce qui est voulu, puisque la barrière de publication exige des recettes vertes. Cet échec a mis au jour **deux défauts antérieurs**, qui touchaient les serveurs installés depuis un **paquet publié**.
+
+### Retour arrière (`sovra rollback`) avec des images épinglées par empreinte
+- Depuis `images.lock`, Docker Compose référence les images par empreinte. `docker compose images` ne renvoie alors aucune étiquette, et le point de restauration enregistrait `pgvector/pgvector:`. Au retour arrière, `docker tag` vers ce nom invalide échouait : **le retour arrière était cassé** sur toute installation à partir d'un paquet publié.
+- La recette ne le voyait pas : elle installait jusqu'ici sans verrou. Depuis la 3.33, l'installation épingle aussi sans paquet publié, et le défaut est apparu.
+- **Correction** :
+  - la référence exacte est lue dans les empreintes de dépôt de l'image (`repo@sha256:…`) ;
+  - au retour, une référence par empreinte n'est pas ré-étiquetée (elle désigne déjà l'image exacte, gardée par l'étiquette `sovra-retour/…`) mais sa présence est vérifiée ;
+  - noms d'étiquette valides aussi pour les registres avec port.
+- Tests de non-régression reproduisant la sortie réelle de Docker Compose.
+
+### Paquet hors ligne (`sovra bundle` / `sovra load`) avec des images épinglées
+- **Le défaut** : une image tirée par empreinte n'a pas d'étiquette, et le magasin d'images classique de Docker ne restaure pas les empreintes de dépôt au `docker load`. Sur le site isolé, les références d'`images.lock` étaient donc introuvables, et Docker aurait tenté de les tirer d'Internet.
+- **Correction, côté paquet** : chaque image est enregistrée sous son étiquette **et** son identifiant (empreinte de son contenu).
+- **Correction, côté chargement** : `sovra load` vérifie chaque étiquette contre cet identifiant et refuse un paquet qui ne correspond pas. En mode hors ligne, la plateforme utilise ces étiquettes vérifiées.
+- **Preuve réelle en CI** (nouveau travail `hors-ligne`) :
+  - images tirées par empreinte ;
+  - paquet ;
+  - images supprimées ;
+  - chargement contrôlé ;
+  - conteneurs lancés **sans réseau ni tirage** ;
+  - paquet altéré refusé.
+
+### DNS sous restriction : la limite publiée était inexacte
+- **Mesuré en recette réelle** : un conteneur filtré ne joint pas directement un résolveur public (8.8.8.8:53 refusé), mais il **résout** les noms externes (`github.com`). Le DNS intégré de Docker relaie en effet les requêtes depuis le serveur, hors du filtre des conteneurs.
+- **Documentation corrigée** : rien n'est à déclarer, mais le DNS reste un canal de sortie possible, par tunnel dans les noms interrogés. La parade est le DNS interne de la banque, qui journalise et filtre.
+- `sovra sorties appliquer` (et donc la mise en service) **signale** un résolveur public sur le serveur.
+
+### Relecture indépendante de ces corrections
+- **Grave** : les points de restauration créés **avant** la 3.33, par le code alors installé, contenaient déjà le nom invalide, et leur retour échouait encore. Ces entrées sont désormais reconnues : le verrou restauré désigne l'image par empreinte, et l'étiquette du point la garde en local.
+- **Moyens** :
+  - une référence par empreinte supprimée à la main arrêtait le retour à mi-chemin ; elle est maintenant signalée, et Compose la tire si le site est connecté ;
+  - l'identifiant d'image n'a pas le même sens selon le magasin d'images (classique ou containerd) : le contrôle compare aussi les couches du système de fichiers, identiques partout, si bien qu'un paquet fait sur un serveur se charge sur l'autre.
+- **Faibles** :
+  - un `docker load` en échec n'était plus fatal pour un paquet ancien ;
+  - l'alerte DNS remplaçait le bilan de l'étape « sorties » de la mise en service : elle devient une action humaine du procès-verbal.
+- Chaque cas a son test.
+
+### Vérifié
+- Lint, tests d'outillage et 421 tests de SOVRA Core.
+- Recette tout-en-un 3.33.0 : installation épinglant 40 images sur le serveur, PostgreSQL déployé par empreinte, verrou refait après la mise à jour depuis git, mesure DNS.
+- Recettes réelles sur ce commit avant publication (CI avec les travaux `sorties-ipv6` et `hors-ligne`, tout-en-un, Kubernetes).
+
 ## 3.33.0 — Images épinglées aussi sans paquet publié, mesure réelle du DNS sous restriction
 
 ### Installation et mise à jour sans paquet publié : images épinglées sur le serveur
@@ -21,7 +66,7 @@ Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque
 
 ### DNS sous restriction des sorties : mesure en conditions réelles
 - La recette vérifie qu'une requête DNS **directe** vers un résolveur public (8.8.8.8:53) est refusée aux conteneurs.
-- Elle mesure aussi si la résolution des noms externes par le DNS intégré de Docker fonctionne sous restriction. La limite documentée depuis 3.31 (« un résolveur public utilisé par le serveur doit être déclaré ») reposait sur une hypothèse que je n'avais pas vérifiée ; elle sera corrigée d'après la mesure.
+- Elle mesure aussi si la résolution des noms externes par le DNS intégré de Docker fonctionne sous restriction. Résultat : **elle fonctionne** (voir 3.33.1).
 
 ### Relecture indépendante du diff
 - **Grave, corrigé avant publication** : ma première version exécutait en root le script d'épinglage du dépôt **cloné**, avant le contrôle de signature. Quiconque contrôle la source git aurait obtenu une exécution de code sans décision humaine.

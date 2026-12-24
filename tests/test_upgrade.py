@@ -180,3 +180,75 @@ def test_restauration_seules_les_erreurs_de_roles_sont_tolerees():
     ko = ok + "\npsql:<stdin>:90: ERROR:  duplicate key value violates unique constraint \"core_audit_pkey\""
     assert upgrade.erreurs_restauration(ok) == []
     assert len(upgrade.erreurs_restauration(ko)) == 1
+
+
+def test_images_par_empreinte_point_de_restauration_et_retour(tmp_path):
+    """Images épinglées (images.lock) : Compose ne rend pas d'étiquette. Avant 3.33, le nom devenait « repo: » et
+    le retour arrière échouait (« pgvector/pgvector: » invalide) — vu en recette tout-en-un réelle."""
+    vues = []
+    emp = "pgvector/pgvector@sha256:" + "e" * 64
+
+    class Ops(upgrade.Ops):
+        def sh(self, *cmd, check=True):
+            vues.append(cmd)
+            if cmd[:3] == ("docker", "image", "inspect") and "RepoDigests" in cmd[4]:
+                return json.dumps([emp])
+            return ""
+
+        def dc(self, *args, check=True):
+            return json.dumps([{"Repository": "pgvector/pgvector", "Tag": "", "ID": "sha256:abc"},
+                               {"Repository": "traefik", "Tag": "v3.3", "ID": "sha256:def"},
+                               {"Repository": "<none>", "Tag": "<none>", "ID": "sha256:0"}])
+
+    ops = Ops(tmp_path)
+    assert ops.images() == {emp: "sha256:abc", "traefik:v3.3": "sha256:def"}
+    vues.clear()
+    ops.tag("sovra-retour/pgvector_pgvector:p1", emp)          # retour : vérifie la présence, n'étiquette pas
+    ops.tag("sovra-retour/traefik:p1", "traefik:v3.3")
+    assert vues == [("docker", "image", "inspect", "--format", "{{.Id}}", emp),
+                    ("docker", "tag", "sovra-retour/traefik:p1", "traefik:v3.3")]
+
+
+
+def test_nom_d_epinglage_valide_pour_toutes_les_references(tmp_path):
+    """Point de restauration : chaque image reçoit une étiquette sovra-retour/<dépôt>:<point> VALIDE, que sa
+    référence soit une empreinte (images.lock), une étiquette, ou un registre avec port."""
+    import re
+    poses = []
+
+    class O(FakeOps):
+        def images(self):
+            return {"pgvector/pgvector@sha256:" + "e" * 64: "i1", "registre:5000/equipe/app:v1": "i2",
+                    "traefik:v3.3": "i3"}
+
+        def tag(self, src, dst):
+            poses.append(dst)
+
+    h = tree(tmp_path / "home", "1.0.0")
+    upgrade.Upgrader(home=h, points=tmp_path / "pts", ops=O(h, {"1.0.0"}), log=lambda *_: None) \
+        .create_point("1.0.0", "1.0.1")
+    assert sorted(p.rsplit(":", 1)[0] for p in poses) == [
+        "sovra-retour/pgvector_pgvector", "sovra-retour/registre_5000_equipe_app", "sovra-retour/traefik"]
+    assert all(re.fullmatch(r"sovra-retour/[a-z0-9._-]+:[a-z0-9._-]+", p) for p in poses), poses
+
+
+def test_retour_point_ancien_et_reference_absente(tmp_path):
+    """Point créé avant 3.33 (nom « repo: » sans étiquette) : ignoré, pas d'arrêt à mi-chemin ; référence par
+    empreinte absente en local : signalée, le retour continue (Compose la tirera)."""
+    journal, poses = [], []
+
+    class O(FakeOps):
+        def tag(self, src, dst):
+            poses.append(dst)
+            return False if "@sha256:" in dst else True
+
+    h = tree(tmp_path / "home", "1.0.0")
+    u = upgrade.Upgrader(home=h, points=tmp_path / "pts", ops=O(h, {"1.0.0"}), log=journal.append)
+    d = u.create_point("1.0.0", "1.0.1")
+    meta = json.loads((d / "meta.json").read_text())
+    meta["images"] = {"pgvector/pgvector:": "sovra-retour/p:1", "traefik@sha256:" + "a" * 64: "sovra-retour/t:1",
+                      "valkey:8": "sovra-retour/v:1"}
+    (d / "meta.json").write_text(json.dumps(meta))
+    u.rollback(meta["id"])
+    assert "pgvector/pgvector:" not in poses and "valkey:8" in poses
+    assert any("antérieur à 3.33" in x for x in journal) and any("absente en local" in x for x in journal)

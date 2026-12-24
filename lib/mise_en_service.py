@@ -318,7 +318,12 @@ WantedBy=timers.target
             self.humain.append("Sorties réseau : règles non posées (" + (dern.strip(" ✘") or "échec") +
                                ") — les conteneurs peuvent joindre Internet.")
             return "ko", dern.strip(" ✘") or "échec"
-        return "ok", dern.strip(" ✔") or "sorties restreintes"
+        lignes = out.strip().splitlines()
+        for ligne in lignes:   # avertissement (sortie d'erreur, mêlée ici) : action humaine, pas bilan de l'étape
+            if "DNS du serveur public" in ligne:
+                self.humain.append("Sorties réseau : " + ligne.strip(" !") + ".")
+        bilan = next((x for x in reversed(lignes) if "Sorties restreintes" in x), dern)
+        return "ok", bilan.strip(" ✔") or "sorties restreintes"
 
     def recette(self):
         def jouer():

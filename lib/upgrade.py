@@ -109,13 +109,32 @@ class Ops:
             except ValueError:
                 continue
             for d in rows if isinstance(rows, list) else [rows]:
-                name = f"{d.get('Repository')}:{d.get('Tag')}"
-                if d.get("ID") and "<none>" not in name:
-                    out[name] = d["ID"]
+                repo, etiquette, iid = d.get("Repository") or "", d.get("Tag") or "", d.get("ID")
+                if not iid or not repo or repo == "<none>":
+                    continue
+                if etiquette and etiquette != "<none>":
+                    out[f"{repo}:{etiquette}"] = iid
+                    continue
+                # image référencée par EMPREINTE (images.lock) : Compose ne rend pas d'étiquette ; la référence
+                # exacte est l'empreinte de dépôt de l'image (repo@sha256:…), qui la désigne sans ambiguïté
+                try:
+                    empreintes = json.loads(self.sh("docker", "image", "inspect", "--format", "{{json .RepoDigests}}",
+                                                    iid, check=False) or "[]") or []
+                except ValueError:
+                    empreintes = []
+                ref = next((e for e in empreintes if e.split("@")[0] == repo), None)
+                if ref:
+                    out[ref] = iid
         return out
 
     def tag(self, src, dst):
+        if "@sha256:" in dst:
+            # une référence par empreinte ne s'étiquette pas : elle désigne déjà l'image exacte, gardée en local par
+            # l'étiquette sovra-retour/… du point de restauration ; on vérifie seulement qu'elle est bien présente
+            # absente (supprimée à la main) : on ne s'arrête pas à mi-chemin, Compose la tirera si le site est connecté
+            return bool(self.sh("docker", "image", "inspect", "--format", "{{.Id}}", dst, check=False).strip())
         self.sh("docker", "tag", src, dst)
+        return True
 
     def dump_db(self, dest):
         with open(dest, "wb") as f:
@@ -323,7 +342,8 @@ class Upgrader:
         imgs = self.ops.images()
         pinned = {}
         for name, iid in imgs.items():  # épinglées : un « docker image prune » ne les supprimera pas
-            repo = name.rsplit(":", 1)[0].replace("/", "_")
+            base = name.split("@", 1)[0]          # repo@sha256:… ou repo:étiquette (registre:port/… compris)
+            repo = (base.rsplit(":", 1)[0] if ":" in base.rsplit("/", 1)[-1] else base).replace("/", "_").replace(":", "_")
             pin = f"sovra-retour/{repo}:{pid.lower()[:120]}"
             self.ops.tag(iid, pin)
             pinned[name] = pin
@@ -438,7 +458,13 @@ class Upgrader:
         with tarfile.open(d / "config.tgz") as t:
             extract(t, self.home)
         for name, pin in meta["images"].items():  # images exactes d'avant la mise à jour
-            self.ops.tag(pin, name)
+            if name.rsplit("/", 1)[-1].endswith(":"):
+                # point créé avant 3.33 sur une image épinglée par empreinte : nom sans étiquette, inutilisable.
+                # Le images.lock restauré désigne l'image par empreinte, gardée en local par l'étiquette du point.
+                self.log(f"  · {name} (point antérieur à 3.33) : image désignée par l'empreinte du verrou restauré")
+                continue
+            if self.ops.tag(pin, name) is False:
+                self.log(f"  ! {name} absente en local : elle sera tirée du registre au redéploiement")
         if with_data:
             if not (d / "postgres.sql.gz").exists():
                 raise SystemExit("Ce point ne contient pas de sauvegarde de la base")

@@ -9,6 +9,8 @@ SOVRA_HOME="${SOVRA_HOME:-$(dirname "$(dirname "$SELF")")}"
 export SOVRA_HOME
 # shellcheck source=../lib/common.sh
 source "$SOVRA_HOME/lib/common.sh"
+# shellcheck source=../lib/hors_ligne.sh
+source "$SOVRA_HOME/lib/hors_ligne.sh"
 SOVRA_VERSION="$(cat "$SOVRA_HOME/VERSION" 2>/dev/null || echo dev)"
 GEN="$SOVRA_HOME/generated"
 
@@ -736,7 +738,7 @@ cmd_bundle() {
   dc --profile '*' build --quiet
   mapfile -t imgs < <(all_images)
   info "${#imgs[@]} images → images.tar (peut prendre plusieurs minutes)…"
-  docker save -o "$tmp/images.tar" "${imgs[@]}"
+  hl_sauver "$tmp" "${imgs[@]}"    # étiquette + identifiant de chaque image (références par empreinte comprises)
   # même liste d'exclusions que les paquets publiés : ni secrets (connecteurs.secrets.env, clés, vault-init.json),
   # ni données (journal, sceaux), ni dépôt git ; le paquet est souvent transporté sur un support partagé
   tar --exclude-from="$SOVRA_HOME/deploy/exclusions-paquet.txt" -C "$SOVRA_HOME" -cf "$tmp/sovra-src.tar" .
@@ -747,7 +749,7 @@ cmd_bundle() {
       docker run --rm -v "sovra_$v:/v:ro" -v "$tmp:/out" "$(env_get IMG_NGINX)" tar -C /v -cf "/out/vol-$v.tar" .
     done
   fi
-  printf '%s\n' "${imgs[@]}" > "$tmp/IMAGES"; echo "$SOVRA_VERSION" > "$tmp/VERSION"
+  echo "$SOVRA_VERSION" > "$tmp/VERSION"
   ( cd "$tmp" && sha256sum ./*.tar IMAGES VERSION > SHA256SUMS )
   tar -C "$tmp" -cf "$out" .
   ok "Paquet prêt : $out ($(du -h "$out" | cut -f1)). Sur la cible : install.sh --offline-bundle $out"
@@ -759,7 +761,8 @@ cmd_load() {
   tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
   tar -C "$tmp" -xf "$b"
   ( cd "$tmp" && sha256sum -c --quiet SHA256SUMS ) || die "Intégrité du paquet compromise (SHA256)."
-  info "Chargement des images…"; docker load -i "$tmp/images.tar" >/dev/null
+  info "Chargement des images…"
+  hl_charger "$tmp" || die "Images du paquet non conformes (identifiants) : chargement refusé."
   for f in "$tmp"/vol-*.tar; do
     [[ -f "$f" ]] || continue
     local v; v="$(basename "$f" .tar)"; v="${v#vol-}"

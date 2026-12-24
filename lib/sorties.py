@@ -12,9 +12,9 @@ Docker réserve à l'administrateur, une chaîne SOVRA-SORTIES appliquée au tra
   - tout le reste : journalisé (« SOVRA-SORTIE-REFUSEE ») puis refusé.
 
 Le démon Docker (tirage d'images) et le serveur lui-même ne sont pas concernés : seuls les conteneurs le sont.
-Résolution DNS : les noms internes (services de la plateforme) sont servis par le démon ; les noms externes sont
-relayés vers les résolveurs du serveur DEPUIS le conteneur. Si ces résolveurs ont une adresse publique, déclarez-la
-dans platform.sorties.autorisees (port 53), sinon seuls les noms internes et ceux du DNS de la banque se résolvent.
+Résolution DNS : le DNS intégré de Docker sert les noms internes et relaie les noms externes DEPUIS le serveur (hors de
+ce filtre ; vérifié en recette réelle) ; une requête directe d'un conteneur vers un résolveur public est refusée. Le
+DNS reste un canal de sortie possible : le serveur doit utiliser le DNS interne de la banque (journalisé, filtré).
 L'adresse de métadonnées des clouds (169.254.169.254, et fd00:ec2::254 en IPv6) n'est PAS autorisée.
 IPv6 : si le réseau SOVRA a IPv6 activé, la même chaîne est posée par ip6tables (préfixes IPv6 internes à déclarer
 dans platform.sorties.internes) ; sans ip6tables ni chaîne DOCKER-USER IPv6, l'IPv4 est tout de même filtré mais la
@@ -91,6 +91,28 @@ def reseau(cidr, ou):
     if n.prefixlen == 0:
         raise SortiesError(f"{ou} : {cidr} ouvrirait tout Internet (refusé ; utilisez mode: ouvert, déconseillé)")
     return n
+
+
+def resolveurs_publics(fichiers=("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf")):
+    """Résolveurs DNS du serveur à adresse publique : le DNS intégré de Docker relaie vers eux depuis le serveur,
+    hors du filtre des conteneurs (canal de sortie résiduel)."""
+    for f in fichiers:
+        try:
+            lignes = Path(f).read_text().splitlines()
+        except OSError:
+            continue
+        out = []
+        for ligne in lignes:
+            m = ligne.split()
+            if len(m) >= 2 and m[0] == "nameserver":
+                try:
+                    a = ipaddress.ip_address(m[1].split("%")[0])
+                except ValueError:
+                    continue
+                if a.is_global:
+                    out.append(str(a))
+        return out
+    return []
 
 
 def de_famille(reseaux, famille, cle=None):
@@ -291,6 +313,10 @@ def main(argv):
                 return 0
             pont = appliquer(internes, autorisees)
             journal(f"règles de sortie appliquées sur {pont} ({len(autorisees)} destination(s) publique(s) déclarée(s))")
+            publics = resolveurs_publics()
+            if publics:   # sur la sortie d'erreur : la dernière ligne de la sortie standard reste le bilan
+                print(f"  ! DNS du serveur public ({', '.join(publics)}) : les conteneurs résolvent les noms externes "
+                      "par lui, canal de sortie résiduel — utilisez le DNS interne de la banque", file=sys.stderr)
             print(f"  ✔ Sorties restreintes sur {pont} : Internet refusé aux conteneurs, réseaux privés et "
                   f"{len(autorisees)} destination(s) déclarée(s) autorisés.")
         elif cmd == "suspendre":

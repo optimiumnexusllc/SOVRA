@@ -73,6 +73,15 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml
       - run: sudo bash deploy/ci/sorties_ipv6_reel.sh
 
+  hors-ligne:
+    name: Paquet hors ligne avec images épinglées (Docker réel, démarrage sans réseau)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - run: bash deploy/ci/hors_ligne_reel.sh
+
   aegis-presidio:
     name: Masquage des données personnelles (Presidio FR, garde-fou LiteLLM réel)
     runs-on: ubuntu-24.04

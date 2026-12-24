@@ -48,6 +48,9 @@ elif cmd == "marque appliquer":
     out = "  ✔ Marque « SOVRA » appliquée au serveur : 13 fichier(s) écrit(s)\n    · Plymouth absent : écran de démarrage non installé (paquet plymouth)"
 elif cmd == "sorties appliquer":
     out = "  ✔ Sorties restreintes sur br-0123456789ab : Internet refusé aux conteneurs"
+    if etat.get("dns_public"):   # avertissement sur la sortie d'erreur, après le bilan dans le flux mêlé
+        print("  ! DNS du serveur public (168.63.129.16) : les conteneurs résolvent les noms externes par lui, "
+              "canal de sortie résiduel — utilisez le DNS interne de la banque", file=sys.stderr)
 elif cmd.startswith("securite memoire"):
     out = "  Lecture de la mémoire par root : difficile : root ne lit plus la mémoire sans redémarrer"
 json.dump(etat, open(etat_f, "w"))
@@ -159,3 +162,13 @@ def test_recette_reessayee_apres_mise_en_route(site):
     site["etat"].write_text(json.dumps(e))
     r, e = lancer(site, "--etapes", "recette")
     assert r.returncode == 1 and "1 test(s) en échec" in r.stdout
+
+
+def test_dns_public_signale_en_action_humaine_sans_masquer_le_bilan(site):
+    e = json.loads(Path(site["env"]["FAUX_ETAT"]).read_text())
+    e["dns_public"] = True
+    Path(site["env"]["FAUX_ETAT"]).write_text(json.dumps(e))
+    lancer(site)
+    pv = (Path(site["env"]["SOVRA_HOME"]) / "generated/mise-en-service/pv-dernier.md").read_text()
+    assert "Sorties restreintes sur br-0123456789ab" in pv, pv
+    assert "DNS du serveur public (168.63.129.16)" in pv and "canal de sortie résiduel" in pv, pv
