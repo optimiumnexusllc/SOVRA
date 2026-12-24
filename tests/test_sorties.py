@@ -41,7 +41,7 @@ import os  # noqa: E402
 
 FAUX_IPT = r'''#!/usr/bin/env python3
 import json, os, sys
-f = os.environ["ETAT_IPT"]
+f = os.environ["ETAT_IPT"] + ("6" if "ip6" in os.path.basename(sys.argv[0]) else "")
 e = json.load(open(f))
 a = [x for x in sys.argv[1:] if x != "-w"]
 op, ch = a[0], (a[1] if len(a) > 1 else None)
@@ -72,17 +72,18 @@ print(json.dumps([{"Id": os.environ["ID_RESEAU"], "Options": {}, "EnableIPv6": o
 def pare_feu(tmp_path, monkeypatch):
     fb = tmp_path / "bin"
     fb.mkdir()
-    for nom, code in (("iptables", FAUX_IPT), ("docker", FAUX_DOCKER)):
+    for nom, code in (("iptables", FAUX_IPT), ("ip6tables", FAUX_IPT), ("docker", FAUX_DOCKER)):
         (fb / nom).write_text(code)
         (fb / nom).chmod(0o755)
     etat = tmp_path / "ipt.json"
     etat.write_text(json.dumps({"DOCKER-USER": ["-j RETURN"]}))
+    Path(str(etat) + "6").write_text(json.dumps({"DOCKER-USER": ["-j RETURN"]}))
     monkeypatch.setenv("PATH", f"{fb}:{os.environ['PATH']}")
     monkeypatch.setenv("ETAT_IPT", str(etat))
     monkeypatch.setenv("ID_RESEAU", "aaaaaaaaaaaa1111")
     monkeypatch.setattr(sorties, "VERROU", tmp_path / "verrou")
     monkeypatch.setattr(sorties, "SUSPENSION", tmp_path / "suspendues")
-    return lambda: json.loads(etat.read_text())
+    return lambda famille=4: json.loads(Path(str(etat) + ("6" if famille == 6 else "")).read_text())
 
 
 def test_pose_puis_bascule_sans_instant_ouvert(pare_feu):
@@ -115,10 +116,59 @@ def test_chaine_sans_refus_final_signalee(pare_feu):
     assert sorties.etat()[0] is False
 
 
-def test_ipv6_refuse_d_annoncer_une_protection(pare_feu, monkeypatch):
+def test_ipv6_filtre_comme_ipv4(pare_feu, monkeypatch):
     monkeypatch.setenv("IPV6", "1")
-    with pytest.raises(sorties.SortiesError, match="IPv6"):
+    internes = sorties.INTERNES + ["fd00:77::/48"]               # préfixe IPv6 interne déclaré par la banque
+    assert "IPv4 et IPv6" in sorties.appliquer(internes, [{"cidr": "2001:db8::10", "ports": [443], "motif": "m"}])
+    e4, e6 = pare_feu(4), pare_feu(6)
+    assert e6["DOCKER-USER"][0] == "-i br-aaaaaaaaaaaa -j SOVRA-SORTIES-A"
+    c6 = e6["SOVRA-SORTIES-A"]
+    assert c6[-1] == "-j REJECT --reject-with icmp6-port-unreachable" and "-d fd00:77::/48 -j RETURN" in c6
+    assert any("2001:db8::10/128" in x for x in c6) and not any("2001:db8" in x for x in e4["SOVRA-SORTIES-A"])
+    assert not any("10.0.0.0/8" in x for x in c6) and not any("fd00:77" in x for x in e4["SOVRA-SORTIES-A"])
+    assert sorties.etat()[0] is True
+
+
+def test_ipv6_sans_regles_jamais_annonce_en_place(pare_feu, monkeypatch):
+    sorties.appliquer(sorties.INTERNES, [])             # posé quand le réseau était IPv4 seul
+    monkeypatch.setenv("IPV6", "1")                     # réseau recréé avec IPv6
+    actif, _, detail = sorties.etat()
+    assert actif is False and "ip6tables" in detail
+
+
+def test_ipv6_sans_ip6tables_ipv4_filtre_mais_echec_franc(pare_feu, monkeypatch):
+    monkeypatch.setenv("IPV6", "1")
+    open(os.environ["ETAT_IPT"] + "6", "w").write(json.dumps({}))      # pas de DOCKER-USER IPv6
+    with pytest.raises(sorties.SortiesError, match="IPv6 NON filtrées"):
         sorties.appliquer(sorties.INTERNES, [])
+    assert any("SOVRA" in r for r in pare_feu(4)["DOCKER-USER"])       # l'IPv4 n'est pas laissé ouvert pour autant
+    actif, _, detail = sorties.etat()
+    assert actif is False and "ip6tables" in detail                     # mais jamais annoncé « en place »
+
+
+def test_ip6tables_absent_message_clair(pare_feu, monkeypatch, tmp_path):
+    monkeypatch.setenv("IPV6", "1")
+    sorties.appliquer(sorties.INTERNES, [])                              # posé dans les deux familles
+    (Path(os.environ["PATH"].split(":")[0]) / "ip6tables").unlink()       # puis ip6tables retiré du serveur
+    actif, _, detail = sorties.etat()                                    # pas de trace d'erreur
+    assert actif is False and "ip6tables" in detail
+
+
+def test_chaine_coupee_apres_le_refus_des_metadonnees_signalee(pare_feu):
+    sorties.appliquer(sorties.INTERNES, [])
+    e = pare_feu()
+    c = e["SOVRA-SORTIES-A"]
+    e["SOVRA-SORTIES-A"] = c[:next(i for i, r in enumerate(c) if "169.254" in r) + 1]   # coupée : refus ciblé en dernier
+    open(os.environ["ETAT_IPT"], "w").write(json.dumps(e))
+    assert sorties.etat()[0] is False
+
+
+def test_metadonnees_refusees_avant_les_reseaux_internes():
+    for f, meta, interne in ((4, "169.254.169.254/32", "10.0.0.0/8"), (4, "100.100.100.200/32", "100.64.0.0/10"),
+                             (6, "fd00:ec2::254/128", "fc00::/7")):
+        t = [" ".join(x) for x in sorties.regles("br-x", sorties.INTERNES + ["fc00::/7"], [], f)]
+        assert t.index(next(x for x in t if meta in x)) < t.index(f"-d {interne} -j RETURN")
+        assert "REJECT" in next(x for x in t if meta in x)
 
 
 def test_suspension_respectee_par_la_minuterie(pare_feu, tmp_path):

@@ -12,6 +12,9 @@ services:
     image: ${IMG_SOVRA_CORE}
     build:
       context: ./images/sovra-core
+      args:
+        NODE_IMAGE: ${IMG_NODE_BASE}
+        PYTHON_IMAGE: ${IMG_PYTHON_BASE}
     depends_on:
       bastion-postgres: { condition: service_healthy }
     environment:

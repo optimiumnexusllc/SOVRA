@@ -11,7 +11,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 [![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.31.0-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.32.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
@@ -25,7 +25,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 <div align="center">
 
-| 9 couches activables | 1 commande | 0 donnée sortante | 4 yeux | ≈ 580 tests |
+| 9 couches activables | 1 commande | 0 donnée sortante | 4 yeux | ≈ 590 tests |
 |:---:|:---:|:---:|:---:|:---:|
 | du socle sécurisé à la console | installer · mettre à jour · mettre en service | modèles, index, secrets et journaux sur site | pour toute action engageante | et une recette tout-en-un réelle à chaque modification |
 
@@ -228,7 +228,7 @@ sudo sovra marque appliquer        # serveur aux couleurs de la banque (restaure
 
 ## Sécurité
 
-TLS de bout en bout, politique de sécurité du contenu stricte (aucune image ni script externe, même dans une réponse du modèle), SSO Keycloak (fédération Active Directory, jetons limités à la console), coffre OpenBao (parts de descellement chiffrées pour chaque dépositaire, HSM PKCS#11 en option), masquage des données personnelles avant tout envoi au modèle, connecteurs en lecture seule, **Internet refusé aux conteneurs** (réseaux de la banque seulement, Docker Compose comme Kubernetes), **paquets signés** et vérifiés avec la clé épinglée du serveur, chiffrement par filiale, durcissement de la mémoire du serveur. Ce qui est vérifié automatiquement et ce qui reste à recetter chez la banque : [docs/securite.md](docs/securite.md). Signaler une vulnérabilité : [SECURITY.md](SECURITY.md).
+TLS de bout en bout, politique de sécurité du contenu stricte (aucune image ni script externe, même dans une réponse du modèle), SSO Keycloak (fédération Active Directory, jetons limités à la console), coffre OpenBao (parts de descellement chiffrées pour chaque dépositaire, HSM PKCS#11 en option), masquage des données personnelles avant tout envoi au modèle, connecteurs en lecture seule, **Internet refusé aux conteneurs** en IPv4 comme en IPv6 (réseaux de la banque seulement, métadonnées des clouds toujours refusées, Docker Compose comme Kubernetes), **paquets signés** et vérifiés avec la clé épinglée du serveur, chiffrement par filiale, durcissement de la mémoire du serveur. Ce qui est vérifié automatiquement et ce qui reste à recetter chez la banque : [docs/securite.md](docs/securite.md). Signaler une vulnérabilité : [SECURITY.md](SECURITY.md).
 
 ## Qualité
 
@@ -236,13 +236,13 @@ Chaque modification passe par GitHub Actions :
 
 | Contrôle | Contenu |
 |---|---|
-| **Intégration continue** | Contrôles statiques, plus de 580 tests automatisés, rendu des configurations CPU / GPU, validation Docker Compose et Kubernetes (schémas officiels), image SOVRA Core, laboratoire réseau du noyau pour la fédération entre pays |
+| **Intégration continue** | Contrôles statiques, près de 590 tests automatisés, rendu des configurations CPU / GPU, validation Docker Compose et Kubernetes (schémas officiels), image SOVRA Core, laboratoire réseau du noyau pour la fédération entre pays, preuve réelle du filtrage IPv6 des sorties |
 | **Démarrage à la marque** | Menu GRUB réel dans une machine virtuelle et écran Plymouth réel, contrôlés sur la capture (couleur de la marque à l’écran), puis retour à l'état d'origine |
 | **Recette Kubernetes** | Cluster kind réel : cœur de la plateforme appliqué sans avertissement Pod Security « restricted », pod privilégié refusé, Internet injoignable depuis un pod, isolation entre espaces de noms, images déployées par empreinte |
 | **Accessibilité** | Console contrôlée sur l'image construite : axe-core (WCAG 2.2 AA) sur les 15 pages dans les deux thèmes, palette, dialogues, tiroir, réponse de l'assistant ; parcours clavier (lien d'évitement, focus au changement de page, focus piégé et rendu). Bloquant |
 | **Dépendances** | Installation stricte par empreintes, vulnérabilités connues (pip-audit, npm audit) à chaque modification |
 | **Recette tout-en-un** | Sur une machine Ubuntu vierge : installation par l'amorçage vérifié, mise en service et procès-verbal, marque partout, captures, **mise à jour réelle** depuis git, contrôle d'intégrité du journal d'audit, **retour arrière réel**, **sauvegarde puis restauration réelles** (la donnée postérieure disparaît, le journal reste intègre), **Internet refusé aux conteneurs** (prouvé depuis SOVRA Core, flux internes intacts, suspension puis reprise) |
-| **Publication** | Seulement si CI, recette tout-en-un et recette Kubernetes sont vertes sur le même commit ; paquet, empreintes SHA-256 **signées par l'éditeur** (Ed25519), attestation de provenance, image GHCR construite sur des images de base figées par empreinte ; actions GitHub épinglées par SHA |
+| **Publication** | Seulement si CI, recette tout-en-un et recette Kubernetes sont vertes sur le même commit ; paquet, empreintes SHA-256 **signées par l'éditeur** (Ed25519), attestation de provenance, paquet et image GHCR sur les mêmes images de base, figées par empreinte une seule fois ; actions GitHub à jour, épinglées par SHA, sans jeton conservé sur disque |
 
 Chaque version du [journal des versions](CHANGELOG.md) indique ce qui a été testé et ce qui reste à vérifier chez la banque.
 

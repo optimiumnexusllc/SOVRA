@@ -81,10 +81,15 @@ python3 lib/signature.py generer ~/cle-sovra      # sur un poste de confiance, j
 
 Une mise à jour depuis git (`--source git`) reconstruit le paquet sur place, sans signature de l'éditeur : sur un serveur à clé épinglée, elle n'est acceptée que sur décision explicite de l'opérateur (`sudo sovra mise-a-jour --source git --accepter-non-signe`), jamais par une mise à jour programmée. L'exception est journalisée, et un code non signé ne peut ni changer ni retirer la clé épinglée.
 
+**Levé en 3.32** :
+
+- Sorties réseau en **IPv6** : si le réseau SOVRA a IPv6 activé, la même chaîne est posée par ip6tables. Aucun préfixe IPv6 n'est autorisé par défaut (la banque déclare les siens : `fc00::/7` entier pourrait contenir son préfixe NAT64) et les métadonnées des clouds (`169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`) sont refusées avant toute autorisation. Si ip6tables ou sa chaîne DOCKER-USER manque, l'IPv4 est tout de même filtré, mais la commande échoue et `sovra sorties etat` ne déclare jamais la protection en place. Preuve réelle en CI (noyau, Docker, ip6tables).
+- **Images de base construites sur le serveur** (SOVRA Core : Node et Python ; AUGUR MLflow : Python) : déclarées dans `versions.env` et donc épinglées par empreinte dans `images.lock`, comme AUGUR Lab et Presidio l'étaient déjà (la limite annoncée en 3.31 pour ces deux images était inexacte : un paquet publié les épinglait).
+- **Actions GitHub** à jour (dernières versions majeures, relues avant intégration) ; le jeton du dépôt n'est plus conservé sur disque après la récupération du code (`persist-credentials: false`).
+
 **Limites restantes** :
 
-- Les sorties réseau filtrées sont celles d'IPv4 ; si Docker a IPv6 activé sur le réseau SOVRA, filtrez aussi au pare-feu de la banque.
-- Les images de base d'AUGUR Lab et de l'analyseur Presidio restent prises par étiquette (images optionnelles, construites sur le serveur).
+- Une installation depuis git (sans paquet publié, donc sans `images.lock`) prend les images publiques par étiquette ; un paquet publié les épingle toutes par empreinte, y compris les images de base des images construites sur le serveur.
 - Un résolveur DNS public utilisé par le serveur doit être déclaré dans `platform.sorties.autorisees`, sinon les conteneurs ne résolvent plus les noms externes ; c'est voulu (le DNS est un canal de sortie).
 - La signature des paquets n'est active qu'une fois la clé de publication créée par l'éditeur. La première version qui livre la clé est acceptée sur confiance initiale : comparez son empreinte (`python3 lib/signature.py empreinte`) avec celle communiquée hors ligne.
 - Les étiquettes git ne sont pas signées : la mise à jour depuis git reste une exception, consentie explicitement par l'opérateur.

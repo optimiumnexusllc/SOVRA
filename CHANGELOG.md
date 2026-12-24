@@ -2,6 +2,54 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.32.0 — Sorties IPv6 filtrées, images de base toutes épinglées, Actions GitHub à jour
+
+Suite de la 3.31 : les limites restantes qui relevaient de SOVRA sont levées. Le diff a été relu par deux relecteurs indépendants (sécurité, correction). Ils n'ont trouvé aucun défaut grave ; leurs six remarques sont corrigées avant publication.
+
+### Sorties réseau des conteneurs en IPv6
+- Si le réseau SOVRA a IPv6 activé, la même chaîne est posée par **ip6tables**, avec la même bascule atomique et le même contrôle du pont actuel. Avant, la commande refusait simplement d'annoncer une protection.
+- **Métadonnées des clouds** refusées **avant** toute autorisation, même si l'opérateur déclare un réseau interne qui les contient : 169.254.169.254, 100.100.100.200 (Alibaba, dans 100.64.0.0/10 autorisé par défaut) et fd00:ec2::254 (AWS IPv6).
+- **Aucun préfixe IPv6 autorisé par défaut**. `fc00::/7` entier pourrait contenir le préfixe NAT64 de la banque, et donc tout Internet IPv4 par traduction : la banque déclare ses préfixes dans `platform.sorties.internes`.
+- Si IPv6 est activé mais qu'ip6tables (ou sa chaîne DOCKER-USER) manque, l'IPv4 est tout de même filtré, puis la commande échoue franchement. `sovra sorties etat` ne déclare jamais la protection en place.
+- `etat` exige désormais un refus final **exact** : une chaîne coupée juste après le refus ciblé des métadonnées n'est plus comptée comme complète.
+- **Preuve réelle en CI** (nouveau travail `sorties-ipv6` : noyau, Docker et ip6tables réels). Une interface factice distingue « refusé » de « transmis » :
+  - destination publique refusée ;
+  - métadonnées refusées ;
+  - préfixe interne déclaré autorisé ;
+  - préfixe ULA non déclaré refusé ;
+  - réseau recréé : l'état ne ment pas, puis les règles sont reposées.
+
+### Images de base toutes épinglées
+- Correction d'une limite mal formulée en 3.31 : les images de base d'AUGUR Lab et de Presidio étaient **déjà** épinglées par empreinte dans un paquet publié (`images.lock`, vérifié dans le journal de publication 3.31.0).
+- Le vrai trou était ailleurs : les images **construites sur le serveur** (SOVRA Core : Node et Python ; AUGUR MLflow : Python) partaient d'étiquettes. Elles sont maintenant déclarées dans `versions.env` (`IMG_NODE_BASE`, `IMG_PYTHON_BASE`), donc épinglées par empreinte, et passées en arguments de construction par Docker Compose.
+- **Publication** : les empreintes sont résolues **une seule fois** (nouveau travail « verrou »). Le paquet et l'image GHCR utilisent exactement les mêmes images de base.
+
+### Chaîne d'approvisionnement
+- **Actions GitHub** montées à leur dernière version majeure, chaque SHA vérifié indépendamment contre son étiquette :
+  - checkout v7.0.1, setup-python v7.1.0, setup-node v7.2.0, upload-artifact v7.0.2, attest-build-provenance v4.2.2 ;
+  - build-push v7.4.0, setup-buildx v4.4.1, login v4.8.0.
+- **Relecture des ruptures** sur le code des actions, aux deux versions :
+  - aucun des paramètres supprimés n'est utilisé ici (`always-auth`, `config`, `config-inline`, `install`) ;
+  - les sorties utilisées (`digest`) existent toujours ;
+  - exigence d'un runner récent (Node 24), satisfaite par les runners hébergés par GitHub.
+- **`persist-credentials: false`** sur chaque récupération du code : le jeton du dépôt ne reste plus sur disque, aucun workflow ne poussant avec git.
+- **Publication** : la VERSION de `main` est lue par l'API, et un échec de lecture arrête la publication. Avant, un `git fetch` raté passait en silence et désactivait la garde contre les exécutions en retard.
+- **Dependabot** regroupe les mises à jour d'actions en une seule demande hebdomadaire. Les six demandes ouvertes sont couvertes par cette version.
+
+### Vérifié
+- Tests du filtre :
+  - IPv4 et IPv6 avec iptables, ip6tables et Docker simulés ;
+  - ip6tables absent ;
+  - chaîne tronquée ;
+  - IPv6 activé après une pose en IPv4 seul ;
+  - ordre des refus de métadonnées.
+- Lint, 421 tests de SOVRA Core, 167 d'outillage. Les recettes réelles (CI avec le nouveau travail IPv6, tout-en-un, Kubernetes) tournent sur ce commit avant toute publication.
+
+### Reste à faire
+- Clé de publication à créer par l'éditeur (voir `docs/securite.md`).
+- Étiquettes git non signées.
+- Installation depuis git sans paquet publié : images publiques prises par étiquette.
+
 ## 3.31.0 — Sept limites levées : sorties réseau, paquets signés, chaîne d'approvisionnement, reprises sûres
 
 Les sept limites laissées ouvertes par la revue 3.30 sont traitées. Le diff a été relu par deux relecteurs indépendants (sécurité, correction) avant publication. Ils ont trouvé **23 défauts dans mes propres changements**, dont 3 graves ; tous sont corrigés et testés, détaillés plus bas.

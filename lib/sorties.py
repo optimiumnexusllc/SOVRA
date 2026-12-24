@@ -15,7 +15,10 @@ Le démon Docker (tirage d'images) et le serveur lui-même ne sont pas concerné
 Résolution DNS : les noms internes (services de la plateforme) sont servis par le démon ; les noms externes sont
 relayés vers les résolveurs du serveur DEPUIS le conteneur. Si ces résolveurs ont une adresse publique, déclarez-la
 dans platform.sorties.autorisees (port 53), sinon seuls les noms internes et ceux du DNS de la banque se résolvent.
-L'adresse de métadonnées des clouds (169.254.169.254, identifiants de la machine) n'est PAS autorisée.
+L'adresse de métadonnées des clouds (169.254.169.254, et fd00:ec2::254 en IPv6) n'est PAS autorisée.
+IPv6 : si le réseau SOVRA a IPv6 activé, la même chaîne est posée par ip6tables (préfixes IPv6 internes à déclarer
+dans platform.sorties.internes) ; sans ip6tables ni chaîne DOCKER-USER IPv6, l'IPv4 est tout de même filtré mais la
+commande échoue et « etat » ne déclare jamais la protection en place.
 
   sovra sorties plan                  règles qui seraient posées (aucune modification)
   sovra sorties appliquer             pose ou repose les règles tout de suite (lève une suspension)
@@ -43,8 +46,15 @@ ROOT = Path(__file__).resolve().parent.parent
 RESEAU = "sovra_net"
 CHAINE = "SOVRA-SORTIES"          # préfixe : la chaîne en service est SOVRA-SORTIES-A ou SOVRA-SORTIES-B
 CHAINES = (CHAINE + "-A", CHAINE + "-B")
-# réseaux de la banque autorisés par défaut (169.254.0.0/16 exclu : métadonnées et identifiants des clouds)
+# réseaux de la banque autorisés par défaut (169.254.0.0/16 exclu : métadonnées et identifiants des clouds).
+# Aucun réseau IPv6 par défaut : fc00::/7 entier pourrait contenir le préfixe NAT64 de la banque (tout Internet
+# IPv4 par traduction) ; la banque déclare ses préfixes IPv6 internes dans platform.sorties.internes.
 INTERNES = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
+# toujours refusées, même dans un réseau interne déclaré : métadonnées des clouds (AWS, GCP, Azure : 169.254.169.254 ;
+# Alibaba : 100.100.100.200, dans 100.64.0.0/10 ; AWS IPv6 : fd00:ec2::254)
+METADONNEES = {4: ["169.254.169.254/32", "100.100.100.200/32"], 6: ["fd00:ec2::254/128"]}
+OUTIL = {4: "iptables", 6: "ip6tables"}
+REFUS = {4: "icmp-port-unreachable", 6: "icmp6-port-unreachable"}
 VERROU = Path("/run/sovra-sorties.lock")
 SUSPENSION = ROOT / "generated" / "sorties-suspendues"
 
@@ -80,17 +90,20 @@ def reseau(cidr, ou):
         raise SortiesError(f"{ou} : {cidr!r} n'est pas un réseau (CIDR)")
     if n.prefixlen == 0:
         raise SortiesError(f"{ou} : {cidr} ouvrirait tout Internet (refusé ; utilisez mode: ouvert, déconseillé)")
-    if n.version != 4:
-        raise SortiesError(f"{ou} : {cidr} — seules les adresses IPv4 sont filtrées par cette commande")
     return n
 
 
-def regles(pont, internes, autorisees):
-    """Règles de la chaîne, dans l'ordre (arguments d'« iptables -A SOVRA-SORTIES … »)."""
+def de_famille(reseaux, famille, cle=None):
+    return [x for x in reseaux if ipaddress.ip_network(str(x[cle] if cle else x), strict=False).version == famille]
+
+
+def regles(pont, internes, autorisees, famille=4):
+    """Règles de la chaîne pour une famille (4 : iptables, 6 : ip6tables), dans l'ordre (arguments de « -A »)."""
     r = [["-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN"],
          ["-o", pont, "-j", "RETURN"]]
-    r += [["-d", str(ipaddress.ip_network(c, strict=False)), "-j", "RETURN"] for c in internes]
-    for a in autorisees:
+    r += [["-d", m, "-j", "REJECT", "--reject-with", REFUS[famille]] for m in METADONNEES[famille]]
+    r += [["-d", str(ipaddress.ip_network(c, strict=False)), "-j", "RETURN"] for c in de_famille(internes, famille)]
+    for a in de_famille(autorisees, famille, "cidr"):
         net = str(ipaddress.ip_network(a["cidr"], strict=False))
         ports = [str(p) for p in a.get("ports") or []]
         if ports:
@@ -99,26 +112,28 @@ def regles(pont, internes, autorisees):
         else:
             r.append(["-d", net, "-j", "RETURN"])
     r.append(["-m", "limit", "--limit", "6/min", "-j", "LOG", "--log-prefix", "SOVRA-SORTIE-REFUSEE "])
-    r.append(["-j", "REJECT", "--reject-with", "icmp-port-unreachable"])
+    r.append(["-j", "REJECT", "--reject-with", REFUS[famille]])
     return r
 
 
-def ipt(*args, verifier=True):
-    r = subprocess.run(["iptables", "-w", *args], capture_output=True, text=True)
+def ipt(*args, verifier=True, famille=4):
+    try:
+        r = subprocess.run([OUTIL[famille], "-w", *args], capture_output=True, text=True)
+    except FileNotFoundError:
+        raise SortiesError(f"{OUTIL[famille]} introuvable sur le serveur")
     if verifier and r.returncode:
-        raise SortiesError(f"iptables {' '.join(args)} : {r.stderr.strip()}")
+        raise SortiesError(f"{OUTIL[famille]} {' '.join(args)} : {r.stderr.strip()}")
     return r
 
 
 def pont_du_reseau():
+    """(pont, familles filtrées) : IPv4 toujours, IPv6 aussi si le réseau l'a activé."""
     r = subprocess.run(["docker", "network", "inspect", RESEAU], capture_output=True, text=True)
     if r.returncode:
         raise SortiesError(f"réseau {RESEAU} introuvable : déployez d'abord la plateforme (sovra apply)")
     n = json.loads(r.stdout)[0]
-    if n.get("EnableIPv6"):  # seules les règles IPv4 sont posées : ne jamais annoncer une protection incomplète
-        raise SortiesError(f"IPv6 activé sur {RESEAU} : sorties IPv6 non filtrées par cette commande — désactivez "
-                           "IPv6 sur ce réseau ou filtrez-le au pare-feu de la banque")
-    return (n.get("Options") or {}).get("com.docker.network.bridge.name") or "br-" + n["Id"][:12]
+    pont = (n.get("Options") or {}).get("com.docker.network.bridge.name") or "br-" + n["Id"][:12]
+    return pont, ((4, 6) if n.get("EnableIPv6") else (4,))
 
 
 class verrou:
@@ -134,82 +149,107 @@ class verrou:
         self.f.close()
 
 
-def _sauts():
+def _sauts(famille=4):
     """Sauts vers nos chaînes dans DOCKER-USER : [(arguments de -D, chaîne visée, interface)]."""
     out = []
-    for ligne in ipt("-S", "DOCKER-USER").stdout.splitlines():
+    for ligne in ipt("-S", "DOCKER-USER", famille=famille).stdout.splitlines():
         m = ligne.split()
         if ligne.startswith("-A DOCKER-USER") and "-j" in m and m[m.index("-j") + 1].startswith(CHAINE):
             out.append((m[2:], m[m.index("-j") + 1], m[m.index("-i") + 1] if "-i" in m else None))
     return out
 
 
-def _existe(chaine):
-    return ipt("-S", chaine, verifier=False).returncode == 0
+def _existe(chaine, famille=4):
+    return ipt("-S", chaine, verifier=False, famille=famille).returncode == 0
+
+
+def _docker_user(famille):
+    return shutil.which(OUTIL[famille]) and ipt("-S", "DOCKER-USER", verifier=False, famille=famille).returncode == 0
+
+
+def _poser(pont, internes, autorisees, f):
+    actives = {c for _, c, _ in _sauts(f)}
+    neuve = CHAINES[1] if CHAINES[0] in actives else CHAINES[0]
+    # 1. chaîne neuve complète (REJECT final compris) AVANT toute bascule
+    ipt("-F" if _existe(neuve, f) else "-N", neuve, famille=f)
+    for regle in regles(pont, internes, autorisees, f):
+        ipt("-A", neuve, *regle, famille=f)
+    # 2. bascule : le nouveau saut d'abord, puis retrait des anciens (aucun instant sans filtrage)
+    ipt("-I", "DOCKER-USER", "1", "-i", pont, "-j", neuve, famille=f)
+    for args, cible, iface in _sauts(f):
+        if not (cible == neuve and iface == pont):
+            ipt("-D", "DOCKER-USER", *args, famille=f)
+    # 3. ménage : ancienne chaîne et chaîne héritée de 3.31-dev
+    for c in (*CHAINES, CHAINE):
+        if c != neuve and _existe(c, f) and not any(x == c for _, x, _ in _sauts(f)):
+            ipt("-F", c, famille=f)
+            ipt("-X", c, famille=f)
 
 
 def appliquer(internes, autorisees):
-    if not shutil.which("iptables"):
-        raise SortiesError("iptables introuvable sur le serveur")
-    if ipt("-S", "DOCKER-USER", verifier=False).returncode:
-        raise SortiesError("chaîne DOCKER-USER absente : Docker gère-t-il le pare-feu (« iptables »: false) ?")
-    pont = pont_du_reseau()
+    pont, familles = pont_du_reseau()
+    if not _docker_user(4):
+        raise SortiesError("iptables ou sa chaîne DOCKER-USER absent : Docker gère-t-il le pare-feu (« iptables »: false) ?")
+    v6 = 6 in familles and _docker_user(6)
     with verrou():
-        actives = {c for _, c, _ in _sauts()}
-        neuve = CHAINES[1] if CHAINES[0] in actives else CHAINES[0]
-        # 1. chaîne neuve complète (REJECT final compris) AVANT toute bascule
-        if _existe(neuve):
-            ipt("-F", neuve)
-        else:
-            ipt("-N", neuve)
-        for regle in regles(pont, internes, autorisees):
-            ipt("-A", neuve, *regle)
-        # 2. bascule : le nouveau saut d'abord, puis retrait des anciens (aucun instant sans filtrage)
-        ipt("-I", "DOCKER-USER", "1", "-i", pont, "-j", neuve)
-        for args, cible, iface in _sauts():
-            if not (cible == neuve and iface == pont):
-                ipt("-D", "DOCKER-USER", *args)
-        # 3. ménage : ancienne chaîne et chaîne héritée de 3.31-dev
-        for c in (*CHAINES, CHAINE):
-            if c != neuve and _existe(c) and not any(x == c for _, x, _ in _sauts()):
-                ipt("-F", c)
-                ipt("-X", c)
+        _poser(pont, internes, autorisees, 4)      # l'IPv4 est filtré dans tous les cas
+        if v6:
+            _poser(pont, internes, autorisees, 6)
     SUSPENSION.unlink(missing_ok=True)
-    return pont
+    if 6 in familles and not v6:   # protection incomplète : échec franc (etat ne la déclare jamais en place)
+        raise SortiesError(f"IPv4 filtré sur {pont}, mais IPv6 est activé sur le réseau SOVRA et ip6tables ou sa chaîne "
+                           "DOCKER-USER manque : sorties IPv6 NON filtrées — activez « ip6tables »: true dans "
+                           "/etc/docker/daemon.json (Docker ≥ 27) ou désactivez IPv6 sur ce réseau")
+    return pont + (" (IPv4 et IPv6)" if v6 else "")
 
 
 def retirer():
     n = 0
-    if ipt("-S", "DOCKER-USER", verifier=False).returncode:
-        return 0
     with verrou():
-        for args, _, _ in _sauts():
-            ipt("-D", "DOCKER-USER", *args)
-            n += 1
+        for f in (4, 6):
+            if not _docker_user(f):
+                continue
+            for args, _, _ in _sauts(f):
+                ipt("-D", "DOCKER-USER", *args, famille=f)
+                n += 1
     return n
 
 
+def _etat_famille(pont, f):
+    if not _docker_user(f):
+        return False, 0, f"{OUTIL[f]} absent ou DOCKER-USER illisible (root requis ou Docker sans pare-feu)"
+    sauts = [(c, i) for _, c, i in _sauts(f)]
+    bons = [c for c, i in sauts if i == pont]
+    if not bons:
+        return False, 0, (f"{OUTIL[f]} : règles posées sur un ancien pont (réseau recréé) : "
+                          + ", ".join(i or "?" for _, i in sauts) if sauts else f"{OUTIL[f]} : aucune règle")
+    lignes = ipt("-S", bons[0], famille=f).stdout.strip().splitlines()
+    # refus FINAL exact (pas un refus ciblé comme celui des métadonnées, qui précède les autorisations)
+    if not lignes or lignes[-1].strip() != f"-A {bons[0]} -j REJECT --reject-with {REFUS[f]}":
+        return False, 0, f"{OUTIL[f]} : chaîne {bons[0]} incomplète (pas de refus final)"
+    refuses = 0
+    for ligne in ipt("-L", bons[0], "-v", "-n", "-x", famille=f).stdout.splitlines():
+        if " REJECT " in f" {ligne} " and "fd00:ec2" not in ligne and "169.254" not in ligne:
+            refuses = int(ligne.split()[0])
+    return True, refuses, bons[0]
+
+
 def etat():
-    """Vrai seulement si un saut vise le pont ACTUEL et que sa chaîne se termine par le refus."""
+    """Vrai seulement si, pour CHAQUE famille active, un saut vise le pont ACTUEL et sa chaîne finit par le refus."""
     if ipt("-S", "DOCKER-USER", verifier=False).returncode:
         return False, 0, "DOCKER-USER illisible (root requis ou Docker sans pare-feu)"
     try:
-        pont = pont_du_reseau()
+        pont, familles = pont_du_reseau()
     except SortiesError as e:
         return False, 0, str(e)
-    sauts = [(c, i) for _, c, i in _sauts()]
-    bons = [c for c, i in sauts if i == pont]
-    if not bons:
-        return False, 0, ("règles posées sur un ancien pont (réseau recréé) : " + ", ".join(i or "?" for _, i in sauts)
-                          if sauts else "aucune règle")
-    lignes = ipt("-S", bons[0]).stdout.strip().splitlines()
-    if not lignes or "-j REJECT" not in lignes[-1]:
-        return False, 0, f"chaîne {bons[0]} incomplète (pas de refus final)"
-    refuses = 0
-    for ligne in ipt("-L", bons[0], "-v", "-n", "-x").stdout.splitlines():
-        if " REJECT " in f" {ligne} ":
-            refuses = int(ligne.split()[0])
-    return True, refuses, f"pont {pont}, chaîne {bons[0]}"
+    total, chaines = 0, []
+    for f in familles:
+        ok, refuses, detail = _etat_famille(pont, f)
+        if not ok:
+            return False, 0, detail
+        total += refuses
+        chaines.append(detail + (" (IPv6)" if f == 6 else ""))
+    return True, total, f"pont {pont}, chaîne {', '.join(chaines)}"
 
 
 def suspendu():
@@ -233,8 +273,10 @@ def main(argv):
             if mode == "ouvert":
                 print("  ! Aucun filtrage : les conteneurs joignent Internet (déconseillé, contraire à la souveraineté).")
                 return 0
-            for regle in regles("<pont sovra_net>", internes, autorisees):
-                print("  iptables -A " + CHAINE + " " + " ".join(regle))
+            for f in (4, 6):
+                for regle in regles("<pont sovra_net>", internes, autorisees, f):
+                    print(f"  {OUTIL[f]} -A {CHAINE} " + " ".join(regle))
+            print("  (règles ip6tables posées seulement si IPv6 est activé sur le réseau SOVRA)")
             for a in autorisees:
                 print(f"  · autorisé : {a['cidr']} {a.get('ports') or 'tous ports'} — {a['motif']}")
         elif cmd == "appliquer":

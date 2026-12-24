@@ -31,8 +31,8 @@ jobs:
       tag: ${{ steps.d.outputs.tag }}
       publier: ${{ steps.d.outputs.publier }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with: { ref: "${{ inputs.tag || github.sha }}" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { ref: "${{ inputs.tag || github.sha }}", persist-credentials: false }
       - id: d
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -43,7 +43,10 @@ jobs:
           OBSOLETE=""
           if [ "${{ github.event_name }}" = push ] && [ "${{ github.ref_type }}" = branch ]; then
             # exécution en retard (file d'attente) : main porte déjà une autre version → on ne publie pas celle-ci
-            git fetch -q --depth 1 origin main && [ "$(git show FETCH_HEAD:VERSION)" != "$(cat VERSION)" ] && OBSOLETE=1
+            # VERSION de main lue par l'API (jeton du dépôt) ; un échec de lecture arrête la publication
+            V_MAIN="$(gh api "repos/${{ github.repository }}/contents/VERSION?ref=main" --jq .content | base64 -d | tr -d '[:space:]')"
+            [ -n "$V_MAIN" ] || { echo "::error::VERSION de main illisible"; exit 1; }
+            [ "$V_MAIN" != "$(tr -d '[:space:]' < VERSION)" ] && OBSOLETE=1
           fi
           if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             echo "publier=false" >> "$GITHUB_OUTPUT"; echo "$TAG déjà publiée : rien à faire."
@@ -81,25 +84,49 @@ jobs:
             done
           done
 
+  # empreintes des images résolues UNE fois : le paquet (images.lock) et l'image GHCR utilisent les mêmes
+  verrou:
+    name: Images épinglées par empreinte
+    needs: [decision, garde]
+    if: needs.decision.outputs.publier == 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      lock: ${{ steps.v.outputs.lock }}
+      node: ${{ steps.v.outputs.node }}
+      python: ${{ steps.v.outputs.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { ref: "${{ inputs.tag || github.sha }}", persist-credentials: false }
+      - id: v
+        run: |
+          bash deploy/ci/epingler_images.sh versions.env images.lock && cat images.lock
+          echo "lock=$(base64 -w0 images.lock)" >> "$GITHUB_OUTPUT"
+          for k in NODE PYTHON; do
+            l="$(grep "^IMG_${k}_BASE=" images.lock | cut -d= -f2-)"
+            [[ "$l" == *@sha256:* ]] || { echo "::error::IMG_${k}_BASE non épinglée"; exit 1; }
+            echo "${k,,}=$l" >> "$GITHUB_OUTPUT"
+          done
+
   paquet:
     name: Paquet et publication GitHub
-    needs: [decision, garde]
+    needs: [decision, garde, verrou]
     if: needs.decision.outputs.publier == 'true'
     runs-on: ubuntu-24.04
     # environnement « publication » : la clé de signature y est rangée ; le protéger (relecteurs requis) dans
     # Settings → Environments empêche qu'une simple étiquette poussée obtienne une signature
     environment: publication
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with: { ref: "${{ inputs.tag || github.sha }}" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { ref: "${{ inputs.tag || github.sha }}", persist-credentials: false }
       - name: Images épinglées par empreinte (images.lock, livré dans le paquet)
-        run: bash deploy/ci/epingler_images.sh versions.env images.lock && cat images.lock
+        env: { LOCK: "${{ needs.verrou.outputs.lock }}" }
+        run: echo "$LOCK" | base64 -d > images.lock && grep -c "@sha256:" images.lock
       - name: Paquet
         run: make package
       # Signature de l'éditeur (Ed25519) : les serveurs la vérifient avec la clé publique épinglée de la version
       # installée. Une fois la clé publique livrée dans deploy/, aucune publication ne part sans signature.
       # dépendance installée par empreintes, dans une étape SANS la clé (un paquet PyPI piégé ne la verrait pas)
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with: { python-version: "3.12" }
       - name: Outil de signature (empreintes figées)
         run: python3 -m pip install -q --require-hashes -r deploy/ci/requirements-signature.txt
@@ -133,7 +160,7 @@ jobs:
           ```
           NOTES
           sed -i "s/__TAG__/v$V/" /tmp/notes.md   # amorçage pris sur l'étiquette publiée, jamais sur main
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with: { subject-path: "dist/sovra-*.tar.gz" }
       - name: Publication (crée l'étiquette sur le commit publié si elle n'existe pas)
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -151,42 +178,33 @@ jobs:
 
   image:
     name: Image SOVRA Core (GHCR)
-    needs: [decision, garde]
+    needs: [decision, garde, verrou]
     if: needs.decision.outputs.publier == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with: { ref: "${{ inputs.tag || github.sha }}" }
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3.7.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { ref: "${{ inputs.tag || github.sha }}", persist-credentials: false }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
       - id: meta
         run: |
           echo "nom=ghcr.io/$(echo '${{ github.repository_owner }}' | tr A-Z a-z)/sovra-core" >> "$GITHUB_OUTPUT"
           echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
-      # images de base figées par EMPREINTE au moment de la publication (relue ensuite dans la provenance)
-      - id: bases
-        run: |
-          for v in NODE_IMAGE=node:22-alpine PYTHON_IMAGE=python:3.12-slim; do
-            img="${v#*=}"
-            d="$(docker buildx imagetools inspect "$img" --format '{{json .Manifest}}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["digest"])')"
-            [ -n "$d" ] || { echo "::error::empreinte introuvable pour $img"; exit 1; }
-            echo "${v%%=*}=$img@$d" | tee -a "$GITHUB_OUTPUT" bases.lock
-          done
       - id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: images/sovra-core
           push: true
           build-args: |
-            NODE_IMAGE=${{ steps.bases.outputs.NODE_IMAGE }}
-            PYTHON_IMAGE=${{ steps.bases.outputs.PYTHON_IMAGE }}
+            NODE_IMAGE=${{ needs.verrou.outputs.node }}
+            PYTHON_IMAGE=${{ needs.verrou.outputs.python }}
           tags: ${{ steps.meta.outputs.nom }}:${{ steps.meta.outputs.version }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
             org.opencontainers.image.vendor=Optimium Nexus LLC
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-name: ${{ steps.meta.outputs.nom }}
           subject-digest: ${{ steps.build.outputs.digest }}
