@@ -250,7 +250,7 @@ def test_mise_a_jour_copie_locale_verrou_perime_jamais_repris(tmp_path):
     assert any(x.startswith("SOVRA upgrade") for x in _trace(tmp_path))
 
 
-def _epingler(tmp, versions, inspect):
+def _epingler(tmp, versions, inspect, extra=None):
     """Lance le vrai deploy/ci/epingler_images.sh avec un docker factice (sortie de « imagetools inspect »)."""
     b = tmp / "b"
     b.mkdir(exist_ok=True)
@@ -259,7 +259,8 @@ def _epingler(tmp, versions, inspect):
     (tmp / "versions.env").write_text(versions)
     return subprocess.run(["bash", str(ROOT / "deploy/ci/epingler_images.sh"), str(tmp / "versions.env"),
                            str(tmp / "images.lock")], capture_output=True, text=True,
-                          env={**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "EPINGLAGE_TOLERANT": "1"})
+                          env={**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "EPINGLAGE_TOLERANT": "1",
+                               "EPINGLAGE_RESOLVEUR": "", **(extra or {})})
 
 
 def test_epingleur_registre_injoignable_aucun_verrou_ecrit(tmp_path):
@@ -276,3 +277,18 @@ def test_epingleur_partiel_code_3_et_empreinte_validee(tmp_path):
     assert r.returncode == 3, r.stderr
     lignes = [x for x in (tmp_path / "images.lock").read_text().splitlines() if not x.startswith("#")]
     assert lignes == [f"IMG_A=a:1@{bon}"]
+
+
+
+def test_epingleur_mise_a_jour_garde_les_empreintes_deployees(tmp_path):
+    """Étiquette inchangée : empreinte DÉJÀ déployée gardée, sans requête (quota de Docker Hub, vu en recette réelle) ;
+    étiquette changée : résolue."""
+    vieux, neuf = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    (tmp_path / "deploye.lock").write_text(f"# x\nIMG_A=a:1@{vieux}\nIMG_B=b:1@{vieux}\n")
+    appels = tmp_path / "appels"
+    inspect = f'echo "$4" >> {appels}; echo \'{{"digest": "{neuf}"}}\''
+    r = _epingler(tmp_path, "IMG_A=a:1\nIMG_B=b:2\n", inspect, {"EPINGLAGE_REPRISE": str(tmp_path / "deploye.lock")})
+    assert r.returncode == 0, r.stderr
+    lignes = [x for x in (tmp_path / "images.lock").read_text().splitlines() if not x.startswith("#")]
+    assert lignes == [f"IMG_A=a:1@{vieux}", f"IMG_B=b:2@{neuf}"]
+    assert appels.read_text().split() == ["b:2"] and "dont 1 inchangée" in r.stdout

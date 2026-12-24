@@ -11,7 +11,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 [![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.33.1-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.33.2-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 

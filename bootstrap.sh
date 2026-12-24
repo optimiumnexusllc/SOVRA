@@ -326,7 +326,8 @@ mettre_a_jour() {
     else
       local miroir r=0
       miroir="$(python3 -c 'import sys, yaml; print(((yaml.safe_load(open(sys.argv[1])) or {}).get("platform") or {}).get("registry_mirror") or "")' "$PREFIX/sovra.yaml" 2>/dev/null || true)"
-      EPINGLAGE_TOLERANT=1 EPINGLAGE_MIROIR="$miroir" EPINGLAGE_ORIGINE="épinglé sur ce serveur à la mise à jour" \
+      EPINGLAGE_TOLERANT=1 EPINGLAGE_MIROIR="$miroir" EPINGLAGE_REPRISE="$PREFIX/images.lock" \
+        EPINGLAGE_ORIGINE="épinglé sur ce serveur à la mise à jour" \
         bash "$epingleur" "$DEST/versions.env" "$verrou_dir/images.lock" || r=$?
       case "$r" in
         0) ;;

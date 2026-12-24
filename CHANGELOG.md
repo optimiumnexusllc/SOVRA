@@ -2,6 +2,28 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.33.2 — Épinglage sans épuiser le quota de Docker Hub, empreintes déployées gardées à la mise à jour
+
+La 3.33.1 n'a pas été publiée : sa recette tout-en-un a échoué, et la barrière de publication l'a refusée.
+
+**Ce qui a échoué** : Docker Hub a refusé des requêtes à la mise à jour depuis git. Son quota de tirages anonymes était épuisé, car l'épinglage consommait environ 40 requêtes de manifeste à chaque installation et à chaque mise à jour. 16 images n'ont pas pu être épinglées, puis la construction n'a plus pu résoudre `node:22-alpine`. Les runners GitHub partagent leurs adresses ; une banque derrière une adresse de sortie commune rencontrerait le même mur.
+
+**Ce que la même recette a prouvé** : le retour arrière automatique a réussi sur un serveur aux images épinglées par empreinte. C'est la correction de la 3.33.1, vérifiée en conditions réelles.
+
+### Correction
+- **Mise à jour** : une image dont l'étiquette n'a pas changé garde l'empreinte **déjà déployée** (`EPINGLAGE_REPRISE`), sans aucune requête. C'est aussi le bon comportement : une mise à jour ne change pas en silence une image qu'elle ne touche pas.
+- **Lecture des empreintes** par une requête `HEAD` sur le manifeste (nouveau `lib/empreinte_registre.py`, API de registre OCI avec jeton anonyme) :
+  - rien n'est téléchargé, et Docker Hub ne décompte pas cette requête ;
+  - en cas d'échec, `docker buildx imagetools inspect` sert de repli ;
+  - la publication et la recette Kubernetes en bénéficient aussi.
+- **Tests** :
+  - faux registre local exigeant un jeton : `HEAD` seulement, manifeste jamais téléchargé, empreinte de l'index multi-architecture ;
+  - reprise : une seule requête pour une seule étiquette changée.
+
+### Vérifié
+- Lint, tests d'outillage et suites complètes.
+- Travaux réels `hors-ligne` et `sorties-ipv6` verts sur le commit 3.33.1. La preuve hors ligne montre, avec Docker 28 et le magasin classique, que les références par empreinte sont **introuvables** après `docker load`, ce qui confirme le défaut corrigé en 3.33.1.
+
 ## 3.33.1 — Retour arrière réparé avec les images épinglées, paquet hors ligne fiable, DNS corrigé
 
 La 3.33.0 n'a pas été publiée : sa recette tout-en-un a échoué, ce qui est voulu, puisque la barrière de publication exige des recettes vertes. Cet échec a mis au jour **deux défauts antérieurs**, qui touchaient les serveurs installés depuis un **paquet publié**.
