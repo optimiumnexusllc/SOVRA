@@ -204,8 +204,14 @@ jobs:
           PG="sudo docker exec -i sovra-bastion-postgres-1 psql -U sovra -d sovra -qtA"
           $PG -c "CREATE TABLE IF NOT EXISTS recette_marqueur(v text); INSERT INTO recette_marqueur VALUES ('avant');"
           sudo sovra backup /var/backups/sovra-recette | tee /tmp/sauvegarde.txt
-          D="$(sudo ls -1d /var/backups/sovra-recette/20* | tail -1)"
+          # répertoire des sauvegardes 0700 : le motif est développé par root, pas par le shell du runner
+          D="$(sudo sh -c 'ls -1d /var/backups/sovra-recette/20*' | tail -1)"
           sudo test -f "$D/SHA256SUMS" && ! sudo test -f "$D/INCOMPLETE"
+          # fichiers privés, y compris ceux produits dans des conteneurs (coffre, S3) ; pas de secrets de descellement
+          droits="$(sudo sh -c "stat -c %a '$D'/*" | sort -u | tr '\n' ' ')"; echo "droits des fichiers : $droits"
+          [ "$droits" = "600 " ] || { echo "::error::fichiers de sauvegarde lisibles par d'autres : $droits"; exit 1; }
+          ! sudo tar -tzf "$D/config.tgz" | grep -q vault-init.json
+          sudo cat "$D/VERSION"
           $PG -c "INSERT INTO recette_marqueur VALUES ('apres');"
           sudo sovra restore "$D" --oui
           for i in $(seq 1 90); do curl -fsk https://sovra.ci.local/api/health >/dev/null 2>&1 && break; sleep 5; done

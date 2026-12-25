@@ -2,6 +2,21 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.34.1 — Publication de la 3.34 : recette adaptée aux sauvegardes désormais privées
+
+La 3.34.0 n'a pas été publiée : sa recette tout-en-un a échoué, et la barrière de publication l'a refusée. L'échec ne venait pas du code.
+- **Cause** : la sauvegarde avait réussi (PostgreSQL, coffre, stockage objet, configuration). Mais avec `umask 077`, le répertoire des sauvegardes est désormais en 0700, et la recette développait le motif `/var/backups/sovra-recette/20*` dans le shell non privilégié du runner, qui ne pouvait plus le lister. C'est le comportement voulu : aucun compte non privilégié ne doit lister les sauvegardes.
+- **Correction de la recette** : le motif est développé par root. La recette vérifie en plus, sur la vraie sauvegarde :
+  - que **tous** les fichiers sont en 0600, y compris le coffre et le stockage objet, produits dans des conteneurs ;
+  - que `vault-init.json` est absent ;
+  - que la version est enregistrée.
+- **Ce que la recette 3.34.0 a prouvé en conditions réelles avant cet arrêt** :
+  - **canal DNS fermé** par `platform.sorties.dns` : `test.banque.interne` → 10.9.9.9 servi par le « DNS de la banque » (162 requêtes reçues), `github.com` → échec ;
+  - installation épinglant 40 images ;
+  - mise à jour depuis git ;
+  - retour arrière réussi.
+- La CI (dont les travaux `hors-ligne` et `sorties-ipv6`) et la recette Kubernetes de la 3.34.0 sont vertes. Le contenu de la 3.34.0 est inchangé.
+
 ## 3.34.0 — Relecture complète des chemins d'exploitation en root, canal DNS fermé
 
 Jusqu'ici, chaque version faisait relire **son propre diff**. Cette fois, deux experts indépendants (sécurité, correction) ont relu **en entier** les scripts exécutés en root : sauvegarde, restauration, mise à jour, retour arrière, paquet hors ligne, amorce, installation. Les trois versions précédentes avaient montré que les défauts latents s'y cachent. Ils ont trouvé 7 constats de sécurité et 11 de correction, tous traités.
