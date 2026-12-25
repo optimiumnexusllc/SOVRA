@@ -1,6 +1,7 @@
 """Réplique de DÉMONSTRATION au format FLEXCUBE (SQLite, données fictives) : permet de montrer en démonstration
 la chaîne complète reconnaissance → recette → mise en service à quatre yeux → lecture réelle en SQL.
 Jamais utilisée hors du mode démonstration."""
+import os
 import random
 import sqlite3
 from datetime import date, timedelta
@@ -15,7 +16,11 @@ def build(path):
         return str(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     r = random.Random(42)
-    cx = sqlite3.connect(path)
+    # construite à part puis publiée d'un coup : plusieurs processus (uvicorn --workers) démarrent en même temps ;
+    # contenu déterministe (graine fixe), donc le dernier remplacement donne la même base
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.unlink(missing_ok=True)
+    cx = sqlite3.connect(tmp)
     cx.executescript("""
     CREATE TABLE STTM_CUSTOMER (CUSTOMER_NO TEXT PRIMARY KEY, CUSTOMER_NAME1 TEXT, CUSTOMER_TYPE TEXT,
       CUSTOMER_CATEGORY TEXT, LOCAL_BRANCH TEXT, COUNTRY TEXT, CIF_CREATION_DATE TEXT, RECORD_STAT TEXT);
@@ -47,4 +52,5 @@ def build(path):
                         amt, 0, "XOF", r.choice(["D", "C"]), n))
     cx.commit()
     cx.close()
+    os.replace(tmp, path)
     return str(path)

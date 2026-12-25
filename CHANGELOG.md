@@ -2,6 +2,19 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.34.2 — Publication de la 3.34 : démarrage en mode démonstration sans course entre processus
+
+La 3.34.1 n'a pas été publiée : un travail de la CI était rouge, et la barrière de publication l'a refusée.
+- **Cause** : un défaut latent, indépendant de cette version. En mode démonstration, les deux processus d'Uvicorn créaient au même moment la réplique SQLite de démonstration. Le second échouait (« table STTM_CUSTOMER already exists ») et l'application ne démarrait pas. C'était une course, d'où un échec seulement occasionnel.
+- **Correction** : la réplique est construite dans un fichier propre à chaque processus, puis publiée de façon atomique. Son contenu est déterministe (graine fixe). Un test lance 12 constructions simultanées : une seule base complète, aucun fichier résiduel.
+- **Recette tout-en-un 3.34.1, verte**, sur la vraie sauvegarde :
+  - tous les fichiers en 0600 ;
+  - `vault-init.json` absent ;
+  - restauration réelle ;
+  - canal DNS fermé (`github.com` → échec, `banque.interne` servi par le DNS de la banque) ;
+  - retour arrière réussi.
+- Le contenu de la 3.34.0 et de la 3.34.1 est inchangé.
+
 ## 3.34.1 — Publication de la 3.34 : recette adaptée aux sauvegardes désormais privées
 
 La 3.34.0 n'a pas été publiée : sa recette tout-en-un a échoué, et la barrière de publication l'a refusée. L'échec ne venait pas du code.
