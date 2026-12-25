@@ -54,6 +54,46 @@ jobs:
           sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md || true
           sudo cat /opt/sovra/generated/mise-en-service/pv-dernier.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
+      - name: Canal DNS fermé par le DNS interne de la banque (platform.sorties.dns)
+        run: |
+          set -euo pipefail
+          # « DNS de la banque » : dnsmasq sur une adresse privée du serveur, qui ne connaît que banque.interne
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base >/dev/null
+          GW="$(ip -4 addr show docker0 | awk '/inet /{print $2}' | cut -d/ -f1)"
+          sudo dnsmasq --listen-address="$GW" --bind-interfaces --no-resolv --no-hosts --port=53 \
+            --address=/banque.interne/10.9.9.9 --pid-file=/tmp/dnsmasq.pid --log-queries --log-facility=/tmp/dnsmasq.log
+          sudo cp /opt/sovra/sovra.yaml /tmp/sovra.yaml.avant-dns
+          retour() {   # toujours exécuté, même si un contrôle échoue : les étapes suivantes gardent la configuration
+            sudo cp /tmp/sovra.yaml.avant-dns /opt/sovra/sovra.yaml
+            sudo sovra apply >/dev/null || true
+            sudo kill "$(cat /tmp/dnsmasq.pid)" 2>/dev/null || true
+          }
+          trap retour EXIT
+          sudo python3 - "$GW" <<'PY'
+          import sys, yaml
+          p = "/opt/sovra/sovra.yaml"; c = yaml.safe_load(open(p))
+          c["platform"].setdefault("sorties", {})["dns"] = [sys.argv[1]]
+          yaml.safe_dump(c, open(p, "w"), allow_unicode=True, sort_keys=False)
+          PY
+          sudo sovra apply >/dev/null
+          CORE="$(sudo docker ps -q --filter label=com.docker.compose.service=sovra-core | head -1)"
+          [ -n "$CORE" ] || { echo "::error::sovra-core introuvable"; exit 1; }
+          resout() { sudo docker exec "$CORE" python -c "
+          import socket, sys
+          try:
+              print(socket.getaddrinfo(sys.argv[1], 443)[0][4][0])
+          except OSError:
+              print('ECHEC')" "$1"; }
+          r="$(resout test.banque.interne)"; echo "test.banque.interne → $r"
+          [ "$r" = "10.9.9.9" ] || { echo "::error::le DNS interne déclaré n'est pas utilisé"; exit 1; }
+          r="$(resout github.com)"; echo "github.com → $r"
+          [ "$r" = "ECHEC" ] || { echo "::error::un nom externe se résout encore : canal DNS ouvert"; exit 1; }
+          echo "requêtes reçues par le DNS de la banque : $(sudo grep -c query /tmp/dnsmasq.log || true)"
+          echo "✔ Canal DNS fermé : les conteneurs ne résolvent que par le DNS interne de la banque"
+          trap - EXIT; retour   # retour à la configuration de la recette
+          for i in $(seq 1 90); do curl -fsk https://sovra.ci.local/api/health >/dev/null 2>&1 && break; sleep 5; done
+          curl -fsk https://sovra.ci.local/api/health >/dev/null
+
       - name: Images épinglées sur le serveur (installation sans paquet publié, donc sans verrou livré)
         run: |
           set -euo pipefail

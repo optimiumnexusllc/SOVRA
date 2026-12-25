@@ -25,6 +25,7 @@ Usage : sovra mise-en-service [--depositaires DOSSIER] [--sans-durcissement] [--
                               [--sans-sorties]
                               [--attente MIN] [--etapes a,b,…] [--json]
 """
+import re
 import json
 import os
 import shutil
@@ -235,6 +236,12 @@ class MiseEnService:
         rep = (self.cfg.get("sauvegardes") or {}).get("repertoire", "/var/backups/sovra")
         heure = (self.cfg.get("sauvegardes") or {}).get("heure", "02:30")
         garder = int((self.cfg.get("sauvegardes") or {}).get("gardees", 7))
+        # valeurs écrites dans une unité systemd : un saut de ligne y ajouterait des directives
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(heure)):
+            return "ko", f"sauvegardes.heure={heure!r} : format HH:MM attendu"
+        if not re.fullmatch(r"/[A-Za-z0-9._/-]+", str(rep)) or ".." in str(rep):
+            return "ko", f"sauvegardes.repertoire={rep!r} : chemin absolu simple attendu (lettres, chiffres, . _ - /)"
+        garder = max(1, garder)
         service = f"""[Unit]
 Description=SOVRA — sauvegarde quotidienne (PostgreSQL, Mongo, Qdrant, coffre, configuration)
 After=sovra.service

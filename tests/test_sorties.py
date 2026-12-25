@@ -187,3 +187,11 @@ def test_resolveurs_publics_signales(tmp_path):
     f.write_text("# x\nnameserver 127.0.0.53\nnameserver 10.0.0.2\nnameserver 168.63.129.16\nnameserver fe80::1%eth0\n"
                  "nameserver 2001:4860:4860::8888\noptions edns0\n")
     assert sorties.resolveurs_publics((str(tmp_path / "absent"), str(f))) == ["168.63.129.16", "2001:4860:4860::8888"]
+
+
+def test_dns_internes_valide():
+    assert sorties.dns_internes({"platform": {"sorties": {"dns": ["10.0.0.53", "fd00:53::1"]}}}) == ["10.0.0.53", "fd00:53::1"]
+    assert sorties.dns_internes({}) == []
+    for mauvais in (["127.0.0.53"], ["pas-une-ip"], "10.0.0.53", ["fe80::1"]):
+        with pytest.raises(sorties.SortiesError, match="platform.sorties.dns"):
+            sorties.dns_internes({"platform": {"sorties": {"dns": mauvais}}})

@@ -2,6 +2,80 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.34.0 — Relecture complète des chemins d'exploitation en root, canal DNS fermé
+
+Jusqu'ici, chaque version faisait relire **son propre diff**. Cette fois, deux experts indépendants (sécurité, correction) ont relu **en entier** les scripts exécutés en root : sauvegarde, restauration, mise à jour, retour arrière, paquet hors ligne, amorce, installation. Les trois versions précédentes avaient montré que les défauts latents s'y cachent. Ils ont trouvé 7 constats de sécurité et 11 de correction, tous traités.
+
+### Sécurité
+- **Version piégée → suppression arbitraire en root** (grave). Une mise à jour depuis git lisait `VERSION` du dépôt cloné comme nom de répertoire (`rm -rf`, `mv`), avant tout contrôle de signature. Un `VERSION` valant `../../../etc/cron.d` aurait remplacé un répertoire système, puis permis une exécution de code. Toute version est désormais validée.
+- **Application automatique sans signature** (grave). La clé de publication n'existe pas encore, si bien que la mise à jour automatique de 04:20 installait en root des paquets dont rien n'attestait l'origine. Elle est **suspendue** (et journalisée) tant qu'aucune clé n'est épinglée, et une première clé n'est jamais adoptée sans personne.
+- **Réinstallation** (`--installer`) sur un serveur à clé épinglée : signature exigée, comme pour une mise à jour.
+- **Paquet hors ligne** :
+  - le code installé vient toujours du paquet d'installation, jamais de la copie contenue dans le paquet hors ligne, et les versions doivent concorder ;
+  - l'empreinte du paquet est affichée à sa construction et vérifiée au chargement (`SOVRA_EMPREINTE_PAQUET`).
+- **Sauvegardes** :
+  - fichiers en 0600 ; ils étaient en 0644 et restaient lisibles après une copie `rsync -a` ;
+  - `vault-init.json` (parts de descellement, jeton racine) n'est plus rangé à côté du coffre ;
+  - restauration limitée aux éléments attendus, sans propriétaires ni chemins arbitraires.
+- **Secrets hors des arguments** : la clé Qdrant et le mot de passe MongoDB passaient en ligne de commande, visibles dans `ps`. Ils passent maintenant par des fichiers 0600.
+- **Fichiers de secrets** (`.env`…) créés directement avec leurs droits et remplacés de façon atomique. Ils n'étaient lisibles par d'autres qu'un instant, mais suffisamment pour être lus.
+- **Unités systemd** : valeurs validées ; un saut de ligne aurait ajouté des directives.
+- **Registre d'images** : service de jetons en https seulement.
+
+### Correction
+- **Sauvegarde et service arrêté** (grave). Un MongoDB ou un Qdrant arrêté à 02:30 était omis en silence, la sauvegarde déclarée complète, et la rotation finissait par supprimer toutes les sauvegardes qui contenaient ses données. Un service configuré mais arrêté rend désormais la sauvegarde INCOMPLÈTE.
+- **Installation hors ligne cassée** (grave). Le piège `RETURN` de `sovra load` et `sovra bundle` se redéclenchait au retour de `main` sous `set -u`, et l'installation hors ligne s'arrêtait à l'étape 6.
+- **Verrou du cycle de vie** : sauvegarde, restauration, mise à jour et retour arrière ne tournent plus jamais ensemble. Une sauvegarde pendant une restauration capturait une base à moitié rejouée.
+- **Mise à jour interrompue** :
+  - un arrêt propre (SIGTERM, Ctrl-C) déclenche le retour arrière ;
+  - un arrêt brutal laisse un marqueur, et plus rien ne s'installe par-dessus tant que `sovra rollback` n'a pas ramené un état connu. Avant, `VERSION` annonçait la nouvelle version et tout se croyait « à jour ».
+- **Restauration** :
+  - une sauvegarde d'une **autre version** est refusée ; elle mêlait le code d'une version aux références d'images d'une autre (`sovra rollback --avec-donnees` sert à cela) ;
+  - les services actuels sont arrêtés avant de restaurer la configuration ;
+  - les fichiers générés sont refaits ;
+  - un échec de relance n'est plus présenté comme un succès.
+- **Retour arrière** : une étiquette de point supprimée (`docker image prune -a`) ne l'arrête plus à mi-chemin. Les échecs du retour automatique ou de la restauration de base sont historisés, avec la commande à relancer.
+- **Rotation** :
+  - un `pipefail` faisait échouer la commande après une sauvegarde réussie ;
+  - `gardees: 0` effaçait la sauvegarde qui venait d'être faite ;
+  - les sauvegardes incomplètes s'accumulaient sans fin ;
+  - les instantanés Qdrant s'accumulaient dans le volume.
+- **Versions** : l'amorce et `sovra upgrade` comparent maintenant de la même façon (préversions `-rc`).
+
+### Relecture des correctifs eux-mêmes, avant publication
+- **Écriture des fichiers générés** : ma première version, atomique par remplacement, figeait les fichiers montés un par un dans les conteneurs (routes Traefik, réglages de Core relus à chaud). Un fichier existant est maintenant réécrit en place, droits resserrés d'abord ; un fichier neuf est créé directement avec ses droits.
+- **Mise en service** : une heure de sauvegarde invalide renvoyait un statut inconnu et faisait planter tout le procès-verbal. C'est désormais une étape « ko ».
+- **Droits des sauvegardes** : les fichiers produits dans des conteneurs (coffre, S3, Qdrant) restaient en 0644. Ils sont ramenés en 0600.
+- **Paquet hors ligne** : un fichier ajouté en chemin, absent des empreintes, est refusé.
+- **Corrections mineures** :
+  - repli de comparaison de versions inopérant ;
+  - étiquette de point de restauration non vérifiée à la création ;
+  - `install.sh` muet sur un paquet sans `VERSION` ;
+  - plateforme arrêtée avant la vérification de la sauvegarde ;
+  - étape DNS de la recette sans retour garanti ;
+  - `%` dans une unité systemd ;
+  - marqueur de mise à jour tronqué.
+- **Oubli antérieur comblé** : la marque (`marque/`) et les packs de la banque (`packs-banque/`) sont désormais sauvegardés et restaurés.
+
+### Canal DNS résiduel fermé
+- **Nouvelle option** `platform.sorties.dns: [résolveurs internes]` : chaque conteneur résout uniquement par le DNS de la banque, qui journalise et filtre. Le DNS intégré de Docker ne relaie plus vers les résolveurs du serveur.
+- **Preuve réelle** dans la recette tout-en-un : avec un « DNS de la banque » qui ne connaît que `banque.interne`, les conteneurs résolvent ce domaine et plus aucun nom externe.
+
+### Vérifié
+- Lint, 194 tests d'outillage et 421 de SOVRA Core.
+- Nouveaux tests :
+  - sauvegarde avec service arrêté ;
+  - droits et contenu des sauvegardes ;
+  - refus d'une autre version ;
+  - version piégée ;
+  - application automatique suspendue ;
+  - mise à jour interrompue ;
+  - verrou ;
+  - option DNS ;
+  - réécriture en place ;
+  - fichier ajouté au paquet hors ligne.
+- Recettes réelles sur ce commit avant publication.
+
 ## 3.33.2 — Épinglage sans épuiser le quota de Docker Hub, empreintes déployées gardées à la mise à jour
 
 La 3.33.1 n'a pas été publiée : sa recette tout-en-un a échoué, et la barrière de publication l'a refusée.

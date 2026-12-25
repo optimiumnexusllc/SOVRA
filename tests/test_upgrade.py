@@ -1,6 +1,8 @@
 """Mises à jour : point de restauration, configuration de la banque préservée, contrôle de santé, retour arrière
 automatique en cas d'échec, retour arrière manuel avec ou sans la base, paquets refusés."""
 import json
+import os
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -206,7 +208,8 @@ def test_images_par_empreinte_point_de_restauration_et_retour(tmp_path):
     ops.tag("sovra-retour/pgvector_pgvector:p1", emp)          # retour : vérifie la présence, n'étiquette pas
     ops.tag("sovra-retour/traefik:p1", "traefik:v3.3")
     assert vues == [("docker", "image", "inspect", "--format", "{{.Id}}", emp),
-                    ("docker", "tag", "sovra-retour/traefik:p1", "traefik:v3.3")]
+                    ("docker", "tag", "sovra-retour/traefik:p1", "traefik:v3.3"),
+                    ("docker", "image", "inspect", "--format", "{{.Id}}", "traefik:v3.3")]
 
 
 
@@ -252,3 +255,32 @@ def test_retour_point_ancien_et_reference_absente(tmp_path):
     u.rollback(meta["id"])
     assert "pgvector/pgvector:" not in poses and "valkey:8" in poses
     assert any("antérieur à 3.33" in x for x in journal) and any("absente en local" in x for x in journal)
+
+
+
+def test_mise_a_jour_interrompue_jamais_prise_pour_reussie(tmp_path):
+    """Interruption (SIGTERM → KeyboardInterrupt) pendant le déploiement : retour arrière ; un marqueur resté
+    (processus tué net) bloque toute nouvelle mise à jour par-dessus et désigne le point à restaurer."""
+    class O(FakeOps):
+        def deploy(self):
+            raise KeyboardInterrupt("SIGTERM")
+
+    h = tree(tmp_path / "home", "1.0.0")
+    u = upgrade.Upgrader(home=h, points=tmp_path / "pts", ops=O(h, {"1.0.0"}), log=lambda *_: None)
+    r = u.upgrade(package(tmp_path, "1.0.1"), delai=0)
+    assert r["resultat"] == "retour_auto" and "interrompue" in r["erreur"]
+    assert not u.en_cours.exists() and (h / "VERSION").read_text().strip() == "1.0.0"
+    u.en_cours.write_text(json.dumps({"de": "1.0.0", "vers": "1.0.1", "point": "p-1"}))    # tué net (SIGKILL)
+    with pytest.raises(SystemExit, match="interrompue.*sovra rollback p-1"):
+        u.upgrade(package(tmp_path, "1.0.2"), delai=0)
+
+
+def test_verrou_cycle_refuse_une_seconde_operation(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOVRA_VERROU_CYCLE", str(tmp_path / "cycle.lock"))
+    fd = upgrade._verrou_cycle("upgrade")
+    assert fd is not None
+    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'lib'); import upgrade; "
+                        "upgrade._verrou_cycle('rollback')"], cwd=Path(upgrade.__file__).parent.parent,
+                       capture_output=True, text=True, env={**os.environ, "SOVRA_VERROU_CYCLE": str(tmp_path / "cycle.lock")})
+    assert r.returncode != 0 and "en cours" in r.stderr
+    os.close(fd)

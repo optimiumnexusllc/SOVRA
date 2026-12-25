@@ -12,6 +12,7 @@ import argparse
 import base64
 import html
 import json
+import ipaddress
 import re
 import os
 import secrets
@@ -132,10 +133,21 @@ def prepare_seals_dir(d):
 
 
 def write_file(path, content, mode=0o644, owner_uid=None):
+    """Fichier créé DIRECTEMENT avec ses droits (un fichier de secrets, .env 0600, n'est jamais lisible par d'autres,
+    même un instant entre création et chmod). Un fichier existant est réécrit EN PLACE, droits resserrés d'abord :
+    plusieurs sont montés un par un dans des conteneurs (Traefik, Core) qui les relisent à chaud, et un montage de
+    fichier reste attaché à l'ancien fichier si on le remplace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     old = path.read_text() if path.exists() else None
-    if old != content:
-        path.write_text(content)
+    if old is None:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+        with os.fdopen(fd, "w") as f:
+            f.write(content)
+    elif old != content:
+        os.chmod(path, mode)
+        with open(path, "r+") as f:
+            f.write(content)
+            f.truncate()
     os.chmod(path, mode)
     if owner_uid is not None and os.geteuid() == 0:
         try:
@@ -535,7 +547,10 @@ def render(args):
     conn_file, conn_secrets_file, conn_secrets = connectors_files(cfg, plan)
     write_file(GEN / "compose.connectors.yml", render_connectors_override(conn_file, conn_secrets_file, plan))
     files.append("generated/compose.connectors.yml")
-    valider_sorties(cfg, plan)
+    dns = valider_sorties(cfg, plan)
+    if dns:
+        write_file(GEN / "compose.dns.yml", render_dns_override(files, dns))
+        files.append("generated/compose.dns.yml")
     hsm = valider_coffre_hsm(cfg, plan, conn_secrets) if plan.on("aegis") else None
     if hsm and not plan.errors:
         h, pin = hsm
@@ -808,11 +823,28 @@ def coffre_hsm_seal(h):
 def valider_sorties(cfg, plan):
     """platform.sorties : erreur au rendu (et non à la mise en service) si une destination est mal déclarée."""
     sys.path.insert(0, str(ROOT / "lib"))
-    from sorties import SortiesError, reglages
+    from sorties import SortiesError, dns_internes, reglages
     try:
         reglages(cfg)
+        dns = dns_internes(cfg)
     except SortiesError as e:
         plan.errors.append(str(e))
+        return []
+    publics = [a for a in dns if ipaddress.ip_address(a).is_global]
+    if publics:
+        plan.warnings.append(f"platform.sorties.dns : {', '.join(publics)} a une adresse publique — un résolveur "
+                             "INTERNE de la banque est attendu (sinon le canal DNS reste ouvert)")
+    return dns
+
+
+def render_dns_override(files, dns):
+    """Surcharge Compose : chaque service des fichiers actifs résout par les résolveurs internes déclarés."""
+    services = []
+    for f in files:
+        if f.startswith("compose/"):
+            services += [s for s in (yaml.safe_load((ROOT / f).read_text()) or {}).get("services", {}) if s not in services]
+    lignes = "\n".join(f"  {s}:\n    dns: [{', '.join(dns)}]" for s in services)
+    return "# Généré par SOVRA — résolveurs DNS internes de la banque (platform.sorties.dns)\nservices:\n" + lignes + "\n"
 
 
 def jeton_hf(cfg, conn_secrets, old_env):

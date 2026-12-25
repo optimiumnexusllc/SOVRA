@@ -215,6 +215,8 @@ Sur le serveur cible, après transfert :
 sudo bash bootstrap.sh --paquet sovra-X.Y.Z.tar.gz --offline-bundle sovra-images.tar --domain ia.banque.local --yes
 ```
 
+**Empreinte du paquet** : `sovra bundle` l'affiche. Notez-la, transmettez-la par un canal distinct du support (registre, téléphone), puis vérifiez-la au chargement : `SOVRA_EMPREINTE_PAQUET=<empreinte> sudo sovra load paquet.tar` refuse un paquet modifié en chemin. Le paquet est fait par la banque sur sa machine connectée : il n'est pas signé par l'éditeur, c'est cette empreinte qui atteste qu'il n'a pas changé. Le code installé est toujours celui du paquet d'installation (vérifié), jamais celui copié dans le paquet hors ligne, et leurs versions doivent concorder.
+
 Chaque image voyage sous son étiquette **et** son identifiant (empreinte de son contenu) ; au chargement, `sovra load` vérifie chaque étiquette contre cet identifiant et refuse un paquet qui ne correspond pas. Sur le site isolé, la plateforme utilise ces étiquettes vérifiées, et non les empreintes de registre d'`images.lock`, que le magasin d'images classique de Docker ne restaure pas au chargement (preuve réelle en CI : démarrage sans réseau).
 
 La mise à jour d'un site isolé suit le même chemin : `sudo bash bootstrap.sh --paquet sovra-Y.tar.gz`. La mise à jour est détectée, avec point de restauration et retour arrière automatique.

@@ -292,3 +292,32 @@ def test_epingleur_mise_a_jour_garde_les_empreintes_deployees(tmp_path):
     lignes = [x for x in (tmp_path / "images.lock").read_text().splitlines() if not x.startswith("#")]
     assert lignes == [f"IMG_A=a:1@{vieux}", f"IMG_B=b:2@{neuf}"]
     assert appels.read_text().split() == ["b:2"] and "dont 1 inchangée" in r.stdout
+
+
+def test_version_piegee_jamais_utilisee_comme_chemin(tmp_path):
+    """VERSION d'un dépôt cloné = nom de répertoire (rm -rf, mv) : « ../../cible » ne doit rien supprimer."""
+    d = _depot(tmp_path, versions=("9.9.8",))
+    cible = tmp_path / "cible"
+    cible.mkdir()
+    (cible / "precieux").write_text("x")
+    (d / "VERSION").write_text("../../cible\n")
+    _git(d, "commit", "-qam", "piège")
+    _git(d, "tag", "v9.9.9")
+    opt = _installe(tmp_path, "9.9.8")
+    r = _lancer(tmp_path, "--source", "git", "--url", f"file://{d}", "--prefix", str(opt), "--yes")
+    assert r.returncode != 0 and "dangereuse" in r.stderr
+    assert (cible / "precieux").exists() and not _trace(tmp_path)
+
+
+def test_application_automatique_suspendue_sans_cle_epinglee(tmp_path):
+    d = _depot(tmp_path)
+    opt = _installe(tmp_path, "9.9.8")
+    r = _lancer(tmp_path, "--source", "git", "--url", f"file://{d}", "--prefix", str(opt), "--verifier",
+                "--appliquer-auto")
+    assert r.returncode == 0, r.stderr
+    assert "SUSPENDUE" in r.stdout and not any(x.startswith("SOVRA upgrade") for x in _trace(tmp_path))
+    (opt / "deploy").mkdir(exist_ok=True)
+    (opt / "deploy/cle-publication.pub").write_text("cle\n")      # clé épinglée : l'application automatique part
+    r = _lancer(tmp_path, "--source", "git", "--url", f"file://{d}", "--prefix", str(opt), "--verifier",
+                "--appliquer-auto")
+    assert "Application automatique demandée" in r.stdout

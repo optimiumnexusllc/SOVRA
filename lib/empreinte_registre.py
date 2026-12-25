@@ -53,7 +53,10 @@ def _requete(url, methode="HEAD", entetes=None):
 
 def _jeton(defi, depot):
     params = dict(re.findall(r'(\w+)="([^"]*)"', defi))
-    if "realm" not in params:
+    # le registre désigne son service de jetons : https seulement (jamais une URL interne en clair, ni un autre
+    # schéma), sauf le faux registre local des tests
+    if "realm" not in params or not (params["realm"].startswith("https://") or
+                                     params["realm"].startswith(("http://127.0.0.1:", "http://localhost:"))):
         return None
     q = {"service": params.get("service", ""), "scope": params.get("scope") or f"repository:{depot}:pull"}
     with _requete(params["realm"] + "?" + urllib.parse.urlencode(q), "GET") as r:

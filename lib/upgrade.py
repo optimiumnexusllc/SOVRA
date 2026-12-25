@@ -21,10 +21,12 @@
       version, configuration comprise (ce que « kubectl rollout undo » ne fait pas). Les images d'avant doivent
       rester disponibles dans le registre de la banque (ne pas les purger).
 """
+import fcntl
 import json
 import re
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -133,8 +135,10 @@ class Ops:
             # l'étiquette sovra-retour/… du point de restauration ; on vérifie seulement qu'elle est bien présente
             # absente (supprimée à la main) : on ne s'arrête pas à mi-chemin, Compose la tirera si le site est connecté
             return bool(self.sh("docker", "image", "inspect", "--format", "{{.Id}}", dst, check=False).strip())
-        self.sh("docker", "tag", src, dst)
-        return True
+        # étiquette du point absente (docker image prune -a) : signalé, le retour arrière continue (sinon il s'arrêterait
+        # à mi-chemin : ancien code, nouveaux conteneurs)
+        self.sh("docker", "tag", src, dst, check=False)
+        return bool(self.sh("docker", "image", "inspect", "--format", "{{.Id}}", dst, check=False).strip())
 
     def dump_db(self, dest):
         with open(dest, "wb") as f:
@@ -345,7 +349,8 @@ class Upgrader:
             base = name.split("@", 1)[0]          # repo@sha256:… ou repo:étiquette (registre:port/… compris)
             repo = (base.rsplit(":", 1)[0] if ":" in base.rsplit("/", 1)[-1] else base).replace("/", "_").replace(":", "_")
             pin = f"sovra-retour/{repo}:{pid.lower()[:120]}"
-            self.ops.tag(iid, pin)
+            if self.ops.tag(iid, pin) is False:   # sans cette étiquette, le retour arrière ne retrouverait pas l'image
+                raise RuntimeError(f"point de restauration : étiquette {pin} impossible à poser (image {name})")
             pinned[name] = pin
         if with_db:
             self.ops.dump_db(d / "postgres.sql.gz")
@@ -397,7 +402,19 @@ class Upgrader:
             f.write(json.dumps({**entry, "le": now()}, ensure_ascii=False) + "\n")
 
     # ── Mise à jour ───────────────────────────────────────────────────────────
+    @property
+    def en_cours(self):
+        return self.home / "data" / "mise-a-jour-en-cours.json"
+
     def upgrade(self, pkg, auto_rollback=True, delai=600, with_db=True, non_signe=None):
+        if self.en_cours.exists():
+            try:
+                m = json.loads(self.en_cours.read_text() or "{}")
+            except ValueError:   # marqueur tronqué (coupure pendant son écriture) : refus quand même
+                m = {"de": "?", "vers": "?"}
+            raise SystemExit(f"Une mise à jour {m.get('de')} → {m.get('vers')} a été interrompue (arrêt du serveur, "
+                             f"signal) : rien n'est installé par-dessus. Revenir à {m.get('de')} : "
+                             f"sudo sovra rollback {m.get('point', '')}".rstrip())
         de = (self.home / "VERSION").read_text().strip()
         self.signature, pkg = self.verifier_signature(pkg, non_signe)
         src, vers = self.read_package(pkg)
@@ -412,6 +429,9 @@ class Upgrader:
         self.log(f"Mise à jour {de} → {vers}")
         point = self.create_point(de, vers, with_db)
         new_roots = sorted(p.name for p in src.iterdir())
+        # marqueur AVANT de toucher au code : une mise à jour tuée (SIGKILL, coupure) n'est jamais prise pour réussie
+        self.en_cours.parent.mkdir(parents=True, exist_ok=True)
+        self.en_cours.write_text(json.dumps({"de": de, "vers": vers, "point": point.name}))
         try:
             cle = self.home / "deploy" / "cle-publication.pub"
             cle_avant = cle.read_bytes() if cle.exists() else None
@@ -425,18 +445,27 @@ class Upgrader:
             self.ops.deploy()
             ok = self._healthy(vers, delai)
             err = None if ok else f"contrôle de santé en échec : SOVRA Core ne répond pas en {vers} après {delai} s"
-        except Exception as e:  # installation ou déploiement en échec
-            ok, err = False, str(e)[:400]
+        except BaseException as e:  # installation, déploiement, ou interruption (SIGTERM, Ctrl-C) : retour arrière
+            ok, err = False, (str(e) or type(e).__name__)[:400]
+            if isinstance(e, KeyboardInterrupt):
+                err = f"interrompue ({err})"
         if ok:
+            self.en_cours.unlink(missing_ok=True)
             self._history({"de": de, "vers": vers, "point": point.name, "resultat": "reussie",
                            "signature": getattr(self, "signature", None)})
             self.log(f"SOVRA {vers} est en service. Retour arrière possible : sovra rollback {point.name}")
             return {"resultat": "reussie", "point": point.name}
         self.log(f"ÉCHEC : {err}")
-        if not auto_rollback:
+        if not auto_rollback:   # le marqueur reste : seul un retour arrière (ou une décision humaine) le lève
             self._history({"de": de, "vers": vers, "point": point.name, "resultat": "echec", "erreur": err})
             return {"resultat": "echec", "point": point.name, "erreur": err}
-        r = self.rollback(point.name, with_data=False, reason="retour automatique")
+        try:
+            r = self.rollback(point.name, with_data=False, reason="retour automatique")
+        except BaseException as e:
+            self._history({"de": de, "vers": vers, "point": point.name, "resultat": "retour_auto_echec",
+                           "erreur": err, "erreur_retour": (str(e) or type(e).__name__)[:400]})
+            self.log(f"Retour arrière automatique EN ÉCHEC : {e} — relancer : sudo sovra rollback {point.name}")
+            raise SystemExit(2)
         self._history({"de": de, "vers": vers, "point": point.name, "resultat": "retour_auto", "erreur": err,
                        "retour": r["resultat"]})
         return {"resultat": "retour_auto", "point": point.name, "erreur": err, "retour": r["resultat"]}
@@ -468,14 +497,38 @@ class Upgrader:
         if with_data:
             if not (d / "postgres.sql.gz").exists():
                 raise SystemExit("Ce point ne contient pas de sauvegarde de la base")
-            self.ops.restore_db(d / "postgres.sql.gz")
+            try:
+                self.ops.restore_db(d / "postgres.sql.gz")
+            except Exception as e:
+                self._history({"retour_vers": meta["de"], "point": meta["id"], "resultat": "retour_echec",
+                               "avec_donnees": True, "motif": reason, "erreur": str(e)[:400]})
+                raise SystemExit(f"Base non restaurée ({e}). Code et configuration sont revenus en {meta['de']}, "
+                                 f"services arrêtés. Relancer : sudo sovra rollback {meta['id']} --avec-donnees")
         self.ops.redeploy_no_build()
         ok = self._healthy(meta["de"], delai)
         res = "reussi" if ok else "echec"
+        self.en_cours.unlink(missing_ok=True)   # le code est revenu à un état connu
         self._history({"retour_vers": meta["de"], "point": meta["id"], "resultat": f"retour_{res}",
                        "avec_donnees": with_data, "motif": reason})
         self.log(f"Retour arrière {'réussi' if ok else 'en échec'} : SOVRA {meta['de']}" + ("" if ok else " ne répond pas — voir sovra logs sovra-core"))
         return {"resultat": res, "version": meta["de"]}
+
+
+def _interruption(*_):
+    raise KeyboardInterrupt("SIGTERM")
+
+
+def _verrou_cycle(quoi):
+    """Même verrou que sovra backup / restore (lib/common.sh) : jamais deux opérations du cycle de vie à la fois."""
+    chemin = os.environ.get("SOVRA_VERROU_CYCLE", "/run/sovra-cycle.lock")
+    try:
+        fd = os.open(chemin, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"{quoi} refusé : une autre opération (sauvegarde, restauration, mise à jour) est en cours.")
+    except OSError:
+        return None   # pas de /run inscriptible (essai sans root) : pas de verrou
+    return fd   # gardé ouvert jusqu'à la fin du processus
 
 
 def main(argv):
@@ -487,6 +540,10 @@ def main(argv):
         argv = argv[1:]
     u = Upgrader(ops=K8sOps(HOME) if k8s else None)
     cmd, args = argv[0], argv[1:]
+    if cmd in ("upgrade", "rollback"):
+        _verrou_cycle(cmd)
+        # SIGTERM (arrêt du service, délai systemd dépassé) : traité comme une interruption, donc retour arrière
+        signal.signal(signal.SIGTERM, _interruption)
     if cmd == "upgrade":
         if not args or args[0].startswith("-"):
             raise SystemExit("Usage : sovra upgrade <paquet.tar.gz> [--sans-retour-auto] [--delai s]")

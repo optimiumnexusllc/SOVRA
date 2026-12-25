@@ -83,6 +83,27 @@ def reglages(cfg):
     return mode, internes, autorisees
 
 
+def dns_internes(cfg):
+    """platform.sorties.dns : résolveurs internes de la banque imposés à tous les conteneurs (surcharge Compose
+    « dns: »). Le DNS intégré de Docker ne relaie alors les noms externes QUE vers eux : le canal DNS résiduel passe
+    par le DNS de la banque (journalisé, filtré), plus par les résolveurs du serveur."""
+    s = ((cfg.get("platform") or {}).get("sorties") or {})
+    dns = s.get("dns") or []
+    if not isinstance(dns, list):
+        raise SortiesError("platform.sorties.dns : liste d'adresses (ex. [10.0.0.53, 10.0.1.53])")
+    out = []
+    for x in dns:
+        try:
+            a = ipaddress.ip_address(str(x))
+        except ValueError:
+            raise SortiesError(f"platform.sorties.dns : {x!r} n'est pas une adresse IP")
+        if a.is_loopback or a.is_unspecified or a.is_multicast or a.is_link_local:
+            # une adresse de bouclage serait interprétée DANS le conteneur par le DNS intégré de Docker
+            raise SortiesError(f"platform.sorties.dns : {a} inutilisable (adresse de bouclage, locale ou de groupe)")
+        out.append(str(a))
+    return out
+
+
 def reseau(cidr, ou):
     try:
         n = ipaddress.ip_network(str(cidr), strict=False)
@@ -313,10 +334,11 @@ def main(argv):
                 return 0
             pont = appliquer(internes, autorisees)
             journal(f"règles de sortie appliquées sur {pont} ({len(autorisees)} destination(s) publique(s) déclarée(s))")
-            publics = resolveurs_publics()
+            publics = [] if dns_internes(cfg) else resolveurs_publics()   # platform.sorties.dns : canal fermé
             if publics:   # sur la sortie d'erreur : la dernière ligne de la sortie standard reste le bilan
                 print(f"  ! DNS du serveur public ({', '.join(publics)}) : les conteneurs résolvent les noms externes "
-                      "par lui, canal de sortie résiduel — utilisez le DNS interne de la banque", file=sys.stderr)
+                      "par lui, canal de sortie résiduel — déclarez le DNS interne de la banque "
+                      "(platform.sorties.dns)", file=sys.stderr)
             print(f"  ✔ Sorties restreintes sur {pont} : Internet refusé aux conteneurs, réseaux privés et "
                   f"{len(autorisees)} destination(s) déclarée(s) autorisés.")
         elif cmd == "suspendre":

@@ -82,7 +82,10 @@ if [[ -z "$SOURCE" && -f "$PREFIX/.provenance" ]] && grep -q '^source=git$' "$PR
 fi
 URL="${URL:-https://github.com/$DEPOT.git}"
 # copie temporaire faite par « sovra mise-a-jour » : déjà entièrement lue (tout est dans main), on la retire
-if [[ "${BASH_SOURCE[0]:-}" == /tmp/sovra-amorce.* ]] && (( ! AUTO )); then rm -f "${BASH_SOURCE[0]}"; fi
+if [[ "${BASH_SOURCE[0]:-}" == /tmp/sovra-amorce.* ]]; then
+  # application automatique : la copie sert encore à « exec » ; sinon (rien à appliquer) retirée à la sortie
+  if (( ! AUTO )); then rm -f "${BASH_SOURCE[0]}"; else trap 'rm -f "${BASH_SOURCE[0]}"' EXIT; fi
+fi
 if [[ -z "$SOURCE" ]]; then
   if (( ! SEULEMENT )) && [[ "$MODE" != verifier && -z "$PROGRAMMER" ]] && est_copie_hors_prefixe; then
     SOURCE="locale"
@@ -110,7 +113,7 @@ case "$SOURCE" in
   publication|paquet) obtenir_paquet ;;
   git) obtenir_git ;;
   locale)
-    DEST="$ICI"; VERSION="$(tr -d '[:space:]' < "$DEST/VERSION")"
+    DEST="$ICI"; VERSION="$(tr -d '[:space:]' < "$DEST/VERSION")"; version_valide "$VERSION"
     info "SOVRA $VERSION — copie locale $DEST$(git -C "$DEST" rev-parse --short HEAD 2>/dev/null | sed 's/^/ (commit /;s/$/)/')"
     ;;
 esac
@@ -128,6 +131,9 @@ fi
 
 # ── 2. Installer ou mettre à jour ──────────────────────────────────────────
 if [[ -n "$INSTALLEE" && "$MODE" != installer ]]; then
+  if [[ -f "$PREFIX/data/mise-a-jour-en-cours.json" ]]; then   # VERSION dit déjà la nouvelle version : ne pas s'y fier
+    meurt "Une mise à jour a été interrompue ($(tr -d '\n' < "$PREFIX/data/mise-a-jour-en-cours.json")) : revenir d'abord à l'état connu avec sudo sovra rollback."
+  fi
   if [[ "$VERSION" == "$INSTALLEE" ]]; then
     ok "SOVRA $INSTALLEE est déjà installé dans $PREFIX : rien à mettre à jour."
     info "Réappliquer la configuration : sudo sovra apply · rejouer la mise en service : sudo sovra mise-en-service"
@@ -141,6 +147,17 @@ if [[ -n "$INSTALLEE" && "$MODE" != installer ]]; then
 fi
 [[ "$MODE" == maj ]] && meurt "Aucune installation de SOVRA dans $PREFIX : retirez --mettre-a-jour pour installer."
 [[ -n "$INSTALLEE" ]] && info "Réinstallation demandée sur SOVRA $INSTALLEE (configuration et secrets conservés)."
+# Réinstallation sur un serveur à clé épinglée : même exigence de signature qu'une mise à jour (install.sh du paquet
+# va s'exécuter en root), vérifiée par le code DÉJÀ installé
+if [[ -n "$INSTALLEE" && -f "$PREFIX/deploy/cle-publication.pub" ]]; then
+  if [[ -n "$PAQUET_VERIFIE" ]]; then
+    python3 "$PREFIX/lib/signature.py" verifier "$(dirname "$PAQUET_VERIFIE")/SHA256SUMS" "$PREFIX/deploy/cle-publication.pub" >/dev/null \
+      || meurt "Réinstallation refusée : signature de l'éditeur absente ou invalide (SHA256SUMS.sig)."
+    ok "Signature de l'éditeur vérifiée"
+  elif [[ "${NON_SIGNE:-0}" != 1 ]]; then
+    meurt "Réinstallation d'un code non signé (git ou copie locale) sur un serveur à clé épinglée : décision explicite requise (--accepter-non-signe)."
+  fi
+fi
 cd "$DEST"; rm -rf "$TMP"
 exec ./install.sh --prefix "$PREFIX" "${ARGS[@]}"
 }
@@ -158,8 +175,25 @@ est_copie_hors_prefixe() {  # lancé depuis une copie du dépôt (git clone), au
 }
 est_copie() { [[ -n "$1" && -f "$1/install.sh" && -f "$1/VERSION" && -f "$1/lib/render.py" && -f "$1/bin/sovra" ]]; }
 
-version_inferieure() {  # $1 < $2 ?
-  [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]
+version_inferieure() {  # $1 < $2 ? — mêmes règles que sovra upgrade (préversions : 3.34.0-rc1 < 3.34.0)
+  [[ "$1" != "$2" ]] || return 1
+  local r=0
+  if [[ -f "$PREFIX/lib/upgrade.py" ]]; then
+    python3 -c 'import sys; sys.path.insert(0, sys.argv[3])
+try:
+    from upgrade import version_tuple as v
+    r = v(sys.argv[1]) < v(sys.argv[2])
+except Exception:
+    sys.exit(2)
+sys.exit(0 if r else 1)' "$1" "$2" "$PREFIX/lib" 2>/dev/null || r=$?
+    (( r < 2 )) && return "$r"
+  fi
+  [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]
+}
+
+# Une version sert de nom de répertoire (rm -rf, mv) : jamais un chemin (« ../../etc/cron.d » dans un VERSION piégé)
+version_valide() {
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+){1,3}(-?(rc|beta|alpha|b|a)\.?[0-9]*)?$ ]] || meurt "Version illisible ou dangereuse : « $1 » (attendu : 3.34.0, 3.34.0-rc1…)."
 }
 
 outils() {  # outils requis selon la source ; installés depuis les dépôts du système s'ils manquent
@@ -203,6 +237,13 @@ verifier() {
       "$INSTALLEE" "$dispo" "$etat" "$SOURCE" "$(date -u +%FT%TZ)" > "$PREFIX/data/mise-a-jour-disponible.json"
   fi
   if (( AUTO )) && [[ "$etat" == disponible ]]; then
+    # sans clé de publication épinglée, rien n'atteste l'origine du paquet (ses empreintes viennent du même endroit) :
+    # pas d'installation de code en root sans personne, ni d'adoption d'une première clé par un paquet non vérifié
+    if [[ ! -f "$PREFIX/deploy/cle-publication.pub" ]]; then
+      avert "Application automatique SUSPENDUE : aucune clé de publication épinglée sur ce serveur (signature inactive). Mise à jour manuelle : sudo sovra mise-a-jour"
+      command -v logger >/dev/null && logger -t sovra-mise-a-jour "application automatique suspendue : clé de publication absente ($INSTALLEE → $dispo)"
+      return 0
+    fi
     info "Application automatique demandée."
     exec bash "${BASH_SOURCE[0]}" --source "$SOURCE" --depot "$DEPOT" --url "$URL" --prefix "$PREFIX" --mettre-a-jour --yes
   fi
@@ -211,6 +252,8 @@ verifier() {
 programmer() {
   [[ $EUID -eq 0 || -n "${SOVRA_AMORCE_SANS_ROOT:-}" ]] || meurt "Lancez avec sudo."
   local svc="$SYSTEMD_DIR/sovra-mise-a-jour.service" tim="$SYSTEMD_DIR/sovra-mise-a-jour.timer" quand
+  # valeurs écrites dans l'unité : ni espace ni saut de ligne (qui y ajouteraient des arguments ou des directives)
+  [[ "$URL" =~ ^[A-Za-z0-9:/._@+~=-]+$ && "$DEPOT" =~ ^[A-Za-z0-9._/-]+$ ]] || meurt "URL ou dépôt invalide pour une tâche programmée : $URL"
   case "$PROGRAMMER" in
     quotidien) quand="*-*-* 04:20:00" ;;
     hebdomadaire) quand="Sun *-*-* 04:20:00" ;;
@@ -274,6 +317,7 @@ obtenir_paquet() {
   ok "Intégrité vérifiée (SHA-256) : $NOM"
   PAQUET_VERIFIE="$TMP/$NOM"
   VERSION="${VERSION:-$(echo "$NOM" | sed -n 's/^sovra-\(.*\)\.tar\.gz$/\1/p')}"
+  version_valide "$VERSION"
   (( SEULEMENT )) && return 0
   DEST="$DEST_RACINE/$VERSION"
   rm -rf "$DEST"; mkdir -p "$DEST"
@@ -303,6 +347,7 @@ obtenir_git() {
   fi
   est_copie "$clone" || { rm -rf "$clone"; meurt "Le dépôt cloné n'est pas une copie de SOVRA (install.sh, VERSION, lib/render.py)."; }
   VERSION="$(tr -d '[:space:]' < "$clone/VERSION")"
+  [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}(-?(rc|beta|alpha|b|a)\.?[0-9]*)?$ ]] || { rm -rf "$clone"; version_valide "$VERSION"; }
   local commit; commit="$(git -C "$clone" rev-parse HEAD)"
   DEST="$DEST_RACINE/$VERSION"
   rm -rf "$DEST"; mv "$clone" "$DEST"

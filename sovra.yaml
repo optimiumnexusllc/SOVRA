@@ -67,6 +67,7 @@ platform:
     # internes: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]   # réseaux de la banque autorisés
     autorisees: []                        # destinations publiques déclarées, ex.
     #   - { cidr: 203.0.113.10/32, ports: [443], motif: "miroir de modèles de la banque" }
+    # dns: [10.0.0.53, 10.0.1.53]         # résolveurs INTERNES imposés aux conteneurs (ferme le canal DNS résiduel)
   registry_mirror: ""                     # ex. "harbor.banque.local/sovra/" (préfixe d'images)
   http_port: 80
   https_port: 443

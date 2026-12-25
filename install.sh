@@ -181,8 +181,15 @@ fi
 # ── 4. Déploiement des fichiers ─────────────────────────────────────────────
 step "4/8 · Fichiers ($PREFIX)"
 mkdir -p "$PREFIX"
+# Le code installé est TOUJOURS celui de ce paquet (celui qu'exécute déjà cette installation, vérifié par l'amorce) ;
+# le code copié dans un paquet hors ligne ne sert que si ce script en est lui-même issu (installation historique).
 if [[ -n "$BUNDLE" ]]; then
-  TMPB="$(mktemp -d)"; tar -C "$TMPB" -xf "$BUNDLE" sovra-src.tar
+  vb="$( (tar -xOf "$BUNDLE" ./VERSION 2>/dev/null || true) | tr -d '[:space:]')"
+  [[ -z "$vb" || "$vb" == "$(tr -d '[:space:]' < "$SRC/VERSION")" ]] \
+    || die "Paquet hors ligne de SOVRA $vb, paquet d'installation en $(cat "$SRC/VERSION") : versions différentes, installation refusée."
+fi
+if [[ -n "$BUNDLE" && "$SRC" == "$(readlink -f "$PREFIX")" ]]; then
+  TMPB="$(mktemp -d)"; tar -C "$TMPB" -xf "$BUNDLE" ./sovra-src.tar 2>/dev/null || tar -C "$TMPB" -xf "$BUNDLE" sovra-src.tar
   tar -C "$PREFIX" -xf "$TMPB/sovra-src.tar" --skip-old-files; rm -rf "$TMPB"
 elif [[ "$SRC" != "$(readlink -f "$PREFIX")" ]]; then
   # Mise à jour du code sans écraser la configuration locale ni les secrets

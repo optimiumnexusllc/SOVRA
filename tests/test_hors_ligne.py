@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,3 +68,55 @@ def test_meme_contenu_autre_magasin_accepte_contenu_different_refuse(tmp_path):
 def test_docker_load_en_echec_refuse_meme_paquet_ancien(tmp_path):
     r = _charger(tmp_path, "a:1\n", 'case "$1" in load) exit 1;; esac\n')     # IMAGES ancien : aucune vérification
     assert r.returncode == 1 and "docker load en échec" in r.stderr
+
+
+def test_dns_internes_imposes_a_tous_les_services(tmp_path):
+    cfg = yaml.safe_load((ROOT / "sovra.yaml").read_text())
+    cfg["platform"]["sorties"]["dns"] = ["10.0.0.53"]
+    c = tmp_path / "dns.yaml"
+    c.write_text(yaml.safe_dump(cfg, allow_unicode=True))
+    try:
+        subprocess.run(["make", "-s", "plan-gpu"], cwd=ROOT, check=True, capture_output=True)
+        subprocess.run([sys.executable, "lib/render.py", "--config", str(c)], cwd=ROOT, check=True,
+                       capture_output=True, env={**os.environ, "SOVRA_HW_FAKE": "gpu"})
+        env = (ROOT / ".env").read_text()
+        assert "generated/compose.dns.yml" in env
+        o = yaml.safe_load((ROOT / "generated/compose.dns.yml").read_text())["services"]
+        actifs = set()
+        for f in next(l for l in env.splitlines() if l.startswith("COMPOSE_FILE=")).split("=", 1)[1].strip('"').split(":"):
+            if f.startswith("compose/"):
+                actifs |= set(yaml.safe_load((ROOT / f).read_text())["services"])
+        assert set(o) == actifs and all(v == {"dns": ["10.0.0.53"]} for v in o.values())
+    finally:
+        subprocess.run(["make", "-s", "plan-gpu"], cwd=ROOT, check=True, capture_output=True)
+
+
+def test_ecriture_en_place_garde_le_montage_et_cree_prive(tmp_path):
+    """Fichier existant réécrit EN PLACE (même inode : un montage de fichier dans un conteneur voit le changement) ;
+    fichier neuf créé directement avec ses droits."""
+    sys.path.insert(0, str(ROOT / "lib"))
+    import render
+    f = tmp_path / "dynamic.yml"
+    render.write_file(f, "a: 1\n", mode=0o600)
+    assert f.stat().st_mode & 0o777 == 0o600
+    inode = f.stat().st_ino
+    render.write_file(f, "a: 2\nb: 3\n", mode=0o600)
+    render.write_file(f, "c\n", mode=0o600)
+    assert f.stat().st_ino == inode and f.read_text() == "c\n"
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="sovra load exige root")
+def test_paquet_hors_ligne_fichier_ajoute_en_chemin_refuse(tmp_path):
+    import tarfile
+    p = tmp_path / "p"
+    p.mkdir()
+    (p / "IMAGES").write_text("")
+    (p / "VERSION").write_text("1\n")
+    subprocess.run("sha256sum ./IMAGES ./VERSION > SHA256SUMS", shell=True, cwd=p, check=True)
+    (p / "vol-cortex-hf.tar").write_text("ajouté en chemin")            # hors des empreintes
+    b = tmp_path / "b.tar"
+    with tarfile.open(b, "w") as t:
+        t.add(p, arcname=".")
+    r = subprocess.run(["bash", str(ROOT / "bin/sovra"), "load", str(b)], capture_output=True, text=True,
+                       env={**os.environ, "SOVRA_HOME": str(ROOT)})
+    assert r.returncode != 0 and "non répertorié" in r.stderr and "vol-cortex-hf.tar" in r.stderr

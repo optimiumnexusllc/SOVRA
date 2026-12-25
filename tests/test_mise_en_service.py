@@ -3,6 +3,7 @@
 La commande sovra est remplacée par un faux (journal des appels, réponses scriptées) : on vérifie l'orchestration,
 pas Docker."""
 import json
+import yaml
 import os
 import subprocess
 import sys
@@ -172,3 +173,13 @@ def test_dns_public_signale_en_action_humaine_sans_masquer_le_bilan(site):
     pv = (Path(site["env"]["SOVRA_HOME"]) / "generated/mise-en-service/pv-dernier.md").read_text()
     assert "Sorties restreintes sur br-0123456789ab" in pv, pv
     assert "DNS du serveur public (168.63.129.16)" in pv and "canal de sortie résiduel" in pv, pv
+
+
+def test_heure_de_sauvegarde_invalide_etape_ko_sans_plantage(site):
+    y = Path(site["env"]["SOVRA_HOME"]) / "sovra.yaml"
+    cfg = yaml.safe_load(y.read_text()) or {}
+    cfg["sauvegardes"] = {"heure": "2:30"}
+    y.write_text(yaml.safe_dump(cfg))
+    lancer(site)
+    pv = (Path(site["env"]["SOVRA_HOME"]) / "generated/mise-en-service/pv-dernier.md").read_text()
+    assert "HH:MM" in pv

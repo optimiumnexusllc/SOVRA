@@ -497,13 +497,38 @@ cmd_restore() {
   [[ -f "$dir/SHA256SUMS" ]] || die "Sauvegarde invalide : $dir"
   [[ -f "$dir/INCOMPLETE" ]] && die "Sauvegarde incomplète (voir $dir/INCOMPLETE) : restauration refusée."
   ( cd "$dir" && sha256sum -c --quiet SHA256SUMS ) || die "Intégrité de la sauvegarde compromise."
+  verrou_cycle "Restauration"
+  # Une sauvegarde d'une AUTRE version mêlerait deux versions (schémas, références d'images) : refusée. Pour revenir
+  # à la version d'avant une mise à jour, avec ses données : sudo sovra rollback --avec-donnees.
+  local v_sauv v_ici=inconnue; [[ -f "$SOVRA_HOME/VERSION" ]] && v_ici="$(tr -d '[:space:]' < "$SOVRA_HOME/VERSION")"
+  if [[ -f "$dir/VERSION" && "$(tr -d '[:space:]' < "$dir/VERSION")" != inconnue ]]; then
+    v_sauv="$(tr -d '[:space:]' < "$dir/VERSION")"
+    [[ "$v_sauv" == "$v_ici" || "${SOVRA_RESTAURER_AUTRE_VERSION:-0}" == 1 ]] || die "Sauvegarde de SOVRA $v_sauv, plateforme en $v_ici : restauration refusée. Revenir à $v_sauv avec ses données : sudo sovra rollback --avec-donnees (points : sudo sovra points)."
+  else
+    warn "Sauvegarde antérieure à 3.34 (version non enregistrée) : assurez-vous qu'elle vient de SOVRA $v_ici."
+  fi
   warn "La restauration REMPLACE les données actuelles."
   if [[ "${2:-}" != "--oui" ]]; then
     read -r -p "  Tapez RESTAURER pour confirmer : " c; [[ "$c" == "RESTAURER" ]] || die "Annulé."
   fi
-  tar -C "$SOVRA_HOME" -xzf "$dir/config.tgz" || die "Configuration illisible : rien n'a été modifié dans les bases."
+  # seuls les éléments attendus, sans propriétaires ni chemins arbitraires (sauvegarde altérée hors du serveur) ;
+  # versions.env (présent dans les sauvegardes d'avant 3.34) n'est jamais repris : c'est du code
+  local membres=() m
+  while read -r m; do
+    case "$m" in
+      sovra.yaml|.env|connecteurs.yaml|connecteurs.secrets.env|decisions.yaml|evaluation.yaml|recherche.yaml|donnees.yaml) membres+=("$m") ;;
+      generated/certs|generated/certs/*|generated/secrets|generated/secrets/*|marque|marque/*|packs-banque|packs-banque/*)
+        [[ "$m" != *..* ]] && membres+=("$m") ;;
+    esac
+  done < <(tar -tzf "$dir/config.tgz" 2>/dev/null)
+  (( ${#membres[@]} )) || die "Configuration illisible : rien n'a été modifié."
+  dc stop >/dev/null 2>&1 || true   # AVANT la configuration restaurée : tous les services actuels, plus aucune écriture
+  tar -C "$SOVRA_HOME" --no-same-owner --no-recursion -xzf "$dir/config.tgz" "${membres[@]}" \
+    || die "Configuration illisible : rien n'a été modifié dans les bases."
+  # rendu avec la configuration restaurée (fichiers générés absents des sauvegardes) ; serveur neuf : matériel détecté
+  [[ -f "$GEN/hardware.json" ]] || cmd_hw >/dev/null
+  python3 "$SOVRA_HOME/lib/render.py" >/dev/null || die "Configuration restaurée, mais rendu impossible : corrigez sovra.yaml puis relancez."
   ok "Configuration et secrets"
-  dc stop >/dev/null 2>&1 || true            # plus aucune écriture pendant la restauration
   dc up -d bastion-postgres >/dev/null
   for _ in $(seq 1 60); do dc exec -T bastion-postgres pg_isready -U sovra >/dev/null 2>&1 && break; sleep 2; done
   local log; log="$(mktemp)"
@@ -527,7 +552,7 @@ cmd_restore() {
   fi
   if [[ -f "$dir/mongo.archive.gz" ]]; then
     dc up -d atrium-mongo >/dev/null; sleep 5
-    if dc exec -T atrium-mongo sh -c 'mongorestore --quiet --drop --archive --gzip -u sovra -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < "$dir/mongo.archive.gz"; then
+    if dc exec -T atrium-mongo sh -c 'umask 077; f="$(mktemp)"; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > "$f"; mongorestore --quiet --drop --archive --gzip -u sovra --config="$f" --authenticationDatabase admin; r=$?; rm -f "$f"; exit $r' < "$dir/mongo.archive.gz"; then
       ok "MongoDB"; else err "MongoDB : restauration en échec"; echecs=$((echecs + 1)); fi
   fi
   if compgen -G "$dir/qdrant-col-*.snapshot" >/dev/null; then   # instantanés par collection (3.30 et suivantes)
@@ -536,8 +561,7 @@ cmd_restore() {
     local snap col
     for snap in "$dir"/qdrant-col-*.snapshot; do
       col="$(basename "$snap" .snapshot)"; col="${col#qdrant-col-}"
-      if curl -fsS -X POST -H "api-key: $(env_get QDRANT_API_KEY)" -F "snapshot=@$snap" \
-           "$(_qdrant_url)/collections/$col/snapshots/upload?priority=snapshot" >/dev/null; then
+      if qdrant_api -X POST -F "snapshot=@$snap" "$(_qdrant_url)/collections/$col/snapshots/upload?priority=snapshot" >/dev/null; then
         ok "Qdrant : collection $col"
       else err "Qdrant : collection $col non restaurée"; echecs=$((echecs + 1)); fi
     done
@@ -548,7 +572,8 @@ cmd_restore() {
     err "$echecs élément(s) non restauré(s) : la plateforme N'EST PAS relancée (corrigez, puis relancez sovra restore)."
     exit 1
   fi
-  dc up -d --remove-orphans && ok "Plateforme relancée."
+  dc up -d --remove-orphans || die "Données restaurées, mais la plateforme n'a pas redémarré : voir sudo sovra status et sudo sovra logs."
+  ok "Plateforme relancée."
   _sorties_reposer
 }
 
@@ -732,7 +757,7 @@ cmd_images() {
 cmd_bundle() {
   need_root
   local out="${1:?Usage : sovra bundle <fichier.tar> [--with-models]}" models="${2:-}" tmp
-  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
+  tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:-}"; trap - RETURN' RETURN
   step "Construction du paquet hors-ligne"
   dc --profile '*' pull --ignore-buildable --quiet
   dc --profile '*' build --quiet
@@ -753,14 +778,29 @@ cmd_bundle() {
   ( cd "$tmp" && sha256sum ./*.tar IMAGES VERSION > SHA256SUMS )
   tar -C "$tmp" -cf "$out" .
   ok "Paquet prêt : $out ($(du -h "$out" | cut -f1)). Sur la cible : install.sh --offline-bundle $out"
+  # le paquet voyage souvent sur un support partagé : son empreinte, notée ici et comparée sur le site (canal
+  # distinct : registre papier, téléphone), atteste qu'il n'a pas été modifié en chemin
+  info "Empreinte du paquet (à noter, puis à vérifier au chargement) : $(sha256sum "$tmp/SHA256SUMS" | cut -c1-64)"
 }
 
 cmd_load() {
   need_root
   local b="${1:?Usage : sovra load <fichier.tar>}" tmp
-  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
+  tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:-}"; trap - RETURN' RETURN
   tar -C "$tmp" -xf "$b"
   ( cd "$tmp" && sha256sum -c --quiet SHA256SUMS ) || die "Intégrité du paquet compromise (SHA256)."
+  local f2 hors=()   # un fichier ajouté en chemin, absent de SHA256SUMS (donc de l'empreinte), n'est jamais utilisé
+  for f2 in "$tmp"/*; do
+    [[ "$(basename "$f2")" == SHA256SUMS ]] || grep -q "  \./$(basename "$f2")\$" "$tmp/SHA256SUMS" || grep -q "  $(basename "$f2")\$" "$tmp/SHA256SUMS" || hors+=("$(basename "$f2")")
+  done
+  (( ${#hors[@]} == 0 )) || die "Paquet altéré : fichier(s) non répertorié(s) dans ses empreintes (${hors[*]}) — chargement refusé."
+  local emp; emp="$(sha256sum "$tmp/SHA256SUMS" | cut -c1-64)"
+  if [[ -n "${SOVRA_EMPREINTE_PAQUET:-}" ]]; then
+    [[ "${SOVRA_EMPREINTE_PAQUET,,}" == "$emp" ]] || die "Empreinte du paquet $emp différente de celle notée à sa construction : paquet modifié en chemin, chargement refusé."
+    ok "Empreinte du paquet conforme à celle notée à sa construction"
+  else
+    warn "Empreinte du paquet : $emp — comparez-la à celle affichée par « sovra bundle » (ou fixez SOVRA_EMPREINTE_PAQUET)."
+  fi
   info "Chargement des images…"
   hl_charger "$tmp" || die "Images du paquet non conformes (identifiants) : chargement refusé."
   for f in "$tmp"/vol-*.tar; do
@@ -775,26 +815,39 @@ cmd_load() {
 
 cmd_backup() {
   need_root
+  umask 077   # dumps, secrets, coffre : jamais lisibles par d'autres, ni après copie hors du serveur (rsync -a, cp -p)
+  verrou_cycle "Sauvegarde" "${SOVRA_ATTENTE_VERROU_S:-3600}"   # attend la fin d'une mise à jour ou d'une restauration
   local dir ts echecs=0; ts="$(date +%Y%m%d-%H%M%S)"; dir="${1:-/var/backups/sovra}/$ts"
   mkdir -p "$dir"; chmod 700 "$dir"
   step "Sauvegarde → $dir"
   # Chaque élément est contrôlé : une sauvegarde en échec n'est JAMAIS présentée comme réussie, n'a pas de
   # SHA256SUMS (donc n'est pas restaurable) et ne déclenche pas la suppression des anciennes sauvegardes.
   _element() { local nom="$1"; shift; if "$@"; then ok "$nom"; else err "$nom : en échec"; echecs=$((echecs + 1)); fi; }
+  # services ATTENDUS (configurés), pas seulement ceux qui tournent : un service arrêté est un échec, sinon ses
+  # données manqueraient en silence et la rotation finirait par supprimer les dernières sauvegardes qui les ont
+  local configures actifs; configures="$(dc config --services 2>/dev/null)"; actifs="$(dc ps --services 2>/dev/null)"
+  _attendu() {
+    grep -qx "$1" <<<"$configures" || return 1
+    grep -qx "$1" <<<"$actifs" && return 0
+    err "$2 : service $1 configuré mais arrêté — données NON sauvegardées"; echecs=$((echecs + 1)); return 1
+  }
   _element "PostgreSQL" bash -o pipefail -c 'source "$SOVRA_HOME/lib/common.sh"; dc exec -T bastion-postgres pg_dumpall -U sovra | gzip > "$1" && [[ -s "$1" ]]' _ "$dir/postgres.sql.gz"
-  if dc ps --services 2>/dev/null | grep -qx atrium-mongo; then
-    _element "MongoDB" bash -o pipefail -c 'source "$SOVRA_HOME/lib/common.sh"; dc exec -T atrium-mongo sh -c '"'"'mongodump --quiet --archive --gzip -u sovra -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin'"'"' > "$1"' _ "$dir/mongo.archive.gz"
+  if _attendu atrium-mongo MongoDB; then   # mot de passe lu DANS le conteneur depuis un fichier, jamais en argument
+    _element "MongoDB" bash -o pipefail -c 'source "$SOVRA_HOME/lib/common.sh"; dc exec -T atrium-mongo sh -c '"'"'umask 077; f="$(mktemp)"; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > "$f"; mongodump --quiet --archive --gzip -u sovra --config="$f" --authenticationDatabase admin; r=$?; rm -f "$f"; exit $r'"'"' > "$1" && [[ -s "$1" ]]' _ "$dir/mongo.archive.gz"
   fi
-  if dc ps --services 2>/dev/null | grep -qx codex-qdrant; then   # un instantané PAR COLLECTION (restaurable par l'API)
+  if _attendu codex-qdrant Qdrant; then   # un instantané PAR COLLECTION (restaurable par l'API)
     local cols col snap url; url="$(_qdrant_url)"
-    cols="$(curl -fsS -H "api-key: $(env_get QDRANT_API_KEY)" "$url/collections" \
+    cols="$(qdrant_api "$url/collections" \
       | python3 -c 'import json,sys;print(" ".join(c["name"] for c in json.load(sys.stdin)["result"]["collections"]))')" \
       || { err "Qdrant : liste des collections illisible"; echecs=$((echecs + 1)); cols=""; }
     for col in $cols; do
-      snap="$(curl -fsS -X POST -H "api-key: $(env_get QDRANT_API_KEY)" "$url/collections/$col/snapshots" \
-        | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"]["name"])')" \
-        && docker cp "sovra-codex-qdrant-1:/qdrant/snapshots/$col/$snap" "$dir/qdrant-col-$col.snapshot" >/dev/null \
-        && ok "Qdrant : collection $col" || { err "Qdrant : collection $col en échec"; echecs=$((echecs + 1)); }
+      if snap="$(qdrant_api -X POST "$url/collections/$col/snapshots" | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"]["name"])')" \
+         && docker cp "sovra-codex-qdrant-1:/qdrant/snapshots/$col/$snap" "$dir/qdrant-col-$col.snapshot" >/dev/null; then
+        ok "Qdrant : collection $col"
+        qdrant_api -X DELETE "$url/collections/$col/snapshots/$snap" >/dev/null || true   # pas d'accumulation
+      else
+        err "Qdrant : collection $col en échec"; echecs=$((echecs + 1))
+      fi
     done
   fi
   if docker volume inspect sovra_aegis-vault >/dev/null 2>&1; then
@@ -803,25 +856,44 @@ cmd_backup() {
   if docker volume inspect sovra_bastion-s3 >/dev/null 2>&1; then  # stockage objet : originaux, lakehouse, MLflow…
     _element "Stockage objet S3" docker run --rm -v sovra_bastion-s3:/v:ro -v "$dir:/out" "$(env_get IMG_NGINX)" tar -C /v -czf /out/s3.tgz .
   fi
+  # Configuration et secrets. versions.env n'en fait pas partie : c'est du CODE (remplacé à chaque mise à jour) ;
+  # le restaurer mêlerait deux versions. vault-init.json (parts de descellement, jeton racine) n'est JAMAIS rangé à
+  # côté du coffre : qui aurait la sauvegarde aurait le coffre et de quoi l'ouvrir.
   local extra=()
-  for f in sovra.yaml versions.env .env connecteurs.yaml connecteurs.secrets.env decisions.yaml evaluation.yaml \
-           recherche.yaml donnees.yaml generated/certs generated/secrets; do
+  for f in sovra.yaml .env connecteurs.yaml connecteurs.secrets.env decisions.yaml evaluation.yaml \
+           recherche.yaml donnees.yaml generated/certs generated/secrets marque packs-banque; do
     [[ -e "$SOVRA_HOME/$f" ]] && extra+=("$f")
   done
-  _element "Configuration et secrets" tar -C "$SOVRA_HOME" -czf "$dir/config.tgz" "${extra[@]}"
+  _element "Configuration et secrets" tar -C "$SOVRA_HOME" --exclude='generated/secrets/vault-init.json' -czf "$dir/config.tgz" "${extra[@]}"
+  if [[ -f "$SOVRA_HOME/VERSION" ]]; then tr -d '[:space:]' < "$SOVRA_HOME/VERSION"; else echo inconnue; fi > "$dir/VERSION"
+  # fichiers produits DANS des conteneurs (coffre, S3, instantanés Qdrant) : leur umask n'est pas le nôtre
+  chmod 600 "$dir"/* 2>/dev/null || true
   if (( echecs )); then
     echo "$echecs élément(s) en échec le $(date -Is)" > "$dir/INCOMPLETE"
     err "Sauvegarde INCOMPLÈTE ($echecs élément(s) en échec) : $dir — non restaurable, anciennes sauvegardes conservées."
+    _rotation_incompletes "$(dirname "$dir")"
     exit 1
   fi
   ( cd "$dir" && sha256sum ./* > SHA256SUMS ) || die "Empreintes de la sauvegarde impossibles à calculer"
   ok "Sauvegarde terminée : $dir"
-  # Rétention : seules les N dernières sauvegardes COMPLÈTES sont gardées (SOVRA_SAUVEGARDES_GARDEES, 7 par défaut)
+  # Rétention : seules les N dernières sauvegardes COMPLÈTES sont gardées (SOVRA_SAUVEGARDES_GARDEES, 7 par défaut,
+  # jamais moins d'une : celle qui vient d'être faite)
   local garder="${SOVRA_SAUVEGARDES_GARDEES:-7}" parent; parent="$(dirname "$dir")"
+  [[ "$garder" =~ ^[0-9]+$ ]] && (( garder >= 1 )) || garder=1
   find "$parent" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | sort -r \
-    | while read -r d; do [[ -f "$parent/$d/SHA256SUMS" && ! -f "$parent/$d/INCOMPLETE" ]] && echo "$d"; done \
+    | while read -r d; do if [[ -f "$parent/$d/SHA256SUMS" && ! -f "$parent/$d/INCOMPLETE" ]]; then echo "$d"; fi; done \
     | tail -n +"$((garder + 1))" \
     | while read -r vieux; do rm -rf "${parent:?}/$vieux" && info "Ancienne sauvegarde supprimée : $vieux"; done
+  _rotation_incompletes "$parent"
+}
+
+# Sauvegardes INCOMPLÈTES : jamais restaurables ; seules les 2 plus récentes sont gardées (diagnostic), sinon des
+# échecs répétés rempliraient le disque (copies complètes du stockage objet)
+_rotation_incompletes() {
+  local parent="$1"
+  find "$parent" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' | sort -r \
+    | while read -r d; do if [[ -f "$parent/$d/INCOMPLETE" ]]; then echo "$d"; fi; done | tail -n +3 \
+    | while read -r vieux; do rm -rf "${parent:?}/$vieux" && info "Sauvegarde incomplète supprimée : $vieux"; done
 }
 
 cmd_uninstall() {

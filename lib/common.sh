@@ -35,6 +35,29 @@ EOF
 need_root() { [[ $EUID -eq 0 ]] || die "Cette commande doit être lancée en root (sudo)."; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Verrou du cycle de vie : sauvegarde, restauration, mise à jour et retour arrière ne tournent jamais en même temps
+# (une sauvegarde pendant une restauration capturerait une base à moitié rejouée, puis supprimerait une bonne
+# sauvegarde à la rotation). Le même fichier est verrouillé par lib/upgrade.py (fcntl).
+#   verrou_cycle "sauvegarde" [attente_s]   (sans attente : échec immédiat si une autre opération est en cours)
+VERROU_CYCLE="${SOVRA_VERROU_CYCLE:-/run/sovra-cycle.lock}"
+verrou_cycle() {
+  local quoi="$1" attente="${2:-0}"
+  exec 9>>"$VERROU_CYCLE"
+  if (( attente > 0 )); then
+    flock -w "$attente" 9 || die "$quoi : une autre opération (sauvegarde, restauration, mise à jour) est en cours depuis plus de ${attente} s."
+  else
+    flock -n 9 || die "$quoi refusée : une autre opération (sauvegarde, restauration, mise à jour) est en cours. Réessayez ensuite."
+  fi
+}
+
+# Requête à l'API Qdrant : la clé passe par un fichier 0600 (jamais dans les arguments, visibles dans « ps »)
+qdrant_api() {
+  local h rc=0; h="$(umask 077; mktemp)"
+  printf 'api-key: %s\n' "$(env_get QDRANT_API_KEY)" > "$h"
+  curl -fsS -H @"$h" "$@" || rc=$?
+  rm -f "$h"; return "$rc"
+}
+
 # Lit une variable de .env sans l'exécuter
 env_get() {
   local key="$1" file="${2:-$SOVRA_HOME/.env}"
