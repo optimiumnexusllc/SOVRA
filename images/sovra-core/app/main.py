@@ -190,6 +190,8 @@ async def lifespan(app):
             await STATE["codex"].on_decision(a)
     from .chaines import Chaines
     STATE["chaines"] = Chaines(store, llm, bank.get("chaines"), demo=settings.DEMO, decisions=decisions)
+    from .tresorerie import Tresorerie
+    STATE["tresorerie"] = STATE["chaines"].tresorerie = Tresorerie(bank.get("tresorerie"))
 
     async def chaine_hook(phase, a):
         # seules les demandes créées par le moteur des chaînes (jamais une proposition de l'IA qui imiterait le payload)
@@ -197,7 +199,8 @@ async def lifespan(app):
             STATE["chaines"].cal = await _cal()
             await STATE["chaines"].on_decision(a)
     decisions.hooks.update(octroi_credit=chaine_hook, derogation_credit=chaine_hook, reponse_reclamation=chaine_hook,
-                           revue_kyc=chaine_hook, restructuration_credit=chaine_hook, geste_fidelisation=chaine_hook)
+                           revue_kyc=chaine_hook, restructuration_credit=chaine_hook, geste_fidelisation=chaine_hook,
+                           commande_fonds=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2024,7 +2027,8 @@ async def chaines_ouvertures_rapport(user=Depends(auth.require(*CHAINES_ROLES)))
     if r and r.get("par") not in ("SOVRA", "Démonstration", user.get("name")):
         r = {**r, "par": "une personne habilitée"}     # jamais le nom d'une personne d'une autre filiale
     peut = bool(set(user.get("roles") or []) & set(OUVERTURES_ROLES)) and not (user.get("service") or user.get("passerelle"))
-    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "regularisations",
+    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes",
+                                                      "regularisations",
                                                       "ignores", "inactif", "plafond")}
             | {"erreurs": len((r or {}).get("erreurs") or [])} if r else None,
             "parametres": ch.params["ouverture_auto"], "peut_lancer": peut}
@@ -2042,9 +2046,47 @@ async def chaines_ouvertures_lancer(user=Depends(auth.require(*OUVERTURES_ROLES)
     # le passage couvre toute la plateforme : seuls des volumes reviennent (aucune référence d'une autre filiale)
     if r.get("deja_en_cours"):
         raise HTTPException(409, "un passage d'ouverture automatique est déjà en cours")
-    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "regularisations", "ignores",
+    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "regularisations",
+                                  "ignores",
                                   "inactif", "plafond")} | \
         {"erreurs": len(r.get("erreurs") or []), "sources": len(r.get("sources") or [])}
+
+
+# ── Prévision de trésorerie des agences et GAB ───────────────────────────────
+TRESORERIE_ROLES = ("responsable", "direction")   # encaisses et calendrier des transports : donnée de sûreté
+
+
+async def _tresorerie(user, force=False):
+    ch = await _chaines()
+    r = await S["tresorerie"].points(tools.REGISTRY, groupe.filiale_de(user) if groupe.actif() else None, ch.cal, force,
+                                     entrees=await ch.entrees_tresorerie())
+    await audit.record("tresorerie.consultation", user.get("name"), None, points=len(r["points"]))
+    commandes = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "approvisionnement"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            commandes[str((d.get("donnees") or {}).get("point_id"))] = {"id": d["did"], "reference": d["reference"],
+                                                                         "statut": d["statut"]}
+    return r, commandes
+
+
+@app.get("/api/tresorerie")
+async def tresorerie_points(user=Depends(auth.require(*TRESORERIE_ROLES))):
+    r, commandes = await _tresorerie(user)
+    pts = [{k: v for k, v in a.items() if k not in ("historique", "prevision")}
+           | {"commande": commandes.get(a["point_id"]), "solde_prevu_fin": (a["prevision"][-1]["solde"] if a["prevision"] else None)}
+           for a in r["points"]]
+    return {"points": pts, "erreurs": len(r["erreurs"]), "parametres": r["parametres"],
+            "peut_commander": bool(set(user.get("roles") or []) & {"responsable", "direction"})}
+
+
+@app.get("/api/tresorerie/points/{point_id}")
+async def tresorerie_point(point_id: str, user=Depends(auth.require(*TRESORERIE_ROLES))):
+    r, commandes = await _tresorerie(user)
+    a = next((a for a in r["points"] if a["point_id"] == point_id), None)
+    if not a:
+        raise HTTPException(404, "Point introuvable")
+    return a | {"commande": commandes.get(point_id)}
 
 
 class ChaineTexte(BaseModel):

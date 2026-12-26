@@ -987,7 +987,76 @@ FIDELISATION = {
     ],
 }
 
-DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION)}
+# ══ Chaîne 6 : commande de fonds (approvisionnement et remontée des agences et GAB) ═══
+def _cf_apres_verification(ch, d):
+    x = d["donnees"]
+    prop = float(x.get("montant_propose") or 0)
+    if prop and abs(float(x["montant_retenu"]) - prop) > 0.1 * prop and len(x.get("motif_ecart") or "") < 15:
+        raise ChaineError("montant retenu éloigné de plus de 10 % de la proposition : motif obligatoire (15 caractères)")
+    if x.get("date_rupture") and x["date_retenue"] >= x["date_rupture"] and len(x.get("motif_ecart") or "") < 15:
+        raise ChaineError("date retenue au jour de la rupture prévue ou après : motif obligatoire (15 caractères)")
+
+
+def _cf_apres_execution(ch, d):
+    x = d["donnees"]
+    if float(x["montant_execute"]) != float(x["montant_retenu"]) and len(x.get("motif_execution") or "") < 15:
+        raise ChaineError("montant exécuté différent du montant décidé : motif obligatoire (15 caractères)")
+    if float(x["montant_execute"]) > float(x["montant_retenu"]):
+        raise ChaineError("montant exécuté supérieur au montant décidé à quatre yeux : nouvelle commande nécessaire")
+
+
+def _cf_demande(ch, d):
+    x = d["donnees"]
+    sens = "Approvisionnement" if x["sens"] == "approvisionnement" else "Remontée de fonds"
+    return {"kind": "commande_fonds", "risk": "modere",
+            "title": f"{sens} — {x['point']} — {montant(x['montant_retenu'], x.get('devise') or 'XOF')}",
+            "summary": f"{sens} prévu le {x['date_retenue']} ; proposé {montant(x['montant_propose'], x.get('devise') or 'XOF')}, "
+                   f"retenu {montant(x['montant_retenu'], x.get('devise') or 'XOF')}."
+                       + (f" Rupture prévue le {x['date_rupture']}." if x.get("date_rupture") else "")
+                       + (f" Écart à la proposition : {x['motif_ecart']}" if x.get("motif_ecart") else "") + DETAIL,
+            "montant": x["montant_retenu"], "devise": x.get("devise") or "XOF"}
+
+
+APPROVISIONNEMENT = {
+    "id": "approvisionnement", "nom": "Commande de fonds", "titre": "Commande de fonds — agences et GAB",
+    "prefixe": "CDF",
+    "description": "Proposition issue de la prévision de trésorerie (ou d'une personne), vérification et ajustement, "
+                   "décision à quatre yeux selon le montant, exécution confirmée avec la référence du transport.",
+    "createurs": ["responsable", "direction"], "sla_total_jours": 3,
+    "issues": {"execute": "Exécutée"},
+    "etapes": [
+        {"id": "proposition", "titre": "Proposition", "type": "saisie", "roles": ["responsable", "direction"],
+         "sla_jours": 1, "champs": [
+             {"id": "point_id", "libelle": "Identifiant du point", "obligatoire": True, "min_car": 2, "max_car": 60},
+             {"id": "point", "libelle": "Point (agence ou GAB)", "obligatoire": True, "min_car": 2, "max_car": 120},
+             {"id": "sens", "libelle": "Sens", "type": "choix", "obligatoire": True, "choix": ["approvisionnement", "remontee"]},
+             {"id": "montant_propose", "libelle": "Montant proposé", "type": "nombre", "obligatoire": True, "min": 1},
+             # devise OBLIGATOIRE, jamais supposée : elle fixe le palier de signatures
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES, "obligatoire": True},
+             {"id": "date_livraison", "libelle": "Date de livraison souhaitée", "type": "date", "obligatoire": True},
+             {"id": "date_rupture", "libelle": "Date de rupture prévue", "type": "date"},
+             {"id": "justification", "libelle": "Justification", "obligatoire": True, "min_car": 15, "max_car": 2000}]},
+        {"id": "verification", "titre": "Vérification et ajustement", "type": "saisie", "roles": ["responsable", "direction"],
+         "sla_jours": 1, "autre_que": ["proposition"], "apres": _cf_apres_verification, "champs": [
+             {"id": "montant_retenu", "libelle": "Montant retenu", "type": "nombre", "obligatoire": True, "min": 1},
+             {"id": "date_retenue", "libelle": "Date retenue", "type": "date", "obligatoire": True},
+             {"id": "coupures", "libelle": "Répartition des coupures", "max_car": 500},
+             {"id": "motif_ecart", "libelle": "Motif d'écart à la proposition", "max_car": 1000}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 1,
+         "demande": _cf_demande, "si_refus": {"retour": "verification"}},
+        {"id": "execution", "titre": "Exécution confirmée", "type": "saisie", "roles": ["responsable", "direction"],
+         # qui a fixé le montant ou signé la décision ne déclare pas la réception des fonds
+         "sla_jours": 2, "termine": "execute", "apres": _cf_apres_execution, "autre_que": ["verification", "decision"],
+         "champs": [
+             {"id": "reference_transport", "libelle": "Référence du transport de fonds", "obligatoire": True,
+              "min_car": 3, "max_car": 60},
+             {"id": "date_execution", "libelle": "Date d'exécution", "type": "date", "obligatoire": True},
+             {"id": "montant_execute", "libelle": "Montant exécuté", "type": "nombre", "obligatoire": True, "min": 1},
+             {"id": "motif_execution", "libelle": "Motif d'écart à l'exécution", "max_car": 1000}]},
+    ],
+}
+
+DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT)}
 
 # Paramètres de la banque : VALEURS D'EXEMPLE, à fixer selon sa politique et la réglementation applicable
 PARAMETRES = {
@@ -1049,6 +1118,7 @@ def verifier_definitions():
 class Chaines:
     def __init__(self, store, llm=None, cfg=None, demo=False, decisions=None):
         self.store, self.llm, self.demo, self.decisions = store, llm, demo, decisions
+        self.tresorerie = None   # prévision de trésorerie (app/tresorerie.py), branchée par main
         self.params = copy.deepcopy(PARAMETRES)
         for cid, over in ((cfg or {}).items() if isinstance(cfg, dict) else []):
             if cid in self.params and isinstance(over, dict):
@@ -1087,7 +1157,7 @@ class Chaines:
             out.append({"id": c["id"], "nom": c["nom"], "titre": c["titre"], "description": c["description"],
                         "prefixe": c["prefixe"], "sla_total_jours": c["sla_total_jours"], "issues": c["issues"],
                         "peut_creer": bool(roles & set(c["createurs"])),
-                        "etapes": etapes, "parametres": self.params[c["id"]]})
+                        "etapes": etapes, "parametres": self.params.get(c["id"], {})})
         return out
 
     # ── Persistance (bail exclusif : deux personnes n'avancent jamais le même dossier en même temps) ──
@@ -1160,7 +1230,7 @@ class Chaines:
         if (deja := await self._deja_suivi(chaine, filiale, saisie)) is not None:
             raise ChaineError(f"déjà suivi par le dossier {deja['reference']} (en cours)")
         cles = {"cle": self._cle(None, chaine, filiale, saisie)} \
-            if chaine in ("recouvrement", "kyc_revue", "fidelisation") else None
+            if chaine in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement") else None
         if chaine == "fidelisation":
             cles["cle_nom"] = self._cle_nom(None, filiale, saisie)
         return await self._nouveau(c, saisie, filiale, user, cles)
@@ -1212,7 +1282,8 @@ class Chaines:
         ouverts pour la même clé (client ou crédit, par filiale). « filiale » : passage limité à cette filiale
         (lancement manuel) ; sinon toute la plateforme (instance de traitement). Plafonné ; compte rendu en volumes."""
         cfg = self.params["ouverture_auto"]
-        rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "regularisations": 0,
+        rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
+                   "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
         if not cfg.get("actif"):
@@ -1243,6 +1314,8 @@ class Chaines:
                     ouverts |= {d.get("cle_nom"), self._cle_nom(d)}
         reste = cfg["max_par_passage"]
         presents_par_source = {}
+        # ruptures de trésorerie D'ABORD : ce sont les plus urgentes (le plafond n'est jamais consommé avant elles)
+        reste = await self._ouvrir_commandes(cfg, rapport, registre, dans, ouverts, reste, renouveler)
         limite = (_aujourdhui() + timedelta(days=int(cfg["kyc_anticipation_jours"]))).isoformat()
         kyc = [d for d in await self.store.list_objects_filtre(KIND, egal={"chaine": "kyc_revue"})
                if d.get("did") and not d.get("illisible") and dans(d.get("filiale"))]
@@ -1327,6 +1400,7 @@ class Chaines:
             log.warning("ouvertures automatiques : %d erreur(s) : %s", len(rapport["erreurs"]), rapport["erreurs"][:10])
         await audit.record("chaine.ouvertures_auto", par, None, kyc=rapport["kyc"], recouvrement=rapport["recouvrement"],
                            fidelisation=rapport["fidelisation"], regularisations=rapport["regularisations"],
+                           commandes=rapport["commandes"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -1440,6 +1514,61 @@ class Chaines:
         rapport["tronque"] = any(x.get("tronque") for x in rapport["sources"])
         return reste
 
+    async def _ouvrir_commandes(self, cfg, rapport, registre, dans, ouverts, reste, renouveler):
+        """Commande de fonds proposée quand la prévision annonce une rupture dans le délai d'alerte (ou un excédent).
+        La proposition reste une proposition : vérification, décision à quatre yeux et exécution sont humaines."""
+        if self.tresorerie is None or reste <= 0:
+            return reste
+        try:
+            r = await self.tresorerie.points(registre, None, self.cal, force=True, entrees=await self.entrees_tresorerie())
+        except Exception as e:
+            rapport["erreurs"].append(f"prévision de trésorerie indisponible ({type(e).__name__})")
+            return reste
+        alerte = int(self.tresorerie.p["alerte_jours"])
+        for a in r["points"]:
+            rec = a.get("recommandation")
+            if reste <= 0:
+                break
+            if not rec or not dans(a.get("filiale")):
+                continue
+            if not rec.get("montant") or not a.get("devise"):
+                motif = "devise absente" if not a.get("devise") else (rec.get("alerte") or "montant nul")
+                rapport["erreurs"].append(f"commande de fonds non proposée : {motif}")
+                continue
+            if rec["sens"] == "approvisionnement" and (rec.get("jours_avant_rupture") or 0) > alerte:
+                continue
+            donnees = {"point_id": a["point_id"], "point": a["libelle"], "sens": rec["sens"],
+                       "montant_propose": rec["montant"], "devise": a["devise"], "date_livraison": rec["date_livraison"],
+                       "date_rupture": a.get("rupture") if rec["sens"] == "approvisionnement" else None,
+                       "justification": rec["justification"]}
+            k = self._cle(None, "approvisionnement", a.get("filiale"), donnees)
+            if k in ouverts:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("approvisionnement", donnees, a.get("filiale"), {
+                    "type": "prevision_tresorerie", "libelle": "proposée par la prévision de trésorerie",
+                    "connecteur": a.get("connecteur")}, k)
+                ouverts.add(k)
+                rapport["commandes"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"commande de fonds non ouverte ({type(e).__name__}) : {self._sans_valeur(e)}")
+        return reste
+
+    async def entrees_tresorerie(self, jours=15):
+        """Commandes de fonds EXÉCUTÉES récemment, par point : la prévision les intègre si la source ne les reflète pas
+        encore (jamais de seconde commande pour une livraison déjà faite)."""
+        depuis, out = (_aujourdhui() - timedelta(days=jours)).isoformat(), {}
+        for d in await self.store.list_objects_filtre(KIND, ["termine"], {"chaine": "approvisionnement"}):
+            x = d.get("donnees") or {}
+            if d.get("illisible") or str(x.get("date_execution") or "") < depuis:
+                continue
+            out.setdefault(str(x.get("point_id")), []).append(
+                {"date": x["date_execution"], "montant": x.get("montant_execute"), "sens": x.get("sens")})
+        return out
+
     def _cle_nom(self, d, filiale=None, donnees=None):
         """Seconde clé de la fidélisation, sur le NOM normalisé : un dossier ouvert sans identifiant (ou avec un
         identifiant différent) pour le même client n'est pas dupliqué."""
@@ -1462,7 +1591,7 @@ class Chaines:
         chaine = chaine or d["chaine"]
         x = donnees if donnees is not None else (d.get("donnees") or {})
         f = self._filiale_effective(filiale if d is None else d.get("filiale"))
-        valeur = {"recouvrement": x.get("reference_credit"),
+        valeur = {"recouvrement": x.get("reference_credit"), "approvisionnement": x.get("point_id"),
                   "fidelisation": x.get("client_id") or x.get("client")}.get(chaine, x.get("client"))
         valeur = " ".join(_plain(valeur).split())
         from .coffre import COFFRE, cle_index
@@ -1472,7 +1601,7 @@ class Chaines:
         return "h:" + _h.new(k, f"{chaine}:{f or ''}:{valeur}".encode(), hashlib.sha256).hexdigest()[:40]
 
     async def _deja_suivi(self, chaine, filiale, donnees):
-        if chaine not in ("recouvrement", "kyc_revue", "fidelisation"):
+        if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -1690,6 +1819,14 @@ class Chaines:
             return
         ed, par = d["etapes"][d["etape"]], a.get("decided_by") or "circuit de décision"
         d["demande"] = None
+        for sg in a.get("signatures") or []:      # les signataires comptent parmi les intervenants (étape « decision »)
+            if sg.get("par_id") or sg.get("par"):
+                ident = sg.get("par_id") or f"nom:{sg.get('par')}"
+                i = next((i for i in d["intervenants"] if i["id"] == ident), None)
+                if i is None:
+                    d["intervenants"].insert(0, {"id": ident, "nom": sg.get("par"), "etapes": [e["id"]]})
+                elif e["id"] not in i["etapes"]:
+                    i["etapes"].append(e["id"])
         if a["status"] == "approuvee":
             ed.update(statut="faite", fin=now_iso(), par=par, decision="approuvee")
             self._fait(d, "decision", par, e["id"], {"decision": "approuvée", "commentaire": a.get("comment")})

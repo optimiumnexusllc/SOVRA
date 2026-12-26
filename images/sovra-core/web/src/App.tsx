@@ -23,6 +23,7 @@ import Compliance from './pages/Compliance'
 import Agents from './pages/Agents'
 import Cases from './pages/Cases'
 import Operations from './pages/Operations'
+import Tresorerie from './pages/Tresorerie'
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
 export type Me = { sub: string; name: string; email?: string; roles: string[]; espaces: string[]; demo?: boolean
@@ -36,6 +37,7 @@ const NAV = [
   { id: 'assistant', label: 'Assistants IA', icon: Bot, section: 'Pilotage' },
   { id: 'agents', label: 'Agents & missions', icon: Rocket, section: 'Pilotage' },
   { id: 'operations', label: 'Opérations', icon: Factory, section: 'Métier' },
+  { id: 'tresorerie', label: 'Trésorerie', icon: Landmark, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -96,6 +98,7 @@ export default function App({ config }: { config: Config }) {
       case 'agents': return <Agents />
       case 'dossiers': return <Cases />
       case 'operations': return <Operations />
+      case 'tresorerie': return <Tresorerie />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

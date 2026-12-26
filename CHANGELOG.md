@@ -2,6 +2,52 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.39.0 — Prévision de trésorerie des agences et GAB, commandes de fonds à quatre yeux
+
+Chantier suivant de la feuille de route : prévoir les besoins en liquide de chaque agence et de chaque distributeur, et commander les fonds au bon moment. Documentation : [docs/tresorerie.md](docs/tresorerie.md).
+
+### Ce qui est livré
+- **Prévision déterministe et expliquée, point par point.**
+  - Base de calcul : médiane des mêmes jours de semaine, en période de paie ou hors paie. Chaque jour prévu dit quelle base a servi.
+  - Projection du solde à partir du dernier solde observé.
+  - Rupture : point vide ou sous son seuil. Excédent : au-delà de la capacité.
+- **Précision mesurée.** Chacun des 28 derniers jours est prévu avec les seules données antérieures, puis comparé au réalisé. La page affiche l'erreur moyenne sur les retraits ; aucun chiffre n'est estimé.
+- **Recommandations** :
+  - approvisionnement livré au plus tard le dernier jour ouvré avant la rupture, délai de transport respecté, montant pour 7 jours de couverture dans la limite de la capacité, arrondi au pas de la devise ;
+  - remontée de l'excédent sans jamais faire repasser le point sous son seuil.
+- **Sixième chaîne, « Commande de fonds »** :
+  - proposition (par la prévision ou par une personne) ;
+  - vérification par une autre personne, avec motif obligatoire au-delà de 10 % d'écart ;
+  - décision à quatre yeux (`commande_fonds`) sur le montant retenu ;
+  - exécution confirmée par une personne qui n'a ni vérifié ni signé, jamais au-delà du montant décidé.
+- **Ouverture automatique d'une commande** quand une rupture est prévue dans le délai d'alerte, ou un excédent. Ces commandes passent en premier dans chaque passage.
+- **Nouvelle capacité `tresorerie.flux`** et profil générique `tresorerie_points`, sans table supposée.
+- **Console** : page Trésorerie (points triés par urgence, courbe du solde réalisé puis prévu avec seuil et capacité nommés, infobulle, tableau jour par jour accessible, recommandation et commande). Elle est vérifiée sans violation WCAG 2.2 AA.
+
+### Relecture avant publication
+Un relecteur indépendant a confirmé que le cloisonnement par filiale et les quatre yeux tiennent, et n'a trouvé aucune faille XSS. Ses constats sur le calcul et les contrôles sont corrigés et testés :
+- **Seuil absent ou nul** : la rupture n'était jamais signalée pour un point vide. Désormais un point vide est toujours en rupture, et un seuil absent écarte le point avec un message.
+- **Remontée** : le montant pouvait dépasser l'encaisse du jour. Il est maintenant calculé à la date de la remontée, sans repasser sous le seuil.
+- **Arrondi hors XOF** : un pas unique d'un million donnait 0 ou un montant absurde en EUR. L'arrondi suit désormais un pas par devise, et une alerte apparaît si la capacité est saturée.
+- **Solde ancien** : la projection part du dernier solde observé, les jours écoulés sont prévus, et la donnée périmée est signalée.
+- **Livraison le jour même de la rupture** : elle est signalée comme urgente. La veille est ramenée au dernier jour ouvré.
+- **Devise** : obligatoire sur une commande, jamais supposée en XOF, puisqu'elle fixe le palier de signatures.
+- **Double commande** : une commande exécutée entre dans la projection tant que la source ne la reflète pas, ce qui évite d'en proposer une seconde.
+- **Exécution** : confirmée par une autre personne que le vérificateur et les signataires. Les signataires comptent désormais parmi les intervenants du dossier.
+- **Accès** : les encaisses et le calendrier des transports sont des données de sûreté. L'accès est limité aux responsables et à la direction, et chaque consultation est journalisée.
+- **Données de la source** : dates en double, type en majuscules, point présent dans deux connecteurs, lecture tronquée et libellé non textuel sont traités ou signalés, sans faire échouer la page.
+- **Performance** : calcul hors de la boucle d'évènements du serveur, lecture mise en cache avec un seul lecteur à la fois, boucles et paramètres bornés.
+
+### Limites connues
+- Les évènements exceptionnels (fêtes mobiles, élections) ne sont vus qu'à travers l'historique : le responsable ajuste à la vérification, avec un motif.
+- Le stock par coupure et le coût des tournées ne sont pas modélisés.
+- La précision affichée porte sur les retraits à un jour, pas sur le solde à plusieurs jours.
+
+### Vérifié
+- Lint, tests dédiés (prévision, commande de fonds, chaînes), 479 tests de SOVRA Core et 196 d'outillage, console reconstruite.
+- Accessibilité sans violation (WCAG 2.2 AA, 17 pages × 2 thèmes).
+- Recettes réelles sur ce commit avant publication.
+
 ## 3.38.0 — Fidélisation : risque de départ et opportunités commerciales
 
 Chantier suivant de la feuille de route : une cinquième chaîne de traitement pour retenir les clients qui décrochent et leur proposer les bonnes offres. Une limite de la 3.37 est aussi levée : les impayés régularisés sont désormais signalés. Documentation : [docs/chaines.md](docs/chaines.md).

@@ -44,7 +44,7 @@ type EtatEtape = { readonly id: string; readonly statut: string; readonly repris
 type Fait = { readonly t: string; readonly type: string; readonly par: string; readonly contenu: Readonly<Record<string, string | undefined>> }
 type Origine = { readonly type: string; readonly libelle?: string }
 type Ouvertures = {
-  readonly dernier: { le: string; par: string; kyc: number; recouvrement: number; fidelisation?: number; regularisations?: number; ignores: number; erreurs: number; inactif?: boolean } | null
+  readonly dernier: { le: string; par: string; kyc: number; recouvrement: number; fidelisation?: number; commandes?: number; regularisations?: number; ignores: number; erreurs: number; inactif?: boolean } | null
   readonly parametres: { actif: boolean; intervalle_h: number; kyc_anticipation_jours: number; recouvrement_jours_min: number; max_par_passage: number }
   readonly peut_lancer: boolean
 }
@@ -113,6 +113,7 @@ const LIB: Record<string, string> = {
   tarifs: 'Tarifs', qualite_service: 'Qualité de service', concurrence: 'Concurrence', demenagement: 'Déménagement', offre_digitale: 'Offre digitale',
   retenu: 'Client retenu', offre_souscrite: 'Offre souscrite', parti: 'Client parti', sans_suite: 'Sans suite',
   particulier: 'Particulier', professionnel: 'Professionnel', entreprise: 'Entreprise',
+  approvisionnement: 'Approvisionnement', remontee: 'Remontée de fonds', execute: 'Exécutée',
   preventif: 'préventif', amiable_precoce: 'amiable précoce', amiable: 'amiable', precontentieux: 'précontentieux',
 }
 const lib = (v: string): string => LIB[v] || v
@@ -204,8 +205,8 @@ function OuverturesAuto({ onDone }: { onDone: () => void }): JSX.Element | null 
   async function lancer(): Promise<void> {
     setBusy(true)
     try {
-      const x: { kyc: number; recouvrement: number; fidelisation: number; ignores: number; erreurs: number } = await api('/api/chaines/ouvertures', { method: 'POST', json: {} })
-      toast('ok', `${x.kyc} revue(s) KYC, ${x.recouvrement} recouvrement(s), ${x.fidelisation} fidélisation(s) ouverts · ${x.ignores} déjà suivi(s)${x.erreurs ? ` · ${x.erreurs} erreur(s)` : ''}`)
+      const x: { kyc: number; recouvrement: number; fidelisation: number; commandes: number; ignores: number; erreurs: number } = await api('/api/chaines/ouvertures', { method: 'POST', json: {} })
+      toast('ok', `${x.kyc} revue(s) KYC, ${x.recouvrement} recouvrement(s), ${x.fidelisation} fidélisation(s), ${x.commandes} commande(s) de fonds ouverts · ${x.ignores} déjà suivi(s)${x.erreurs ? ` · ${x.erreurs} erreur(s)` : ''}`)
       reload()
       onDone()
     } catch (e) { toast('err', message(e)) } finally { setBusy(false) }
@@ -216,10 +217,10 @@ function OuverturesAuto({ onDone }: { onDone: () => void }): JSX.Element | null 
       <div className="min-w-[260px] flex-1">
         <div className="font-semibold">Ouvertures automatiques</div>
         <div className="text-xs text-muted">
-          {p.actif ? `Toutes les ${p.intervalle_h} h : revues KYC à échéance (${p.kyc_anticipation_jours} j à l'avance), crédits en retard d'au moins ${p.recouvrement_jours_min} j et clients qui décrochent, lus en lecture seule dans le système de la banque. Jamais deux dossiers pour le même client ou crédit ; ${p.max_par_passage} au plus par passage.` : 'Désactivées par la banque (chaines.ouverture_auto.actif).'}
+          {p.actif ? `Toutes les ${p.intervalle_h} h : revues KYC à échéance (${p.kyc_anticipation_jours} j à l'avance), crédits en retard d'au moins ${p.recouvrement_jours_min} j, clients qui décrochent et ruptures de trésorerie prévues, lus en lecture seule dans le système de la banque. Jamais deux dossiers pour le même client ou crédit ; ${p.max_par_passage} au plus par passage.` : 'Désactivées par la banque (chaines.ouverture_auto.actif).'}
         </div>
       </div>
-      <div className="text-sm">{r ? <>Dernier passage {ago(r.le)} : <b>{r.kyc}</b> revue(s) KYC, <b>{r.recouvrement}</b> recouvrement(s), <b>{r.fidelisation ?? 0}</b> fidélisation(s), {r.regularisations ?? 0} régularisation(s) signalée(s), {r.ignores} déjà suivi(s){r.erreurs ? <span className="text-bad"> · {r.erreurs} erreur(s)</span> : ''}</> : <span className="text-muted">Aucun passage pour l'instant</span>}</div>
+      <div className="text-sm">{r ? <>Dernier passage {ago(r.le)} : <b>{r.kyc}</b> revue(s) KYC, <b>{r.recouvrement}</b> recouvrement(s), <b>{r.fidelisation ?? 0}</b> fidélisation(s), <b>{r.commandes ?? 0}</b> commande(s) de fonds, {r.regularisations ?? 0} régularisation(s) signalée(s), {r.ignores} déjà suivi(s){r.erreurs ? <span className="text-bad"> · {r.erreurs} erreur(s)</span> : ''}</> : <span className="text-muted">Aucun passage pour l'instant</span>}</div>
       {data.peut_lancer && p.actif && <button className="btn-ghost" disabled={busy} onClick={() => void lancer()}>{busy ? <Spinner /> : <RotateCcw size={14} aria-hidden />} Lancer maintenant</button>}
     </Card>
   )

@@ -1,6 +1,6 @@
 # Chaînes de traitement (« Opérations »)
 
-Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte cinq chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
+Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte six chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
 
 | Chaîne | Ce qu'elle couvre | Décision à quatre yeux |
 |---|---|---|
@@ -8,6 +8,7 @@ Les chaînes de traitement industrialisent les processus de production de la ban
 | **Réclamations** | Enregistrement, qualification et échéance, instruction, projet de réponse rédigé, relecture, validation, envoi | `reponse_reclamation`, avec des paliers selon l'indemnisation |
 | **Revue KYC** | Déclenchement, collecte, contrôle des pièces, recalcul expliqué du risque, synthèse rédigée, relecture par la conformité, validation, prochaine revue | `revue_kyc` |
 | **Fidélisation** | Signalement, risque de départ expliqué et offres éligibles du catalogue de la banque, plan de contact rédigé, contact, geste commercial si nécessaire, clôture | `geste_fidelisation`, seulement si un geste est proposé |
+| **Commande de fonds** | Proposition (prévision de trésorerie ou personne), vérification par une autre personne, décision, exécution confirmée — voir [docs/tresorerie.md](tresorerie.md) | `commande_fonds`, selon le montant retenu |
 | **Recouvrement** | Signalement, priorisation expliquée, plan d'action et script d'appel rédigés, contact, rééchelonnement si nécessaire, clôture | `restructuration_credit`, seulement si un rééchelonnement est demandé |
 
 ## Principes garantis par le moteur

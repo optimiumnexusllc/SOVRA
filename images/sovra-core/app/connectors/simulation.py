@@ -122,6 +122,37 @@ def generate(entity, params, solution):
         return [{"document_id": f"D{i}", "titre": t, "chemin": f"/ged/{t.lower().replace(' ', '_')}.pdf",
                  "modifie_le": str(today - timedelta(days=i * 11))}
                 for i, t in enumerate(["Procédure crédit", "Politique LCB-FT", "Grille tarifaire"])]
+    if entity == "flux_point":   # 6 points fictifs, saisonnalité hebdomadaire et pic de paie ; stables sur la journée
+        rj = _rnd("tresorerie", solution, str(today))
+        # (id, libellé, type, capacité, seuil, agence, retraits moyens, dépôts / retraits)
+        points = [("GAB-PLT-01", "GAB Plateau — siège", "gab", 60_000_000, 8_000_000, "Plateau", 7_500_000, 0),
+                  ("GAB-COC-02", "GAB Cocody Riviera", "gab", 40_000_000, 6_000_000, "Cocody", 1_900_000, 0),
+                  ("GAB-YOP-03", "GAB Yopougon marché", "gab", 40_000_000, 6_000_000, "Yopougon", 6_100_000, 0),
+                  ("AG-PLT", "Agence Plateau", "agence", 250_000_000, 40_000_000, "Plateau", 18_000_000, 0.95),
+                  ("AG-TRE", "Agence Treichville", "agence", 150_000_000, 25_000_000, "Treichville", 9_000_000, 1.45),
+                  ("GAB-AER-04", "GAB Aéroport", "gab", 50_000_000, 7_000_000, "Plateau", 1_500_000, 0)]
+        jours = max(14, min(int(params.get("jours") or 90), 400))
+        out = []
+        for pid, lib, typ, cap, seuil, agence, base, ratio_depots in points:
+            rp = _rnd("tresorerie", pid, str(today))
+            solde = cap * rp.uniform(0.45, 0.7)
+            for k in range(jours, 0, -1):
+                d = today - timedelta(days=k)
+                if typ == "agence" and d.weekday() >= 5:
+                    continue
+                hebdo = {4: 1.35, 5: 1.25, 6: 0.7, 0: 1.1}.get(d.weekday(), 1.0)
+                paie = 1.6 if d.day >= 25 or d.day <= 3 else 1.0
+                retraits = round(base * hebdo * paie * rp.uniform(0.85, 1.15), -3)
+                depots = round(base * ratio_depots * rp.uniform(0.85, 1.15), -3)
+                solde = solde - retraits + depots
+                if solde < seuil * 1.2:   # approvisionnement passé (fictif), pour un historique réaliste
+                    solde += round(cap * 0.6 - solde, -6)
+                if solde > cap * 0.97:    # remontée passée (fictive)
+                    solde -= round(solde - cap * 0.8, -6)
+                out.append({"point_id": pid, "libelle": lib, "type": typ, "date": str(d), "retraits": retraits,
+                            "depots": depots, "solde_fin_journee": round(solde, -3), "capacite_max": cap,
+                            "seuil_min": seuil, "devise": "XOF", "agence": agence})
+        return out
     if entity == "signal_client":   # clientèle fictive stable sur la journée, dont quelques clients qui décrochent
         rj = _rnd("signaux", solution, str(today))
         out = []

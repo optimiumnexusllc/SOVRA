@@ -1,0 +1,39 @@
+# ═══ Profil NEXUS : flux journaliers des agences et GAB (prévision de trésorerie) ═══
+# Source : gestion de caisse / monétique / core banking (soldes de fin de journée des caisses et des GAB).
+# HONNÊTETÉ : aucune table n'est supposée ; la DSI renseigne la requête (ou l'API) qui restitue, par point et par jour,
+# les retraits, les dépôts et le solde de fin de journée, avec la capacité et le seuil minimal du point ; la
+# reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
+# Lecture seule : aucune commande de fonds n'est passée par ce connecteur (chaîne « approvisionnement », humaine).
+nom: Trésorerie des agences et GAB
+editeur: Système de la banque
+ressource: core_banking
+description: "Flux journaliers des agences et GAB : prévision des retraits, ruptures et excédents, commandes de fonds."
+mode_conseille: sql
+roles: [responsable, direction]
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:TRESORERIE_TOKEN}"}
+    operations:
+      flux:
+        capacite: tresorerie.flux
+        parametres: [{nom: jours}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {point_id: A_RENSEIGNER, libelle: A_RENSEIGNER, type: A_RENSEIGNER, date: A_RENSEIGNER,
+                         retraits: A_RENSEIGNER, depots: A_RENSEIGNER, solde_fin_journee: A_RENSEIGNER,
+                         capacite_max: A_RENSEIGNER, seuil_min: A_RENSEIGNER, devise: A_RENSEIGNER}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:TRESORERIE_DB_USER}", mot_de_passe: "${env:TRESORERIE_DB_PASSWORD}"}
+    operations:
+      flux:
+        capacite: tresorerie.flux
+        parametres: [{nom: jours}]
+        max_lignes: 20000   # 90 jours × quelques centaines de points
+        requete: >-
+          SELECT A_RENSEIGNER AS point_id, A_RENSEIGNER AS libelle, A_RENSEIGNER AS type, A_RENSEIGNER AS date,
+          A_RENSEIGNER AS retraits, A_RENSEIGNER AS depots, A_RENSEIGNER AS solde_fin_journee,
+          A_RENSEIGNER AS capacite_max, A_RENSEIGNER AS seuil_min, A_RENSEIGNER AS devise FROM A_RENSEIGNER
+          WHERE A_RENSEIGNER >= :jours ORDER BY A_RENSEIGNER, A_RENSEIGNER

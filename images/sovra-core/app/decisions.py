@@ -69,6 +69,9 @@ DEFAUT = {
             {"jusqua": 300, "signatures": [["responsable"]]},
             {"jusqua": 5000, "signatures": [["responsable"]]},
             {"signatures": [["responsable"], ["direction"]]}],
+        "commande_fonds": [
+            {"jusqua": 100000, "signatures": [["responsable", "direction"]]},
+            {"signatures": [["responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -87,6 +90,7 @@ LIBELLES_TYPES = {
     "profil_reglementaire": "Profil réglementaire", "activation_connecteur": "Mise en service de connecteur",
     "octroi_credit": "Octroi de crédit", "reponse_reclamation": "Réponse à réclamation", "revue_kyc": "Revue KYC",
     "restructuration_credit": "Rééchelonnement de crédit", "geste_fidelisation": "Geste de fidélisation",
+    "commande_fonds": "Commande de fonds",
     "autre": "Action", "*": "Autres demandes"}
 
 
