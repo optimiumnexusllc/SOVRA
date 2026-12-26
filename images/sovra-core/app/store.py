@@ -501,6 +501,34 @@ class MemStore:
     async def delete_object(self, kind, oid):
         return self.objects.pop((kind, oid), None) is not None
 
+    async def create_object_if_absent(self, kind, oid, data):
+        """Création atomique : False si l'objet existe déjà (jamais écrasé)."""
+        if (kind, oid) in self.objects:
+            return False
+        await self.put_object(kind, oid, data)
+        return True
+
+    async def list_objects_filtre(self, kind, statuts=None, egal=None, au_plus=None):
+        """Objets SANS limite de nombre, filtrés sur des champs en clair (statut, égalités, borne supérieure)."""
+        out = []
+        for (k, oid), o in list(self.objects.items()):
+            x = o["data"]
+            if k != kind or (statuts and x.get("statut") not in statuts):
+                continue
+            if any(str(x.get(c)) != str(v) for c, v in (egal or {}).items()):
+                continue
+            if au_plus and not (x.get(au_plus[0]) and str(x[au_plus[0]]) <= str(au_plus[1])):
+                continue
+            out.append(await self.get_object(k, oid))
+        return out
+
+    async def put_object_si_bail(self, kind, oid, data, instance):
+        """Écriture CONDITIONNELLE : seulement si le bail de l'objet appartient toujours à « instance »."""
+        o = self.objects.get((kind, oid))
+        if not o or (o["data"].get("bail") or {}).get("instance") != instance:
+            return None
+        return await self.put_object(kind, oid, data)
+
     async def claim_object(self, kind, oid, instance, ttl_s, statut="en_cours"):
         """Bail exclusif sur un objet dans l'état « statut » (missions, envois) : pris si libre, expiré ou déjà à nous."""
         o = self.objects.get((kind, oid))
@@ -1043,6 +1071,41 @@ class PgStore:
 
     async def delete_object(self, kind, oid):
         return (await self.pool.execute("DELETE FROM core_objects WHERE kind=$1 AND id=$2", kind, oid)) != "DELETE 0"
+
+    async def create_object_if_absent(self, kind, oid, data):
+        """Création atomique : False si l'objet existe déjà (jamais écrasé)."""
+        data = _sceller(kind, data)
+        r = await self.pool.execute("INSERT INTO core_objects(kind,id,data) VALUES($1,$2,$3::jsonb) "
+                                    "ON CONFLICT (kind,id) DO NOTHING", kind, oid, json.dumps(data, default=str))
+        return r == "INSERT 0 1"
+
+    async def list_objects_filtre(self, kind, statuts=None, egal=None, au_plus=None):
+        """Objets SANS limite de nombre, filtrés côté base sur des champs en clair (noms de champs contrôlés)."""
+        cond, args = ["kind=$1"], [kind]
+        champ = re.compile(r"^[a-z_]{1,40}$")
+        if statuts:
+            args.append(list(statuts))
+            cond.append(f"data->>'statut' = ANY(${len(args)}::text[])")
+        for c, v in (egal or {}).items():
+            if not champ.match(c):
+                raise ValueError("champ de filtre invalide")
+            args.append(str(v))
+            cond.append(f"data->>'{c}' = ${len(args)}")
+        if au_plus:
+            if not champ.match(au_plus[0]):
+                raise ValueError("champ de filtre invalide")
+            args.append(str(au_plus[1]))
+            cond.append(f"data->>'{au_plus[0]}' <= ${len(args)}")
+        return [self._obj(r) for r in await self.pool.fetch(
+            "SELECT * FROM core_objects WHERE " + " AND ".join(cond), *args)]
+
+    async def put_object_si_bail(self, kind, oid, data, instance):
+        """Écriture CONDITIONNELLE et atomique : seulement si le bail appartient toujours à « instance »."""
+        data = _sceller(kind, data)
+        r = await self.pool.execute(
+            "UPDATE core_objects SET data=$3::jsonb, updated_at=now() WHERE kind=$1 AND id=$2 "
+            "AND data->'bail'->>'instance' = $4", kind, oid, json.dumps(data, default=str), instance)
+        return await self.get_object(kind, oid) if r == "UPDATE 1" else None
 
     async def claim_object(self, kind, oid, instance, ttl_s, statut="en_cours"):
         """Bail exclusif, atomique : une seule instance exécute une mission (ou un envoi) donné."""

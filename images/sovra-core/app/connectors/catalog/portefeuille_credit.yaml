@@ -1,0 +1,39 @@
+# ═══ Profil NEXUS : portefeuille de crédits en retard (impayés) ═══
+# Source : le système de la banque qui connaît les échéances (core banking, module crédit, entrepôt de données).
+# HONNÊTETÉ : chaque progiciel stocke les échéances à sa façon ; aucune table n'est supposée ici. La DSI renseigne
+# la requête (ou l'API) qui restitue, à la date d'arrêté, les crédits en retard avec les champs ci-dessous ; la
+# reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
+nom: Portefeuille crédit (impayés)
+editeur: Système de la banque
+ressource: core_banking
+description: "Crédits en retard de paiement : ouverture automatique des dossiers de prévention et de recouvrement."
+mode_conseille: sql
+roles: [conseiller, analyste-risque, responsable]
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:PORTEFEUILLE_TOKEN}"}
+    operations:
+      impayes:
+        capacite: credit.impayes
+        parametres: [{nom: jours_min}, {nom: limite}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {reference_credit: A_RENSEIGNER, client_id: A_RENSEIGNER, client: A_RENSEIGNER,
+                         encours: A_RENSEIGNER, impaye: A_RENSEIGNER, devise: A_RENSEIGNER,
+                         jours_retard: A_RENSEIGNER, nb_echeances_impayees: A_RENSEIGNER, date_arrete: A_RENSEIGNER}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:PORTEFEUILLE_DB_USER}", mot_de_passe: "${env:PORTEFEUILLE_DB_PASSWORD}"}
+    operations:
+      impayes:
+        capacite: credit.impayes
+        parametres: [{nom: jours_min}, {nom: limite}]
+        requete: >-
+          SELECT A_RENSEIGNER AS reference_credit, A_RENSEIGNER AS client_id, A_RENSEIGNER AS client,
+          A_RENSEIGNER AS encours, A_RENSEIGNER AS impaye, A_RENSEIGNER AS devise, A_RENSEIGNER AS jours_retard,
+          A_RENSEIGNER AS nb_echeances_impayees, A_RENSEIGNER AS date_arrete FROM A_RENSEIGNER
+          WHERE A_RENSEIGNER >= :jours_min ORDER BY A_RENSEIGNER DESC
+        # trier par jours de retard décroissants : au-delà du plafond de lignes, les retards les plus anciens passent
+        # en premier (le compte rendu signale une lecture tronquée)

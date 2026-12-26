@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import {
   AlarmClock, Bot, Calculator, CheckCircle2, CircleDashed, CircleSlash, Factory, FilePlus2, Gauge, Gavel, MessageSquare,
-  RotateCcw, Timer, UserRound, Users, XCircle, type LucideIcon,
+  RotateCcw, Sparkles, Timer, UserRound, Users, XCircle, type LucideIcon,
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { usePoll } from '../lib/hooks'
@@ -41,8 +41,14 @@ type Productions = {
 }
 type EtatEtape = { readonly id: string; readonly statut: string; readonly reprises?: number; readonly erreur?: string }
 type Fait = { readonly t: string; readonly type: string; readonly par: string; readonly contenu: Readonly<Record<string, string | undefined>> }
+type Origine = { readonly type: string; readonly libelle?: string }
+type Ouvertures = {
+  readonly dernier: { le: string; par: string; kyc: number; recouvrement: number; ignores: number; erreurs: number; inactif?: boolean } | null
+  readonly parametres: { actif: boolean; intervalle_h: number; kyc_anticipation_jours: number; recouvrement_jours_min: number; max_par_passage: number }
+  readonly peut_lancer: boolean
+}
 type Resume = {
-  readonly id: string; readonly reference: string; readonly titre: string; readonly statut: string; readonly libelle_statut: string
+  readonly id: string; readonly origine?: Origine | null; readonly reference: string; readonly titre: string; readonly statut: string; readonly libelle_statut: string
   readonly libelle_issue?: string | null; readonly nom_chaine: string; readonly priorite?: string; readonly en_retard: boolean
   readonly en_retard_etape: boolean; readonly a_traiter_par_moi: boolean; readonly jours_restants: number | null; readonly echeance?: string
   readonly etape_courante: { readonly id: string; readonly titre: string; readonly echeance?: string }
@@ -166,6 +172,7 @@ export default function Operations(): JSX.Element {
         <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {chaines.map(x => <CarteChaine key={x.id} c={x} onOpen={() => setChaine(x.id)} />)}
         </div>
+        <OuverturesAuto onDone={() => { reload(); reloadCat() }} />
       </>}
 
       <div className="mt-4 grid gap-4 xl:grid-cols-5">
@@ -177,6 +184,38 @@ export default function Operations(): JSX.Element {
       </div>
       {creer && <Nouveau c={creer} onClose={() => setCreer(null)} onDone={id => { setCreer(null); setFiltre('cours'); setChaine(creer.id); setSel(id); reload(); reloadCat() }} />}
     </div>
+  )
+}
+
+const RAFRAICHIR_OUVERTURES_MS = 30000
+
+function OuverturesAuto({ onDone }: { onDone: () => void }): JSX.Element | null {
+  const toast = useToast()
+  const { data, reload } = usePoll<Ouvertures>('/api/chaines/ouvertures', RAFRAICHIR_OUVERTURES_MS)
+  const [busy, setBusy] = useState(false)
+  if (!data) return null
+  const p = data.parametres, r = data.dernier
+  async function lancer(): Promise<void> {
+    setBusy(true)
+    try {
+      const x: { kyc: number; recouvrement: number; ignores: number; erreurs: number } = await api('/api/chaines/ouvertures', { method: 'POST', json: {} })
+      toast('ok', `${x.kyc} revue(s) KYC et ${x.recouvrement} dossier(s) de recouvrement ouverts · ${x.ignores} déjà suivi(s)${x.erreurs ? ` · ${x.erreurs} erreur(s)` : ''}`)
+      reload()
+      onDone()
+    } catch (e) { toast('err', message(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Card className="mt-4 flex flex-wrap items-center gap-4 px-5 py-4">
+      <Sparkles size={18} className="text-accent" aria-hidden />
+      <div className="min-w-[260px] flex-1">
+        <div className="font-semibold">Ouvertures automatiques</div>
+        <div className="text-xs text-muted">
+          {p.actif ? `Toutes les ${p.intervalle_h} h : revues KYC à échéance (${p.kyc_anticipation_jours} j à l'avance) et crédits en retard d'au moins ${p.recouvrement_jours_min} j lus en lecture seule dans le système de la banque. Jamais deux dossiers pour le même client ou crédit ; ${p.max_par_passage} au plus par passage.` : 'Désactivées par la banque (chaines.ouverture_auto.actif).'}
+        </div>
+      </div>
+      <div className="text-sm">{r ? <>Dernier passage {ago(r.le)} : <b>{r.kyc}</b> revue(s) KYC, <b>{r.recouvrement}</b> recouvrement(s), {r.ignores} déjà suivi(s){r.erreurs ? <span className="text-bad"> · {r.erreurs} erreur(s)</span> : ''}</> : <span className="text-muted">Aucun passage pour l'instant</span>}</div>
+      {data.peut_lancer && p.actif && <button className="btn-ghost" disabled={busy} onClick={() => void lancer()}>{busy ? <Spinner /> : <RotateCcw size={14} aria-hidden />} Lancer maintenant</button>}
+    </Card>
   )
 }
 
@@ -195,6 +234,7 @@ function Ligne({ d, actif, onClick }: { d: Resume; actif: boolean; onClick: () =
         <span className="font-mono">{d.reference}</span><span>{d.nom_chaine}</span>
         {estOuvert(d.statut) && <span>{d.etape_courante.titre}</span>}
         {d.a_traiter_par_moi && <span className="font-semibold text-accent">à traiter par vous</span>}
+        {d.origine && <span className="inline-flex items-center gap-1"><Sparkles size={11} aria-hidden /> ouvert par SOVRA</span>}
         {ech && <span className={d.en_retard_etape ? 'font-semibold text-bad' : ''}>{ech}</span>}
       </div>
     </button>
@@ -384,7 +424,7 @@ function FicheDossier({ id, onChange }: { id: string; onChange: () => void }): J
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-lg font-semibold">{d.titre}</div>
-          <div className="text-xs text-muted"><span className="font-mono">{d.reference}</span> · {def.titre} · ouvert par {d.cree_par} {ago(d.cree_le)}</div>
+          <div className="text-xs text-muted"><span className="font-mono">{d.reference}</span> · {def.titre} · ouvert par {d.cree_par} {ago(d.cree_le)}{d.origine?.libelle && ` (${d.origine.libelle})`}</div>
         </div>
         {prio && <Badge tone={prio.ton}>Priorité {prio.libelle}</Badge>}
         <Badge tone={STAT_TONE[d.statut]}>{libelleEtat(d)}</Badge>

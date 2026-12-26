@@ -492,3 +492,142 @@ def test_cloture_rééchelonnee_exige_une_decision():
         with pytest.raises(ChaineError, match="sans décision"):
             await ch.avancer(d["did"], "cloture", {"issue": "restructure", "commentaire_cloture": "Rééchelonné."}, FATOU)
     run(go())
+
+
+# ── 3.37 : ouvertures automatiques et écriture conditionnelle ────────────────
+class _Conn:
+    def __init__(self, lignes, filiale=None, actif=True):
+        self.cfg, self.ops, self.lignes, self.f = {"nom": "Portefeuille", "actif": actif}, {
+            "impayes": {"capacite": "credit.impayes"}}, lignes, filiale
+
+
+class _Registre:
+    def __init__(self, conns):
+        self.connectors, self.appels = conns, []
+
+    def filiale_de(self, c):
+        return c.f
+
+    async def call_meta(self, cid, op, params, user):
+        self.appels.append((cid, op, params, user.get("filiale")))
+        return [li for li in self.connectors[cid].lignes if li["jours_retard"] >= params["jours_min"]], {}
+
+
+IMPAYES = [{"reference_credit": "PRT-A", "client": "Client A", "encours": 5000, "impaye": 400, "devise": "EUR",
+            "jours_retard": 45, "nb_echeances_impayees": 2},
+           {"reference_credit": "PRT-B", "client": "Client B", "encours": 9000, "impaye": 100, "devise": "EUR",
+            "jours_retard": 0, "nb_echeances_impayees": 0}]
+
+
+def test_impayes_ouverts_automatiquement_sans_doublon_et_etapes_humaines_intactes():
+    async def go():
+        st, dec, ch = moteur()
+        reg = _Registre({"portefeuille": _Conn(IMPAYES)})
+        r = await ch.ouvertures_automatiques(reg)
+        assert r["recouvrement"] == 1 and r["erreurs"] == []          # PRT-B : aucun retard
+        d = (await ch.lister(None, "recouvrement"))[0]
+        assert d["cree_par"] == chaines.SYSTEME_NOM and d["intervenants"] == [] and d["origine"]["type"] == "impaye"
+        assert d["etapes"][d["etape"]]["id"] == "contact" and d["productions"]["priorisation"]["segment"] == "amiable"
+        r = await ch.ouvertures_automatiques(reg)                       # deuxième passage : déjà suivi
+        assert r["recouvrement"] == 0 and r["ignores"] == 1
+        assert len(await ch.lister(None, "recouvrement")) == 1
+        assert (await ch.dernier_rapport())["ignores"] == 1
+        # un dossier ouvert à la main pour le même crédit compte aussi comme déjà suivi
+        st2, dec2, ch2 = moteur()
+        await ch2.creer("recouvrement", {"client": "Client A", "reference_credit": "PRT-A", "encours": 5000,
+                                         "impaye": 400, "jours_retard": 45}, AWA)
+        assert (await ch2.ouvertures_automatiques(reg))["recouvrement"] == 0
+    run(go())
+
+
+def test_ouvertures_cloisonnees_plafonnees_et_desactivables():
+    async def go():
+        st, dec, ch = moteur(cfg={"ouverture_auto": {"max_par_passage": 1}})
+        lignes = [dict(IMPAYES[0], reference_credit=f"PRT-{i}", jours_retard=10 + i) for i in range(3)]
+        reg = _Registre({"p_sn": _Conn(lignes, filiale="sn"), "eteint": _Conn(lignes, actif=False)})
+        r = await ch.ouvertures_automatiques(reg)
+        assert r["recouvrement"] == 1 and [a[0] for a in reg.appels] == ["p_sn"] and reg.appels[0][3] == "sn"
+        assert (await ch.lister(None, "recouvrement"))[0]["filiale"] == "sn"
+        st, dec, ch = moteur(cfg={"ouverture_auto": {"actif": False}})
+        assert (await ch.ouvertures_automatiques(reg)).get("inactif") and not await ch.lister(None)
+    run(go())
+
+
+def test_revue_kyc_a_echeance_rouverte_une_seule_fois():
+    async def go():
+        st, dec, ch = moteur()
+        d = await ch.creer("kyc_revue", {"client": "Client K", "niveau_risque_actuel": "moyen", "motif": "periodique"}, IBRA)
+        d = await ch.avancer(d["did"], "collecte", {"identite_expiration": "2030-01-01", "justificatif_domicile_date":
+                                                    date.today().isoformat(), "activite": "Enseignante",
+                                                    "pays_residence": "SN", "origine_fonds": "Salaire"}, AWA)
+        d = await ch.avancer(d["did"], "relecture", {"synthese_validee": "s" * 70, "niveau_retenu": "moyen"}, AICHA)
+        d = await decider(st, dec, ch, d, DIR)
+        assert (await ch.ouvertures_automatiques(_Registre({})))["kyc"] == 0     # échéance dans 24 mois
+        o = st.objects[(chaines.KIND, d["did"])]
+        o["data"]["prochaine_revue"] = date.today().isoformat()
+        r = await ch.ouvertures_automatiques(_Registre({}))
+        assert r["kyc"] == 1
+        n = [x for x in await ch.lister(None, "kyc_revue") if x["statut"] == "en_cours"][0]
+        assert n["donnees"]["niveau_risque_actuel"] == "moyen" and n["etapes"][n["etape"]]["id"] == "collecte"
+        assert n["relance_de"] == d["did"]
+        assert (await ch.ouvertures_automatiques(_Registre({})))["kyc"] == 0
+    run(go())
+
+
+def test_ecriture_conditionnelle_au_bail():
+    async def go():
+        st, dec, ch = moteur()
+        d = await ch.creer("credit", credit(), AWA)
+        a = await ch._prendre(d["did"], "en_cours")
+        st.objects[(chaines.KIND, d["did"])]["data"]["bail"]["instance"] = "autre-requete"   # bail expiré puis repris
+        with pytest.raises(chaines.ChaineConflit, match="modifié entre-temps"):
+            await ch._sauver(a)
+        assert await st.put_object_si_bail(chaines.KIND, d["did"], {"did": d["did"]}, "mauvais") is None
+    run(go())
+
+
+def test_un_seul_passage_d_ouverture_a_la_fois():
+    async def go():
+        st, dec, ch = moteur()
+        await st.put_object("chaine_ouvertures", "verrou", {"statut": "pret", "bail": None})
+        assert await st.claim_object("chaine_ouvertures", "verrou", "autre-instance", 900, statut="pret")
+        r = await ch.ouvertures_automatiques(_Registre({"p": _Conn(IMPAYES)}))
+        assert r.get("deja_en_cours") and not await ch.lister(None)
+    run(go())
+
+
+def test_relecture_337_cle_aveugle_filiale_du_siege_revue_la_plus_recente_et_ouverture_manuelle_en_double():
+    async def go():
+        groupe.configurer(GROUPE)
+        try:
+            st, dec, ch = moteur()
+            # revue KYC antérieure à l'activation du groupe (sans filiale) : rouverte au SIÈGE, même lancée depuis SN
+            ancienne = await ch.creer("kyc_revue", {"client": "Client  K", "niveau_risque_actuel": "faible",
+                                                    "motif": "periodique"}, {**IBRA, "filiale": "ci", "filiales": ["ci"]})
+            o = st.objects[(chaines.KIND, ancienne["did"])]["data"]
+            o.update(statut="termine", filiale=None, prochaine_revue=date.today().isoformat(), cle=None)
+            o["donnees"]["niveau_retenu"] = "faible"
+            assert (await ch.ouvertures_automatiques(_Registre({}), filiale="sn"))["kyc"] == 0   # hors de SN
+            r = await ch.ouvertures_automatiques(_Registre({}))
+            assert r["kyc"] == 1
+            n = next(d for d in await ch.lister(None, "kyc_revue") if d["statut"] == "en_cours")
+            assert n["filiale"] == "ci" and n["cle"].startswith("h:") and "client" not in n["cle"].lower()
+            # même client, espaces différents, ouverture manuelle : refusée (déjà suivi)
+            with pytest.raises(ChaineError, match="déjà suivi"):
+                await ch.creer("kyc_revue", {"client": "Client K", "niveau_risque_actuel": "faible",
+                                             "motif": "periodique"}, {**IBRA, "filiale": "ci", "filiales": ["ci"]})
+            # une revue plus récente (même terminée) empêche de rouvrir l'ancienne
+            st.objects[(chaines.KIND, n["did"])]["data"].update(statut="termine", prochaine_revue="2099-01-01")
+            assert (await ch.ouvertures_automatiques(_Registre({})))["kyc"] == 0
+        finally:
+            groupe.configurer(None)
+    run(go())
+
+
+def test_impaye_incoherent_ecarte_sans_recopier_la_valeur():
+    async def go():
+        st, dec, ch = moteur()
+        reg = _Registre({"p": _Conn([dict(IMPAYES[0], impaye=99999, reference_credit="PRT-SECRET", devise="ZZZ")])})
+        r = await ch.ouvertures_automatiques(reg)
+        assert r["recouvrement"] == 0 and r["erreurs"] and "SECRET" not in str(r) and "ZZZ" not in str(r)
+    run(go())

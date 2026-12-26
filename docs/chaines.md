@@ -39,13 +39,30 @@ Ces principes ne dépendent pas de la bonne volonté de chaque chaîne : le mote
   - Un dossier n'est visible que dans sa filiale, et seulement par les rôles qui interviennent dans sa chaîne.
   - Le nom, les données, les productions et la chronologie sont chiffrés avec la clé de la filiale.
 - **Traçabilité.** Ouverture, étapes, productions, demandes, décisions, fins et abandons sont inscrits au journal d'audit chaîné, avec l'empreinte des contenus. Chaque dossier garde sa chronologie.
-- **Concurrence.** Un bail exclusif empêche deux personnes de faire avancer le même dossier en même temps. L'écriture vérifie que le bail appartient toujours à la requête : un bail expiré puis repris n'est jamais écrasé. Un écran périmé est refusé (« le dossier a évolué : actualisez »).
+- **Concurrence.** Un bail exclusif empêche deux personnes de faire avancer le même dossier en même temps. L'écriture est conditionnelle et atomique côté base : elle n'a lieu que si le bail appartient toujours à la requête. Un bail expiré puis repris n'est donc jamais écrasé. Un écran périmé est refusé (« le dossier a évolué : actualisez »).
 - **Aucune décision perdue.** Si le dossier est occupé quand la décision tombe, le moteur réessaie. S'il n'y parvient pas, la décision, déjà actée dans le circuit, est appliquée à la lecture suivante du dossier.
 - **Retours en arrière propres.** Quand une décision renvoie à une étape antérieure, les saisies et les productions des étapes à refaire sont effacées : aucun ancien motif ni aucune ancienne pièce ne sert une seconde fois.
 - **Données des demandes de décision.** Le titre et le résumé d'une demande ne contiennent ni le nom du client ni le contenu du dossier : la référence, le type, le montant et les éléments de décision seulement. Le détail se consulte dans le dossier, chiffré et réservé aux rôles de la chaîne. Les notifications ne citent que la référence.
 - **Contenu illisible protégé.** Si la clé de la filiale est indisponible, le dossier n'est jamais réécrit : son contenu chiffré est préservé.
 - **Abandon.** Il faut un motif. Une réclamation ou une revue KYC ne peut être abandonnée que par un responsable qui n'est pas intervenu sur le dossier. Un crédit ou un dossier de recouvrement peut l'être par son initiateur ou par un responsable.
 - **Reprise.** Une étape automatique en erreur, par exemple quand le modèle est indisponible, laisse le dossier à cette étape. Une personne la relance depuis la console.
+
+## Ouvertures automatiques
+
+Certains dossiers ne doivent pas dépendre de la mémoire de quelqu'un. L'instance de traitement les ouvre elle-même, toutes les 6 heures par défaut. Une personne habilitée (responsable, direction, conformité) peut aussi lancer un passage depuis la page Opérations.
+
+- **Revues KYC à échéance.** Quand la prochaine revue d'un client tombe dans les 30 jours (délai d'anticipation paramétrable), une nouvelle revue est ouverte. Elle reprend le client, le niveau de risque retenu et la date de la revue précédente. Une revue n'est rouverte qu'une seule fois.
+- **Crédits en retard.** SOVRA lit, en lecture seule, les crédits en retard dans le système de la banque (capacité `credit.impayes`) et ouvre un dossier de recouvrement pour chacun. La priorisation et le plan d'action sont préparés aussitôt.
+  - Le profil `portefeuille_credit` décrit ce que la DSI doit fournir : une requête ou une API qui renvoie, à la date d'arrêté, la référence du crédit, le client, l'encours, l'impayé, la devise, les jours de retard et le nombre d'échéances impayées.
+  - Aucune table de progiciel n'est supposée. La reconnaissance et la recette de mise en service (à quatre yeux) vérifient le résultat avant toute activation.
+  - Un connecteur rattaché à une filiale n'ouvre des dossiers que dans cette filiale.
+
+Garanties :
+- **Jamais de doublon.** Un crédit ou un client déjà suivi par un dossier ouvert, à la main ou automatiquement, est ignoré. Un seul passage tourne à la fois sur toute la plateforme (verrou en base).
+- **Aucune étape sautée.** SOVRA ouvre le dossier, puis toutes les étapes suivantes restent humaines. SOVRA n'est pas une personne : il ne compte pas parmi les intervenants, et le demandeur de toute décision reste la personne qui a agi en dernier.
+- **Données lues contrôlées.** Les valeurs lues passent par les mêmes contrôles de saisie que celles d'une personne. Une ligne invalide est écartée et comptée comme erreur.
+- **Plafond.** Au plus 50 ouvertures par passage (paramétrable).
+- **Traçabilité.** Chaque passage est inscrit au journal d'audit, en volumes. Le compte rendu affiché ne contient que des volumes : aucune référence d'une autre filiale.
 
 ## Paramètres de la banque
 
@@ -63,6 +80,12 @@ chaines:
     pays_vigilance: []              # liste de la banque (codes ISO) : aucune liste n'est fournie par défaut
     activites_sensibles: [bureau de change, casino, metaux precieux, immobilier]
     ratio_especes_revenus: 1.0
+  ouverture_auto:
+    actif: true
+    intervalle_h: 6
+    kyc_anticipation_jours: 30
+    recouvrement_jours_min: 1       # retard minimal pour ouvrir un dossier de prévention
+    max_par_passage: 50
   recouvrement:
     seuils_jours: [30, 90]          # amiable précoce ≤ 30 j < amiable ≤ 90 j < précontentieux
     montant_significatif: 1000000
@@ -81,6 +104,7 @@ Les paliers de signatures se règlent comme les autres types de demande, dans la
 | `GET /api/chaines/dossiers/{id}` | Fiche complète, définition et demande de décision en cours |
 | `POST /api/chaines/dossiers/{id}/etapes/{etape}` | Validation de l'étape de saisie en cours : `{"donnees": {…}}` |
 | `POST /api/chaines/dossiers/{id}/commentaire` · `/abandon` · `/reprise` | Commentaire, abandon motivé, relance d'une étape automatique en erreur |
+| `GET /api/chaines/ouvertures` · `POST /api/chaines/ouvertures` | Dernier passage d'ouverture automatique (en volumes) ; passage immédiat (responsable, direction, conformité ; 409 si un passage est déjà en cours) |
 
 Codes d'erreur :
 - **404** : dossier introuvable, ou hors de la filiale ou du besoin d'en connaître ;
@@ -91,5 +115,5 @@ Codes d'erreur :
 ## Limites connues
 
 - Les connecteurs restent en lecture seule. La mise en place d'un crédit, l'envoi d'une réponse et l'enregistrement d'un rééchelonnement dans le système de la banque sont faits par une personne, qui en confirme la référence dans SOVRA.
-- Les dossiers sont ouverts à la main. L'ouverture automatique, par exemple d'une revue KYC à échéance ou d'un dossier de recouvrement depuis les retards du système de la banque, n'est pas encore en place.
+- Les réclamations et les crédits ne s'ouvrent pas encore automatiquement depuis le CRM ou depuis une demande en ligne. Seuls les cas ci-dessus le sont.
 - Les indicateurs et les listes portent sur les 5 000 dossiers les plus récents de la plateforme.

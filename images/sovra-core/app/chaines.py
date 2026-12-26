@@ -21,6 +21,7 @@ de connecteurs.yaml) selon sa politique et la réglementation qui lui est applic
 """
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import re
@@ -134,7 +135,7 @@ def _champ(spec, v):
         return int(x) if spec.get("entier") else round(x, 2)
     if t == "choix":
         if str(v) not in spec["choix"]:
-            raise ChaineError(f"valeur non admise pour {lib} : {v}")
+            raise ChaineError(f"valeur non admise pour {lib}")      # la valeur reçue n'est jamais recopiée
         return str(v)
     if t == "liste":
         vals = v if isinstance(v, list) else [v]
@@ -216,6 +217,9 @@ async def rediger(llm, demo, consigne, faits, gabarit, chiffres_autorises=None):
                                     if hors else "brouillon IA trop court : gabarit déterministe utilisé")
     return txt, "ia", None
 
+
+# devises admises : un montant dans une devise sans taux de conversion dans la matrice prend le palier le plus élevé
+DEVISES = ["XOF", "XAF", "EUR", "USD", "GNF", "CDF", "NGN", "GHS", "MAD", "TND", "MRU", "CVE", "KMF"]
 
 DETAIL = ("\n\nLe détail (données du client, brouillon relu, pièces) se consulte dans le dossier, menu Opérations : "
           "il n'est pas recopié dans la demande.")
@@ -303,7 +307,7 @@ CREDIT = {
              {"id": "client", "libelle": "Client", "obligatoire": True, "min_car": 2, "max_car": 120},
              {"id": "objet", "libelle": "Objet du financement", "obligatoire": True, "min_car": 3, "max_car": 200},
              {"id": "montant", "libelle": "Montant demandé", "type": "nombre", "obligatoire": True, "min": 1},
-             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": ["XOF", "XAF", "EUR", "USD"], "defaut": "XOF"},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES, "defaut": "XOF"},
              {"id": "duree_annees", "libelle": "Durée (années)", "type": "nombre", "obligatoire": True, "min": 0.25, "max": 30},
              {"id": "taux_annuel", "libelle": "Taux annuel (%)", "type": "nombre", "min": 0, "max": 40, "defaut": 5.0},
              {"id": "revenus_mensuels", "libelle": "Revenus mensuels", "type": "nombre", "obligatoire": True, "min": 1},
@@ -492,7 +496,7 @@ RECLAMATION = {
              {"id": "texte", "libelle": "Réclamation (texte du client)", "obligatoire": True, "min_car": 20, "max_car": 8000},
              {"id": "produit", "libelle": "Produit concerné", "max_car": 120},
              {"id": "montant_conteste", "libelle": "Montant contesté", "type": "nombre", "min": 0},
-             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": ["XOF", "XAF", "EUR", "USD"], "defaut": "XOF"}]},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES, "defaut": "XOF"}]},
         {"id": "qualification", "titre": "Qualification et échéance", "type": "ia", "fn": _reclamation_qualification},
         {"id": "instruction", "titre": "Instruction", "type": "saisie", "roles": ["conseiller", "responsable"], "sla_jours": 4,
          "relit": "qualification", "apres": _reclamation_apres_instruction, "champs": [
@@ -732,7 +736,9 @@ def _rcv_demande(ch, d):
             "summary": (f"Nouvelle durée : {x['nouvelle_duree_mois']} mois ; nouvelle mensualité : "
                         f"{montant(x['nouvelle_mensualite'], x.get('devise') or 'XOF')}." + DETAIL),
             # l'exposition réelle fixe les signatures : jamais un montant rééchelonné saisi plus bas que l'encours
-            "montant": max(float(x["montant_restructure"]), float(x["encours"])), "devise": x.get("devise") or "XOF"}
+            "montant": max(float(x["montant_restructure"]), float(x["encours"])), "devise": x.get("devise") or "XOF",
+            "montant_source": "connecteur" if d.get("origine") and float(x["encours"]) > float(x["montant_restructure"])
+            else "saisie"}
 
 
 RECOUVREMENT = {
@@ -749,7 +755,7 @@ RECOUVREMENT = {
              {"id": "reference_credit", "libelle": "Référence du crédit", "obligatoire": True, "min_car": 3, "max_car": 60},
              {"id": "encours", "libelle": "Encours", "type": "nombre", "obligatoire": True, "min": 1},
              {"id": "impaye", "libelle": "Montant impayé", "type": "nombre", "obligatoire": True, "min": 0},
-             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": ["XOF", "XAF", "EUR", "USD"], "defaut": "XOF"},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES, "defaut": "XOF"},
              {"id": "jours_retard", "libelle": "Jours de retard", "type": "nombre", "entier": True, "obligatoire": True, "min": 0,
               "max": 20000},
              {"id": "nb_echeances_impayees", "libelle": "Échéances impayées", "type": "nombre", "entier": True, "min": 0, "defaut": 0},
@@ -792,7 +798,11 @@ PARAMETRES = {
                   "ratio_especes_revenus": 1.0},
     "recouvrement": {"seuils_jours": [30, 90], "montant_significatif": 1000000,
                      "delais_contact_jours": {"critique": 1, "elevee": 2, "normale": 5}},
+    # ouverture automatique : revues KYC arrivées à échéance, crédits en retard lus dans le système de la banque
+    "ouverture_auto": {"actif": True, "intervalle_h": 6, "kyc_anticipation_jours": 30, "recouvrement_jours_min": 1,
+                       "max_par_passage": 50},
 }
+SYSTEME_NOM, SYSTEME_ID = "SOVRA (ouverture automatique)", "systeme:chaines"
 
 
 def verifier_definitions():
@@ -880,16 +890,20 @@ class Chaines:
         return d
 
     async def _ecrire(self, d, rev):
-        """Écriture réservée au détenteur du bail : un bail expiré puis repris par une autre requête n'est jamais écrasé."""
+        """Écriture réservée au détenteur du bail, atomique côté base : un bail expiré puis repris par une autre
+        requête n'est jamais écrasé, et un contenu illisible (clé de la filiale absente) n'est jamais réécrit."""
         jeton = d.get("_jeton")
         cur = await self.store.get_object(KIND, d["did"])
         if not cur or cur.get("illisible") or "donnees" not in cur:
             raise ChaineConflit("contenu du dossier illisible : aucune modification")
-        if jeton and (cur.get("bail") or {}).get("instance") != jeton:
-            raise ChaineConflit("le dossier a été modifié entre-temps : actualisez")
         d = {k: v for k, v in d.items() if k not in ("id", "owner", "created_at", "updated_at", "bail", "_jeton")}
         d["rev"], d["bail"] = rev, None
-        return await self.store.put_object(KIND, d["did"], d)
+        if not jeton:
+            raise ChaineConflit("écriture refusée : bail absent")
+        r = await self.store.put_object_si_bail(KIND, d["did"], d, jeton)
+        if r is None:
+            raise ChaineConflit("le dossier a été modifié entre-temps : actualisez")
+        return r
 
     async def _sauver(self, d):
         return await self._ecrire(d, int(d.get("rev") or 0) + 1)
@@ -900,11 +914,12 @@ class Chaines:
         cur = await self.store.get_object(KIND, did)
         if not cur or cur.get("illisible") or "donnees" not in cur:
             return            # rien n'est réécrit : le bail expire seul
-        if jeton and (cur.get("bail") or {}).get("instance") != jeton:
-            return            # le bail n'est plus le nôtre
         cur = {k: v for k, v in cur.items() if k not in ("id", "owner", "created_at", "updated_at")}
         cur["bail"] = None
-        await self.store.put_object(KIND, did, cur)
+        if jeton:
+            await self.store.put_object_si_bail(KIND, did, cur, jeton)   # sans effet si le bail n'est plus le nôtre
+        else:
+            await self.store.put_object(KIND, did, cur)
 
     async def get(self, did):
         d = await self.store.get_object(KIND, did)
@@ -924,29 +939,220 @@ class Chaines:
         roles = set(user.get("roles") or [])
         if not roles & set(c["createurs"]):    # rôles métier seulement : l'administration technique n'instruit pas
             raise PermissionError("habilitation insuffisante pour ouvrir un dossier de cette chaîne")
-        e0 = c["etapes"][0]
-        saisie = valider_saisie(e0["champs"], donnees)
+        saisie = valider_saisie(c["etapes"][0]["champs"], donnees)
+        self._coherence(chaine, saisie)
+        filiale = groupe.filiale_de(user)
+        if (deja := await self._deja_suivi(chaine, filiale, saisie)) is not None:
+            raise ChaineError(f"déjà suivi par le dossier {deja['reference']} (en cours)")
+        return await self._nouveau(c, saisie, filiale, user, {"cle": self._cle(None, chaine, filiale, saisie)}
+                                   if chaine in ("recouvrement", "kyc_revue") else None)
+
+    async def creer_systeme(self, chaine, donnees, filiale, origine, cle, extra=None):
+        """Ouverture par SOVRA (revue KYC à échéance, impayé lu dans le système de la banque). SOVRA n'est pas une
+        personne : il n'est pas compté parmi les intervenants, et toutes les étapes suivantes restent humaines."""
+        c = DEFINITIONS[chaine]
+        saisie = valider_saisie(c["etapes"][0]["champs"], donnees)
+        self._coherence(chaine, saisie)
+        filiale = self._filiale_effective(filiale)   # jamais la filiale de la requête qui a lancé le passage
+        jeton = groupe.FILIALE.set(filiale)
+        try:
+            return await self._nouveau(c, saisie, filiale, None, {"origine": origine, "cle": cle, **(extra or {})})
+        finally:
+            groupe.FILIALE.reset(jeton)
+
+    async def _nouveau(self, c, saisie, filiale, user, systeme):
+        e0, chaine = c["etapes"][0], c["id"]
+        par = user.get("name") if user else SYSTEME_NOM
         did = new_id("chd_")
         maintenant, auj = now_iso(), _aujourdhui()
         d = {"did": did, "chaine": chaine, "reference": f"{c['prefixe']}-{auj.year}-{did[-10:].upper()}",
-             "titre": saisie.get("client") or c["nom"], "filiale": groupe.filiale_de(user), "statut": "en_cours",
+             "titre": saisie.get("client") or c["nom"], "filiale": filiale, "statut": "en_cours",
              "etape": 0, "donnees": saisie, "productions": {}, "chronologie": [], "intervenants": [],
-             "cree_par": user.get("name"), "cree_par_id": groupe.identite(user), "cree_le": maintenant,
+             "cree_par": par, "cree_par_id": groupe.identite(user) if user else SYSTEME_ID, "cree_le": maintenant,
              "echeance": ajouter_jours_ouvres(auj, c["sla_total_jours"], self.cal).isoformat(), "priorite": "normale",
-             "etapes": [{"id": e["id"], "statut": "a_venir"} for e in c["etapes"]], "rev": 0}
+             "etapes": [{"id": e["id"], "statut": "a_venir"} for e in c["etapes"]], "rev": 0, **(systeme or {})}
         d["etape"] = 1   # la saisie d'ouverture est la première étape
-        d["etapes"][0].update(statut="faite", debut=maintenant, fin=maintenant, par=user.get("name"))
-        self._intervenant(d, user, e0["id"])
-        self._fait(d, "ouverture", user.get("name"), e0["id"], {"reference": d["reference"]})
-        await self.store.put_object(KIND, did, d, owner=user.get("sub"))
-        await audit.record("chaine.ouverture", user.get("name"), did, chaine=chaine, reference=d["reference"],
-                           empreinte=audit.fp(saisie))
+        d["etapes"][0].update(statut="faite", debut=maintenant, fin=maintenant, par=par)
+        if user:
+            self._intervenant(d, user, e0["id"])
+        self._fait(d, "ouverture", par, e0["id"], {"reference": d["reference"],
+                                                   **({"titre": d["origine"].get("libelle")} if d.get("origine") else {})})
+        await self.store.put_object(KIND, did, d, owner=(user or {}).get("sub") or SYSTEME_ID)
+        await audit.record("chaine.ouverture", par, did, chaine=chaine, reference=d["reference"],
+                           automatique=bool(d.get("origine")), empreinte=audit.fp(saisie))
         d = await self._prendre(did, "en_cours")
         try:
             return await self._derouler(d, user)
         except BaseException:
             await self._liberer(did, d)
             raise
+
+    # ── Ouvertures automatiques ──────────────────────────────────────────────
+    async def ouvertures_automatiques(self, registre=None, par="SOVRA", filiale=None):
+        """Ouvre les dossiers que personne ne doit oublier : revues KYC à échéance (anticipation paramétrable) et
+        crédits en retard lus en LECTURE dans le système de la banque (capacité credit.impayes). Jamais deux dossiers
+        ouverts pour la même clé (client ou crédit, par filiale). « filiale » : passage limité à cette filiale
+        (lancement manuel) ; sinon toute la plateforme (instance de traitement). Plafonné ; compte rendu en volumes."""
+        cfg = self.params["ouverture_auto"]
+        rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "ignores": 0, "erreurs": [],
+                   "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
+        if not cfg.get("actif"):
+            rapport["inactif"] = True
+            return await self._rapport(rapport)
+        # un seul passage à la fois sur toute la plateforme (boucle de traitement et lancement manuel)
+        await self.store.create_object_if_absent("chaine_ouvertures", "verrou", {"statut": "pret", "bail": None})
+        jeton = INSTANCE + ":" + new_id()
+        if not await self.store.claim_object("chaine_ouvertures", "verrou", jeton, 900, statut="pret"):
+            rapport["deja_en_cours"] = True
+            return rapport
+
+        async def renouveler():   # le verrou suit la durée réelle du passage (étapes IA comprises)
+            await self.store.claim_object("chaine_ouvertures", "verrou", jeton, 900, statut="pret")
+        try:
+            return await self._ouvrir(cfg, rapport, registre, par, filiale, renouveler)
+        finally:
+            await self.store.put_object_si_bail("chaine_ouvertures", "verrou", {"statut": "pret", "bail": None}, jeton)
+
+    async def _ouvrir(self, cfg, rapport, registre, par, filiale, renouveler):
+        f_eff = self._filiale_effective(filiale) if filiale else None
+        dans = (lambda f: True) if not f_eff else (lambda f: self._filiale_effective(f) == f_eff)
+        ouverts = set()
+        for d in await self.store.list_objects_filtre(KIND, OUVERTS):   # sans limite de nombre
+            if d.get("did") and not d.get("illisible"):
+                ouverts |= {d.get("cle"), self._cle(d)}
+        reste = cfg["max_par_passage"]
+        limite = (_aujourdhui() + timedelta(days=int(cfg["kyc_anticipation_jours"]))).isoformat()
+        kyc = [d for d in await self.store.list_objects_filtre(KIND, egal={"chaine": "kyc_revue"})
+               if d.get("did") and not d.get("illisible") and dans(d.get("filiale"))]
+        recente = {}            # client → revue la plus récente, quel que soit son statut (une revue plus récente prime)
+        for d in kyc:
+            k = self._cle(d)
+            if k not in recente or str(d.get("cree_le")) > str(recente[k].get("cree_le")):
+                recente[k] = d
+        relances = {d.get("relance_de") for d in kyc if d.get("relance_de")}
+        for k, d in sorted(recente.items(), key=lambda kv: kv[1].get("prochaine_revue") or "9"):
+            if reste <= 0:
+                break
+            if d["statut"] != "termine" or not d.get("prochaine_revue") or d["prochaine_revue"] > limite \
+                    or d["did"] in relances:
+                continue
+            if k in ouverts:
+                rapport["ignores"] += 1
+                continue
+            x = d["donnees"]
+            try:
+                await self.creer_systeme("kyc_revue", {
+                    "client": x["client"], "niveau_risque_actuel": x.get("niveau_retenu") or x["niveau_risque_actuel"],
+                    "derniere_revue": str(d.get("termine_le") or "")[:10] or None, "motif": "periodique"},
+                    d.get("filiale"), {"type": "kyc_echeance", "libelle": f"revue à échéance le {d['prochaine_revue']}",
+                                       "dossier_precedent": d["reference"]}, k, extra={"relance_de": d["did"]})
+                ouverts.add(k)
+                rapport["kyc"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"revue KYC à rouvrir ({type(e).__name__}) : {self._sans_valeur(e)}")
+        for cid, c, op in self._sources_impayes(registre):
+            if reste <= 0:
+                break
+            f_c = registre.filiale_de(c) if hasattr(registre, "filiale_de") else None
+            if not dans(f_c):
+                continue
+            utilisateur = {"sub": "sovra-chaines", "name": "Ouvertures automatiques SOVRA", "roles": ["sovra-admin"],
+                           **({"filiale": f_c, "filiales": [f_c]} if f_c else {})}
+            try:
+                lignes, _ = await registre.call_meta(cid, op, {"jours_min": int(cfg["recouvrement_jours_min"]),
+                                                               "limite": 500}, utilisateur)
+            except Exception as e:
+                rapport["erreurs"].append(f"lecture d'un connecteur d'impayés ({type(e).__name__})")
+                log.warning("ouvertures automatiques : lecture de %s impossible : %s", cid, e)
+                continue
+            rapport["sources"].append({"lignes": len(lignes), "tronque": len(lignes) >= 200})
+            for li in sorted(lignes, key=lambda r: -float(r.get("jours_retard") or 0)):
+                if reste <= 0:
+                    break
+                ref = str(li.get("reference_credit") or "").strip()
+                if not ref or float(li.get("jours_retard") or 0) < int(cfg["recouvrement_jours_min"]):
+                    continue
+                donnees = {"client": li.get("client") or li.get("client_id") or ref, "reference_credit": ref,
+                           "encours": li.get("encours"), "impaye": li.get("impaye"), "devise": li.get("devise") or None,
+                           "jours_retard": li.get("jours_retard"), "nb_echeances_impayees": li.get("nb_echeances_impayees")}
+                k = self._cle(None, "recouvrement", f_c, donnees)
+                if k in ouverts:
+                    rapport["ignores"] += 1
+                    continue
+                try:
+                    await self.creer_systeme("recouvrement", donnees, f_c, {
+                        "type": "impaye", "libelle": f"impayé lu dans {c.cfg.get('nom') or cid}", "connecteur": cid,
+                        "date_arrete": li.get("date_arrete")}, k)
+                    ouverts.add(k)
+                    rapport["recouvrement"] += 1
+                    reste -= 1
+                    await renouveler()
+                except Exception as e:
+                    rapport["erreurs"].append(f"ligne d'impayé écartée ({type(e).__name__}) : {self._sans_valeur(e)}")
+        if rapport["erreurs"]:
+            log.warning("ouvertures automatiques : %d erreur(s) : %s", len(rapport["erreurs"]), rapport["erreurs"][:10])
+        await audit.record("chaine.ouvertures_auto", par, None, kyc=rapport["kyc"], recouvrement=rapport["recouvrement"],
+                           ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
+        return await self._rapport(rapport)
+
+    @staticmethod
+    def _sans_valeur(e):
+        """Message d'erreur sans donnée du client ni référence (rapport et journaux)."""
+        return str(e).split(" : ")[0][:120] if isinstance(e, ChaineError) else "erreur technique"
+
+    @staticmethod
+    def _filiale_effective(f):
+        return (f or groupe.siege()) if groupe.actif() else f
+
+    def _cle(self, d, chaine=None, filiale=None, donnees=None):
+        """Clé de dédoublonnage AVEUGLE (HMAC avec la clé d'index de la filiale) : un administrateur de la base ne lit
+        ni le nom du client ni la référence du crédit."""
+        import hmac as _h
+        chaine = chaine or d["chaine"]
+        x = donnees if donnees is not None else (d.get("donnees") or {})
+        f = self._filiale_effective(filiale if d is None else d.get("filiale"))
+        valeur = x.get("reference_credit") if chaine == "recouvrement" else x.get("client")
+        valeur = " ".join(_plain(valeur).split())
+        from .coffre import COFFRE, cle_index
+        from . import settings
+        k = (cle_index(COFFRE, f) if f else None) or hashlib.sha256(
+            ("sovra-chaines-cle:" + str(settings.SESSION_SECRET)).encode()).digest()
+        return "h:" + _h.new(k, f"{chaine}:{f or ''}:{valeur}".encode(), hashlib.sha256).hexdigest()[:40]
+
+    async def _deja_suivi(self, chaine, filiale, donnees):
+        if chaine not in ("recouvrement", "kyc_revue"):
+            return None
+        cle = self._cle(None, chaine, filiale, donnees)
+        for d in await self.store.list_objects_filtre(KIND, OUVERTS, {"chaine": chaine}):
+            if d.get("did") and not d.get("illisible") and (d.get("cle") == cle or self._cle(d) == cle):
+                return d
+        return None
+
+    @staticmethod
+    def _coherence(chaine, saisie):
+        if chaine == "recouvrement" and float(saisie["impaye"]) > float(saisie["encours"]):
+            raise ChaineError("montant impayé supérieur à l'encours : données incohérentes")
+
+    @staticmethod
+    def _sources_impayes(registre):
+        for cid, c in sorted(((getattr(registre, "connectors", None) or {}).items())):
+            if not c.cfg.get("actif"):
+                continue
+            for op, spec in (c.ops or {}).items():
+                if spec.get("capacite") == "credit.impayes":
+                    yield cid, c, op
+
+    async def _rapport(self, r):
+        await self.store.put_object("chaine_ouvertures", "dernier:" + (r.get("filiale") or "*"), r)
+        return r
+
+    async def dernier_rapport(self, filiale=None):
+        """Dernier passage visible pour cette filiale : le sien s'il est plus récent, sinon celui de la plateforme."""
+        tous = await self.store.get_object("chaine_ouvertures", "dernier:*")
+        sien = await self.store.get_object("chaine_ouvertures", f"dernier:{filiale}") if filiale else None
+        return max([r for r in (tous, sien) if r], key=lambda r: r.get("le") or "", default=None)
 
     # ── Avancer une étape de saisie ──────────────────────────────────────────
     async def avancer(self, did, etape_id, donnees, user):
@@ -1059,7 +1265,8 @@ class Chaines:
                    # personnes ayant agi sur le dossier : aucune ne signe sa décision (au-delà du seul demandeur)
                    "intervenants_ids": sorted({i["id"] for i in d["intervenants"] if i.get("id")})}
         if spec.get("montant") is not None:   # montant SAISI par une personne : il fixe les signatures requises
-            payload.update(montant=spec["montant"], devise=spec.get("devise"), montant_source="saisie")
+            payload.update(montant=spec["montant"], devise=spec.get("devise"),
+                           montant_source=spec.get("montant_source", "saisie"))
         a = await self.store.create_approval({
             "id": new_id("act_"), "kind": spec["kind"], "risk": spec.get("risk", "modere"), "title": spec["title"][:300],
             "summary": spec.get("summary", "")[:4000], "requested_by": dernier.get("nom"),
@@ -1213,7 +1420,8 @@ class Chaines:
         self._personne(user)
         d = await self._prendre(did, "en_cours")
         ed = d["etapes"][d["etape"]]
-        if ed.get("statut") != "erreur":
+        bloquee = ed.get("statut") == "en_cours" and DEFINITIONS[d["chaine"]]["etapes"][d["etape"]]["type"] in ("auto", "ia")
+        if ed.get("statut") != "erreur" and not bloquee:
             await self._liberer(did, d)
             raise ChaineError("aucune étape en erreur")
         ed.update(statut="a_venir", erreur=None)
@@ -1272,7 +1480,7 @@ class Chaines:
         return {k: x.get(k) for k in ("id", "reference", "chaine", "nom_chaine", "titre", "statut", "libelle_statut",
                                   "etape_courante", "echeance", "en_retard", "en_retard_etape", "jours_restants",
                                   "priorite", "cree_par", "cree_le", "termine_le", "issue", "libelle_issue",
-                                  "a_traiter_par_moi", "filiale")}
+                                  "a_traiter_par_moi", "filiale", "origine")}
 
     @staticmethod
     def _de_filiale(d, filiale):

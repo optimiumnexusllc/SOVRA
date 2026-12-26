@@ -34,8 +34,11 @@ ENTITIES = {
     "document": ["document_id", "titre", "chemin", "modifie_le", "taille", "url"],
     "reclamation": ["reclamation_id", "client_id", "date", "categorie", "statut", "canal", "description"],
     "etat_reglementaire": ["etat", "periode", "fichier", "date", "statut", "taille"],
+    "impaye_credit": ["reference_credit", "client_id", "client", "encours", "impaye", "devise", "jours_retard",
+                      "nb_echeances_impayees", "date_arrete", "agence"],
 }
-NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb_credits", "incidents", "taille", "frais"}
+NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb_credits", "incidents", "taille", "frais",
+           "encours", "impaye", "jours_retard", "nb_echeances_impayees"}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -68,6 +71,7 @@ CAPABILITIES = {
     "reclamations.lister": ("reclamation", "Réclamations d'un client (client_id, statut)"),
     "documents.lister": ("document", "Documents d'une GED ou d'un partage (motif)"),
     "reporting.etats": ("etat_reglementaire", "États réglementaires produits (etat, periode)"),
+    "credit.impayes": ("impaye_credit", "Crédits en retard de paiement à la date d'arrêté (jours_min, limite)"),
 }
 
 

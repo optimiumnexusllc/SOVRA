@@ -209,6 +209,8 @@ async def lifespan(app):
         from .demo_seed import seed_chaines
         STATE["chaines"].cal = await _cal()
         await _safe(seed_chaines(STATE["chaines"]), "jeu de démonstration des chaînes")
+        await _safe(STATE["chaines"].ouvertures_automatiques(tools.REGISTRY, par="Démonstration"),
+                    "ouvertures automatiques (démonstration)")
     from . import mcp_client
     if mcp_client.config():  # chaque instance tient sa propre liste d'outils tiers (actualisée toutes les 10 min)
         STATE["mcp_client"] = asyncio.create_task(mcp_client.loop())
@@ -231,7 +233,7 @@ async def lifespan(app):
 async def _arreter_traitement(decisions):
     """Rôle perdu : toutes les tâches de l'instance de traitement s'arrêtent AVANT qu'un autre processus les reprenne."""
     STATE["traitement"] = False
-    for k in ("menage", "slo", "diffusion", "federation", "reindex"):
+    for k in ("menage", "slo", "diffusion", "federation", "reindex", "chaines_auto"):
         if t := STATE.pop(k, None):
             t.cancel()
     await STATE["surveillance"].stop()
@@ -265,6 +267,7 @@ def _demarrer_traitement(store, codex, decisions):
     STATE["slo"] = asyncio.create_task(_slo_loop(store))
     from . import diffusion
     STATE["diffusion"] = asyncio.create_task(diffusion.loop(store))
+    STATE["chaines_auto"] = asyncio.create_task(_chaines_auto_loop())
     if groupe.actif() and any(groupe.distante(f) for f in groupe.filiales()) and not groupe.instance_locale():
         STATE["federation"] = asyncio.create_task(_federation_loop(store, codex))
 
@@ -314,6 +317,24 @@ async def _federation_loop(store, codex):
     while True:
         await asyncio.sleep(settings.FEDERATION_REPRISE_S)
         await _safe(federation.CLIENT.reprendre_file(store, codex), "reprise des diffusions")
+
+
+async def _chaines_auto_loop(premier=90):
+    """Ouvertures automatiques des chaînes (revues KYC à échéance, impayés) : instance de traitement unique."""
+    await asyncio.sleep(premier)
+    while True:
+        heures = 6.0
+        try:
+            ch = STATE.get("chaines")
+            if ch:
+                ch.cal = await _cal()
+                await ch.ouvertures_automatiques(tools.REGISTRY)
+                heures = float(ch.params["ouverture_auto"]["intervalle_h"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:   # jamais d'arrêt silencieux de la boucle : erreur journalisée, passage suivant au cycle
+            logging.getLogger("sovra").exception("ouvertures automatiques des chaînes")
+        await asyncio.sleep(max(1.0, heures) * 3600)
 
 
 async def _slo_loop(store):
@@ -1991,6 +2012,37 @@ async def chaines_avancer(did: str, etape: str, body: dict, user=Depends(auth.re
     await _chaine_dossier(did, user)
     ch = S["chaines"]
     return ch.decorer(await _chaine_action(ch.avancer(did, etape, body.get("donnees") or {}, user)), user)
+
+
+OUVERTURES_ROLES = ("responsable", "direction", "conformite")
+
+
+@app.get("/api/chaines/ouvertures")
+async def chaines_ouvertures_rapport(user=Depends(auth.require(*CHAINES_ROLES))):
+    ch = await _chaines()
+    r = await ch.dernier_rapport(groupe.filiale_de(user))
+    if r and r.get("par") not in ("SOVRA", "Démonstration", user.get("name")):
+        r = {**r, "par": "une personne habilitée"}     # jamais le nom d'une personne d'une autre filiale
+    peut = bool(set(user.get("roles") or []) & set(OUVERTURES_ROLES)) and not (user.get("service") or user.get("passerelle"))
+    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "ignores", "inactif", "plafond")}
+            | {"erreurs": len((r or {}).get("erreurs") or [])} if r else None,
+            "parametres": ch.params["ouverture_auto"], "peut_lancer": peut}
+
+
+@app.post("/api/chaines/ouvertures")
+async def chaines_ouvertures_lancer(user=Depends(auth.require(*OUVERTURES_ROLES))):
+    """Passage immédiat (sans attendre le prochain cycle). Lecture seule des systèmes de la banque ; dossiers
+    ouverts par SOVRA, jamais en double ; aucune étape humaine n'est sautée."""
+    if user.get("service") or user.get("passerelle"):
+        raise HTTPException(403, "un compte technique ne lance pas les ouvertures automatiques")
+    ch = await _chaines()
+    # lancement manuel : limité à la filiale active de la personne (connecteurs et revues KYC de sa filiale)
+    r = await ch.ouvertures_automatiques(tools.REGISTRY, par=user.get("name"), filiale=groupe.filiale_de(user))
+    # le passage couvre toute la plateforme : seuls des volumes reviennent (aucune référence d'une autre filiale)
+    if r.get("deja_en_cours"):
+        raise HTTPException(409, "un passage d'ouverture automatique est déjà en cours")
+    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "ignores", "inactif", "plafond")} | \
+        {"erreurs": len(r.get("erreurs") or []), "sources": len(r.get("sources") or [])}
 
 
 class ChaineTexte(BaseModel):

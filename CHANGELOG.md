@@ -2,6 +2,47 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.37.0 — Ouverture automatique des dossiers, verrouillage en base
+
+Premier chantier annoncé en 3.36 : les dossiers que personne ne doit oublier s'ouvrent seuls. La limite de concurrence qui restait est levée. Documentation : [docs/chaines.md](docs/chaines.md#ouvertures-automatiques).
+
+### Ce qui est livré
+- **Revues KYC à échéance.** Quand la prochaine revue d'un client approche (30 jours d'anticipation par défaut), une nouvelle revue s'ouvre. Elle reprend le client, le niveau de risque retenu et la date de la revue précédente. Seule la revue la plus récente d'un client compte, et elle n'est rouverte qu'une fois.
+- **Crédits en retard.** Une nouvelle capacité du modèle commun, `credit.impayes`, est fournie avec le profil générique `portefeuille_credit`. SOVRA lit les impayés en lecture seule dans le système de la banque et ouvre un dossier de prévention ou de recouvrement pour chacun, priorisation et plan d'action préparés. Aucune table de progiciel n'est supposée : la DSI renseigne la requête, et la recette de mise en service la vérifie à quatre yeux.
+- **Planification.** L'instance de traitement passe toutes les 6 heures par défaut. Une personne habilitée (responsable, direction, conformité) peut lancer un passage limité à sa filiale depuis la page Opérations, qui affiche le dernier passage en volumes.
+- **Verrouillage en base.** L'écriture d'un dossier est désormais conditionnelle et atomique côté PostgreSQL : elle n'a lieu que si la requête détient toujours le bail. Cela lève la limite signalée en 3.36.
+
+### Garanties
+- **Aucune étape sautée, aucun droit de signature gagné.** SOVRA ouvre le dossier, puis toutes les étapes restent humaines. Le demandeur d'une décision reste une personne identifiée.
+- **Jamais de doublon.** C'est vrai dans les deux sens : une ouverture automatique ignore un crédit ou un client déjà suivi, et une ouverture manuelle en double est refusée (« déjà suivi par le dossier … »). Un seul passage tourne à la fois sur la plateforme, grâce à un verrou créé de façon atomique et renouvelé pendant le passage.
+- **Clés de dédoublonnage aveugles.** Ce sont des HMAC calculés avec la clé d'index de la filiale : un administrateur de la base ne lit ni le nom du client ni la référence du crédit.
+- **Données des connecteurs contrôlées.** Elles passent par les contrôles de saisie et par la cohérence entre impayé et encours. Une ligne invalide est écartée, sans que sa valeur soit recopiée dans le compte rendu ni dans les journaux.
+- **Montant tracé.** Quand le montant qui fixe les signatures vient de l'encours lu dans le système de la banque, la demande l'indique (`montant_source: connecteur`).
+- **Cloisonnement.** Un connecteur rattaché à une filiale n'ouvre des dossiers que dans cette filiale. Une revue antérieure à l'activation du groupe est rouverte au siège, jamais dans la filiale de la personne qui lance le passage.
+
+### Relecture avant publication
+Un relecteur indépendant a confirmé que l'ouverture automatique ne donne à personne un droit de signature supplémentaire. Ses constats sont corrigés et testés :
+- **Revues KYC oubliées au-delà de 5 000 dossiers et doublons de recouvrement.** Les dossiers anciens sortaient de la fenêtre lue. Les recherches portent maintenant sur tous les dossiers ouverts et toutes les revues KYC, filtrés côté base, sans limite de nombre.
+- **Rattachement au siège** d'une revue sans filiale, comme décrit plus haut.
+- **Clés et erreurs sans données client en clair.**
+- **Verrou** : création atomique, renouvellement pendant le passage, et réservation `relance_de` écrite à la création du dossier.
+- **Revue KYC ancienne dépassée par une plus récente** : elle n'est plus rouverte. Le nom du client est normalisé (espaces).
+- **Cohérence des impayés** : un impayé supérieur à l'encours est écarté. Les devises admises sont élargies ; une devise sans taux de conversion prend le palier de signatures le plus élevé.
+- **Dossier bloqué sur une étape automatique** (arrêt pendant le déroulement) : il peut être relancé.
+- **Boucle de planification** protégée : une erreur passagère ne l'arrête plus.
+- **Lancement manuel** limité à la filiale de la personne. Le nom d'une personne d'une autre filiale n'est jamais affiché.
+- **Écriture sans bail** refusée par principe.
+
+### Limites connues
+- Les réclamations et les demandes de crédit ne s'ouvrent pas encore automatiquement depuis le CRM ou un canal en ligne.
+- Les listes et indicateurs de la console portent toujours sur les 5 000 dossiers les plus récents. Les ouvertures automatiques, elles, n'ont pas cette limite.
+- Les dossiers de recouvrement ouverts automatiquement ne se ferment pas seuls quand le retard est régularisé dans le système de la banque : une personne clôture.
+
+### Vérifié
+- Lint, 32 tests dédiés aux chaînes, 466 tests de SOVRA Core et 196 d'outillage, console reconstruite.
+- Accessibilité sans violation (WCAG 2.2 AA).
+- Recettes réelles sur ce commit avant publication.
+
 ## 3.36.0 — Chaînes de traitement : crédit, réclamations, revue KYC, recouvrement
 
 SOVRA couvrait l'assistance, la conformité et la surveillance. Cette version industrialise les **processus de production de la banque, de bout en bout** : un moteur commun et quatre chaînes métier, dans la console sous **Métier → Opérations**. Documentation : [docs/chaines.md](docs/chaines.md).

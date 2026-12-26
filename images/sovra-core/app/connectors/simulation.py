@@ -122,6 +122,20 @@ def generate(entity, params, solution):
         return [{"document_id": f"D{i}", "titre": t, "chemin": f"/ged/{t.lower().replace(' ', '_')}.pdf",
                  "modifie_le": str(today - timedelta(days=i * 11))}
                 for i, t in enumerate(["Procédure crédit", "Politique LCB-FT", "Grille tarifaire"])]
+    if entity == "impaye_credit":   # portefeuille fictif stable sur la journée : mêmes crédits d'un appel à l'autre
+        rj = _rnd("impayes", solution, str(today))
+        out = []
+        for i in range(6):
+            encours = round(rj.uniform(800_000, 40_000_000), -3)
+            jours = rj.choice([3, 12, 25, 38, 64, 95, 140])
+            echeances = max(1, jours // 30)
+            out.append({"reference_credit": f"PRT-{today.year - rj.randint(0, 3)}-{rj.randint(1000, 9999):06d}",
+                        "client_id": f"CL{rj.randint(100000, 999999)}", "client": rj.choice(NOMS),
+                        "encours": encours, "impaye": round(min(encours, encours * rj.uniform(0.01, 0.06) * echeances), -2),
+                        "devise": "XOF", "jours_retard": jours, "nb_echeances_impayees": echeances,
+                        "date_arrete": str(today), "agence": rj.choice(["Plateau", "Cocody", "Yopougon", "Treichville"])})
+        jmin = int(params.get("jours_min") or 1)
+        return [o for o in out if o["jours_retard"] >= jmin][:int(params.get("limite", 200))]
     if entity == "etat_reglementaire":
         return [{"etat": e, "periode": f"{today.year}-{today.month:02d}", "fichier": f"{e}_{today:%Y%m}.xml",
                  "statut": "transmis"} for e in ("ratios_prudentiels", "centrale_risques")]
