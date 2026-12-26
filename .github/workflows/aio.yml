@@ -40,6 +40,17 @@ jobs:
           sudo SOVRA_SRC=/opt/sovra-src bash bootstrap.sh --paquet dist/sovra-$(cat VERSION).tar.gz --telecharger-seulement
           python3 deploy/ci/profil_ci.py > /tmp/sovra-ci.yaml
 
+      - name: Ports 80 et 443 libres sur la machine de recette
+        run: |
+          # la machine de recette est partagée : un service déjà à l'écoute sur 80 ou 443 ferait échouer Traefik
+          # (« address already in use ») sans rapport avec SOVRA. On l'affiche, on l'arrête, on vérifie.
+          sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+          for p in 80 443; do sudo fuser -k -n tcp "$p" 2>/dev/null || true; done
+          sleep 2
+          if sudo ss -ltn '( sport = :80 or sport = :443 )' | grep -q LISTEN; then
+            echo "::error::ports 80 ou 443 toujours occupés sur la machine de recette"; exit 1
+          fi
+
       - name: Installation tout-en-un + mise en service
         run: |
           echo "127.0.0.1 sovra.ci.local chat.sovra.ci.local auth.sovra.ci.local llm.sovra.ci.local vault.sovra.ci.local docs.sovra.ci.local vector.sovra.ci.local" | sudo tee -a /etc/hosts

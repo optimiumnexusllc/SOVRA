@@ -2,6 +2,16 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.40.1 — Recette tout-en-un : ports de la machine de recette libérés
+
+La recette tout-en-un de la 3.40.0 a échoué avant tout contrôle de SOVRA : sur la machine de recette partagée de GitHub, le port 443 était déjà occupé, et Traefik n'a pas pu démarrer (« address already in use »). Les cinq recettes précédentes, sur la même configuration, étaient vertes. Le code de SOVRA est inchangé par rapport à la 3.40.0.
+
+### Corrigé
+- **Recette tout-en-un** : une étape affiche le service éventuellement à l'écoute sur les ports 80 ou 443 de la machine de recette, l'arrête, puis vérifie que les ports sont libres avant l'installation. Si un port reste occupé, la recette échoue avec un message explicite.
+
+### Vérifié
+- Lint et tests d'outillage ; recettes réelles (CI, tout-en-un, Kubernetes) sur ce commit avant publication.
+
 ## 3.40.0 — Contrôle permanent des écritures comptables
 
 Chantier suivant de la feuille de route : contrôler en continu le journal comptable avec des règles expliquées, et traiter chaque anomalie dans une septième chaîne, jusqu'à la régularisation à quatre yeux. Documentation : [docs/controle-comptable.md](docs/controle-comptable.md).
