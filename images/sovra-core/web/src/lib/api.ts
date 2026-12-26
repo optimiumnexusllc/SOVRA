@@ -1,3 +1,4 @@
+import { assainirMarque } from './marque'
 // SOVRA Console — accès API, authentification (démo / locale / OIDC PKCE) et flux SSE
 
 export type Config = {
@@ -84,6 +85,7 @@ async function ensureFresh() {
 
 export async function bootstrap(): Promise<{ config: Config; authed: boolean }> {
   cfg = await (await fetch('/api/config')).json()
+  cfg!.brand = assainirMarque(cfg!.brand)
   if (cfg!.auth.mode === 'demo') return { config: cfg!, authed: true }
   const qs = new URLSearchParams(location.search)
   if (cfg!.auth.mode === 'oidc' && qs.get('code')) {
@@ -99,7 +101,7 @@ export async function bootstrap(): Promise<{ config: Config; authed: boolean }> 
   if (token) {  // configuration complète (plan, modèles, groupe) : réservée aux utilisateurs authentifiés
     const complet = await (await fetch('/api/config', { headers: await headers() })).json()
     if (complet.public) return { config: cfg!, authed: false }  // jeton refusé par le serveur
-    cfg = complet
+    cfg = { ...complet, brand: assainirMarque(complet.brand) }
   }
   return { config: cfg!, authed: !!token }
 }

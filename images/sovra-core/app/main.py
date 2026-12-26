@@ -1130,7 +1130,7 @@ async def mission_cancel(mid: str, user=Depends(auth.current_user)):
     m = await S["store"].get_object("mission", mid)
     if not _can_see(user, m):
         raise HTTPException(404, "Mission introuvable")
-    return await S["missions"].cancel(mid)
+    return await S["missions"].cancel(mid, user)
 
 
 # ── Traces d'exécution des agents (audit) ────────────────────────────────────
@@ -1233,7 +1233,8 @@ async def feedback(fb: Feedback, user=Depends(auth.current_user)):
         doc = max(compte, key=compte.get) if compte else None
         if doc:
             await S["store"].put_object("candidat_recherche", fb.interaction_id, {
-                "question": t.get("question", "")[:500], "document": doc, "assistant": t.get("assistant")},
+                "question": t.get("question", "")[:500], "document": doc, "assistant": t.get("assistant"),
+                "filiale": groupe.filiale_de(user) if groupe.actif() else None},
                 owner=user.get("sub"))
     else:
         await S["store"].delete_object("candidat_recherche", fb.interaction_id)
@@ -1595,23 +1596,49 @@ async def injection_measure_last(user=Depends(auth.require("sovra-admin", "confo
     return await S["store"].get_object("injection_mesure", "dernier") or {}
 
 
+async def _titres_visibles(user):
+    """Titres des documents en vigueur que l'utilisateur peut lire (espaces de ses rôles, filiale) : le banc de
+    recherche mesure tout l'index, mais n'en montre à chacun que son périmètre."""
+    esp = set(tools.espaces_for(user["roles"], user))
+    return {d["titre"] for d in await S["store"].list_documents() if d["status"] == "pret" and d.get("espace") in esp}
+
+
+def _masquer_mesure(r, visibles):
+    if not r:
+        return r
+    hors = "(document hors de votre périmètre)"
+    vis = {t.lower() for t in visibles}
+    res = [{**x, "trouves": [t if (t or "").lower() in vis else hors for t in x.get("trouves") or []]}
+           for x in r.get("resultats") or [] if any(x.get("attendu", "").lower() in t for t in vis)]
+    cou = dict(r.get("couverture") or {})
+    if "non_couverts" in cou:
+        cou["non_couverts"] = [t for t in cou["non_couverts"] if t.lower() in vis]
+    return {**r, "resultats": res, "couverture": cou}
+
+
 @app.post("/api/codex/evaluation")
 async def codex_eval(user=Depends(auth.require("sovra-admin", "conformite"))):
-    return await rag.record_measure(S["store"], S["codex"], user.get("name"))
+    return _masquer_mesure(await rag.record_measure(S["store"], S["codex"], user.get("name")),
+                           await _titres_visibles(user))
 
 
 @app.get("/api/codex/evaluation")
 async def codex_eval_last(user=Depends(auth.require("sovra-admin", "conformite"))):
     r = await S["store"].get_object("codex_eval", "dernier") or {}
     hist = (await S["store"].get_object("codex_eval_hist", "banque") or {}).get("mesures", [])
+    r = _masquer_mesure(r, await _titres_visibles(user))
     return {**r, "historique": [{k: h[k] for k in ("le", "cas", "hit1", "hitk", "mrr")} for h in hist]} if r else {}
 
 
 @app.get("/api/codex/jeu")
 async def codex_suite(user=Depends(auth.require("sovra-admin", "conformite"))):
     cases, source, demo = await rag.retrieval_suite(S["store"])
-    return {"cas": cases, "source": source, "jeu_demo": demo, "minimum_conseille": rag.ECHANTILLON_MIN,
-            "candidats": await rag.suite_candidates(S["store"], S["codex"], cases)}
+    vis = await _titres_visibles(user)
+    vis_l = {t.lower() for t in vis}
+    return {"cas": [c for c in cases if any(c["attendu"].lower() in t for t in vis_l)], "source": source,
+            "jeu_demo": demo, "minimum_conseille": rag.ECHANTILLON_MIN,
+            "candidats": await rag.suite_candidates(S["store"], S["codex"], cases, visibles=vis,
+                                                    filiale=groupe.filiale_de(user) if groupe.actif() else None)}
 
 
 class SuiteReq(BaseModel):
@@ -1620,7 +1647,7 @@ class SuiteReq(BaseModel):
 
 @app.put("/api/codex/jeu")
 async def codex_suite_save(body: SuiteReq, user=Depends(auth.require("sovra-admin", "conformite"))):
-    titres = [d["titre"].lower() for d in await S["store"].list_documents() if d["status"] == "pret"]
+    titres = [t.lower() for t in await _titres_visibles(user)]   # jamais un document hors du périmètre (oracle)
     cas, errs = [], []
     for i, c in enumerate(body.cas[:1000]):
         q, att = str(c.get("question", "")).strip(), str(c.get("attendu", "")).strip()
@@ -1632,6 +1659,11 @@ async def codex_suite_save(body: SuiteReq, user=Depends(auth.require("sovra-admi
             cas.append({"id": str(c.get("id") or f"cas-{i + 1}")[:60], "question": q[:500], "attendu": att[:200]})
     if errs:
         raise HTTPException(422, " ; ".join(errs[:5]))
+    # le jeu de la banque est commun : seuls les cas du périmètre de la personne sont remplacés ; ceux qu'elle ne voit
+    # pas (autres espaces, autres filiales) sont conservés tels quels
+    existants = (await S["store"].get_object("recherche_jeu", "banque") or {}).get("cas") or []
+    hors = [c for c in existants if not any(c.get("attendu", "").lower() in t for t in titres)]
+    cas = hors + cas
     await S["store"].put_object("recherche_jeu", "banque", {"cas": cas, "par": user.get("name")})
     await audit.record("codex.jeu", user.get("name"), None, cas=len(cas), empreinte=audit.fp(cas))
     return {"cas": len(cas)}
@@ -1853,6 +1885,10 @@ async def alert_update(aid: str, u: AlertUpdate, user=Depends(auth.require("conf
     a = await S["store"].get_alert(aid)
     if not a or not groupe.dans_filiale_active(user, a.get("filiale")):
         raise HTTPException(404, "Alerte introuvable")
+    # journal d'audit chaîné : qui a clos ou repris quelle alerte LCB-FT, depuis quel état (l'alerte elle-même est
+    # réécrite : sans cette trace, une clôture ne laisserait rien d'infalsifiable)
+    await audit.record("surveillance.alerte.statut", user.get("name"), aid, avant=a.get("statut"), apres=u.statut,
+                       niveau=a.get("niveau"), traite_avant=a.get("traite_par"), motif=audit.fp(u.commentaire.strip()))
     return await S["store"].update_alert(aid, statut=u.statut, commentaire=u.commentaire, traite_par=user.get("name"))
 
 
@@ -2026,8 +2062,11 @@ async def journal(kind: str, depuis: str | None = None, jusqua: str | None = Non
                   user=Depends(auth.require("conformite", "sovra-admin"))):
     if kind not in compliance.EXPORTS:
         raise HTTPException(404, "Journal inconnu")
-    d1 = depuis or (date.today() - timedelta(days=30)).isoformat()
-    d2 = jusqua or date.today().isoformat()
+    try:   # dates ISO strictes : elles entrent dans le nom du fichier (en-tête Content-Disposition)
+        d1 = date.fromisoformat(depuis).isoformat() if depuis else (date.today() - timedelta(days=30)).isoformat()
+        d2 = date.fromisoformat(jusqua).isoformat() if jusqua else date.today().isoformat()
+    except ValueError:
+        raise HTTPException(422, "Dates attendues au format AAAA-MM-JJ")
     rows = await S["store"].audit_rows(kind, d1, d2, filiale=groupe.filiale_de(user))  # cloisonnement
     await audit.record("audit.export", user.get("name"), kind, depuis=d1, jusqua=d2, lignes=len(rows))
     return Response(compliance.to_csv(kind, rows), media_type="text/csv; charset=utf-8",
@@ -2596,28 +2635,43 @@ class RapproCfg(BaseModel):
     max_references: int = 300
 
 
+def _rappro_visible(x, user):
+    """Groupe multi-filiales : configurations et rapports de SA filiale seulement (historique de comptes)."""
+    return not groupe.actif() or (x or {}).get("filiale") == groupe.filiale_de(user)
+
+
 @app.get("/api/rapprochements")
 async def rappro_list(user=Depends(auth.require(*RAPPRO_ROLES))):
-    return {"configurations": await S["rappro"].configs(), "rapports": [
-        {k: v for k, v in r.items() if k != "details"} for r in await S["rappro"].reports(limit=60)]}
+    return {"configurations": [c for c in await S["rappro"].configs() if _rappro_visible(c, user)], "rapports": [
+        {k: v for k, v in r.items() if k != "details"} for r in await S["rappro"].reports(limit=60)
+        if _rappro_visible(r, user)]}
 
 
 @app.get("/api/rapprochements/{rid}/{jour}")
 async def rappro_report(rid: str, jour: str, user=Depends(auth.require(*RAPPRO_ROLES))):
     r = await S["store"].get_object("rapprochement", f"{rid}:{jour}")
-    if not r:
+    if not r or not _rappro_visible(r, user):
         raise HTTPException(404, "Rapport introuvable")
     return r
 
 
 @app.put("/api/rapprochements")
 async def rappro_config(body: RapproCfg, user=Depends(auth.require("sovra-admin", "conformite"))):
+    _cid_dans_filiale(body.operateur, user)
+    _cid_dans_filiale(body.banque, user)
+    rid = re.sub(r"[^a-z0-9_-]", "", str(body.id or body.operateur or "").lower())[:40]   # même règle que la sauvegarde
+    ancien = await S["store"].get_object("rapprochement_config", rid) if rid else None
+    if ancien and not _rappro_visible(ancien, user):   # jamais la reprise d'une configuration d'une autre filiale
+        raise HTTPException(404, "Rapprochement inconnu")
     return await _nexus(S["rappro"].save_config)(body.model_dump(), user)
 
 
 @app.post("/api/rapprochements/{rid}/execution")
 async def rappro_run(rid: str, jour: str = "", user=Depends(auth.require("sovra-admin", "conformite", "responsable"))):
     from datetime import date as _d, timedelta as _td
+    cfg = await S["store"].get_object("rapprochement_config", rid)
+    if cfg and not _rappro_visible(cfg, user):
+        raise HTTPException(404, "Rapprochement inconnu")
     return await _nexus(S["rappro"].run)(rid, jour or str(_d.today() - _td(days=1)), user)
 
 

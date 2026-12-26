@@ -254,9 +254,15 @@ async def execute(name, args, ctx):
             return {"_outil": name, "id": "simulation", "titre": args.get("titre", "Action"), "statut": "simulation",
                     "message": "Bac à sable : la proposition serait soumise à validation humaine ; aucune demande créée."}
         if name == "proposer_action":
+            if ctx["user"].get("passerelle") or ctx["user"].get("service"):
+                # la passerelle de conversation ne connaît pas la personne qui demande : sa demande pourrait être signée
+                # par cette même personne (quatre yeux contournés). Les actions engageantes se proposent dans la console.
+                raise InvalidInput("proposition d'action impossible depuis la passerelle de conversation : faites la "
+                                   "demande dans la console SOVRA (demandeur identifié, principe des quatre yeux)")
             risk = args.get("niveau_risque", "modere")
             mission = ctx.get("mission") or {}
-            payload = {**(args.get("details") or {}),
+            details = {k: v for k, v in (args.get("details") or {}).items() if k != "montant_source"}
+            payload = {**details,
                        **{k: args[k] for k in ("montant", "devise") if args.get(k) not in (None, "")},
                        **({"mission_id": mission["id"], "etape": mission["etape"]} if mission.get("id") else {})}
             kind, title = args.get("type", "autre"), args.get("titre", "Action")
@@ -276,7 +282,13 @@ async def execute(name, args, ctx):
                             "message": "Proposition déjà soumise lors d'une exécution précédente de cette étape."}
             a = await ctx["store"].create_approval({
                 "id": new_id("act_"), "kind": kind, "title": title, "summary": args.get("justification", ""),
-                "payload": payload, "risk": risk, "requested_by": ctx["user"]["name"], "assistant": ctx["assistant"]})
+                # tout montant d'une proposition de l'IA (au premier niveau ou dans details) : jamais vers un palier bas
+                "payload": {**payload, "montant_source": "ia"},
+                "risk": risk, "requested_by": ctx["user"]["name"],
+                # identifiant EXPLICITE du demandeur (lanceur de la mission ou utilisateur), jamais celui de la requête
+                # en cours : une mission reprise après validation tourne dans la requête du validateur
+                "requested_by_id": groupe.identite_demandeur(ctx["user"], mission=bool(mission.get("id"))),
+                "assistant": ctx["assistant"]})
             return {"_outil": name, "id": a["id"], "titre": a["title"], "statut": "en_attente",
                     "message": "Action soumise à validation humaine (quatre yeux)."}
         return {"_outil": name, "erreur": "outil inconnu"}

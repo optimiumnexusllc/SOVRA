@@ -140,9 +140,14 @@ CREATE TABLE IF NOT EXISTS core_feedback (
 
 
 def _demandeur(a):
-    """Identifiant stable du demandeur (quatre yeux), relevé dans la requête en cours s'il n'est pas fourni."""
+    """Identifiant stable du demandeur (quatre yeux), relevé dans la requête en cours s'il n'est pas fourni. Un compte
+    technique (clé de service, passerelle : tous les rôles, aucune personne) ne demande jamais : la même personne
+    pourrait ensuite signer avec son propre compte. Les demandes système portent un identifiant explicite."""
     from . import groupe
     if not a.get("requested_by_id") and a.get("requested_by") not in (None, "SOVRA"):
+        if groupe.TECHNIQUE.get():
+            raise PermissionError("un compte technique (clé de service, passerelle) ne crée pas de demande soumise aux "
+                                  "quatre yeux : faites-la depuis la console, avec votre compte")
         a["requested_by_id"] = groupe.IDENTITE.get()
     return a
 

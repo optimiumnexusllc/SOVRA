@@ -906,16 +906,20 @@ async def check_targets(store, codex, doc):
     return out
 
 
-async def suite_candidates(store, codex, cases):
+async def suite_candidates(store, codex, cases, visibles=None, filiale=None):
     """Propositions pour le jeu de la banque : questions RÉELLES jugées utiles (avec le document cité), puis
-    questions proposées pour les documents encore non couverts. Une personne relit et valide."""
+    questions proposées pour les documents encore non couverts. Une personne relit et valide. Limitées au périmètre
+    de la personne (visibles : titres lisibles ; filiale : questions posées dans sa filiale)."""
     have = {c["question"].strip().lower() for c in cases}
     out = []
     for o in await store.list_objects("candidat_recherche", 300):
+        if visibles is not None and (o.get("document") not in visibles or (filiale and o.get("filiale") != filiale)):
+            continue
         if o["question"].strip().lower() not in have and o.get("document"):
             out.append({"question": o["question"], "attendu": o["document"], "origine": "question réelle jugée utile",
                         "id": o["id"]})
-    docs = [d for d in await store.list_documents() if d["status"] == "pret"]
+    docs = [d for d in await store.list_documents() if d["status"] == "pret"
+            and (visibles is None or d["titre"] in visibles)]
     covered = {c["attendu"].lower() for c in cases}
     for d in docs:
         if any(x in d["titre"].lower() for x in covered):

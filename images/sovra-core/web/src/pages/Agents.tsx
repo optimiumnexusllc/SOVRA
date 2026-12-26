@@ -46,7 +46,9 @@ export default function Agents() {
 }
 
 // ── Missions ─────────────────────────────────────────────────────────────────
-const qsMission = () => new URLSearchParams(location.hash.split('?')[1] || '').get('mission')
+// identifiant tiré de l'adresse : forme stricte (jamais « ../ » ni « ? » injectés dans un chemin d'API)
+const ID_SUR = /^[A-Za-z0-9_-]{1,80}$/
+const qsMission = () => { const v = new URLSearchParams(location.hash.split('?')[1] || '').get('mission'); return v && ID_SUR.test(v) ? v : null }
 
 function Missions({ focus }: { focus: string | null }) {
   const toast = useToast()
@@ -142,7 +144,7 @@ function MissionDetail({ id, onChange }: { id: string; onChange: () => void }) {
   const [open, setOpen] = useState<string | null>(null)
   useEffect(() => {
     let alive = true
-    const load = () => api(`/api/missions/${id}`).then(x => { if (alive) setM(x) }).catch(() => {})
+    const load = () => api(`/api/missions/${encodeURIComponent(id)}`).then(x => { if (alive) setM(x) }).catch(() => {})
     load(); const t = setInterval(load, 2000)
     return () => { alive = false; clearInterval(t) }
   }, [id])
@@ -154,11 +156,11 @@ function MissionDetail({ id, onChange }: { id: string; onChange: () => void }) {
         <div className="flex-1"><div className="text-lg font-semibold">{m.nom}</div>
           <div className="text-xs text-muted">{m.id} · lancée par {m.lanceur.name} · {m.consomme.outils}/{m.budget.max_outils} outils · {m.consomme.secondes} s</div></div>
         <Badge tone={STATUT[m.statut]?.[1]}>{STATUT[m.statut]?.[0]}</Badge>
-        {m.rapport && <button className="btn-ghost" onClick={() => download(`/api/missions/${id}/rapport`, `mission-${id}.md`)}><Download size={14} /> Rapport</button>}
+        {m.rapport && <button className="btn-ghost" onClick={() => download(`/api/missions/${encodeURIComponent(id)}/rapport`, `mission-${id}.md`)}><Download size={14} /> Rapport</button>}
         {m.statut === 'erreur' && <button className="btn-primary" onClick={async () => {
-          try { await api(`/api/missions/${id}/reprendre`, { method: 'POST' }); toast('info', "Reprise à l'étape en erreur"); onChange() }
+          try { await api(`/api/missions/${encodeURIComponent(id)}/reprendre`, { method: 'POST' }); toast('info', "Reprise à l'étape en erreur"); onChange() }
           catch (e) { toast('err', (e as Error).message) } }}><RotateCcw size={14} /> Reprendre</button>}
-        {active && <button className="btn-danger" onClick={async () => { await api(`/api/missions/${id}/annuler`, { method: 'POST' }); toast('info', 'Mission annulée'); onChange() }}><Ban size={14} /> Annuler</button>}
+        {active && <button className="btn-danger" onClick={async () => { await api(`/api/missions/${encodeURIComponent(id)}/annuler`, { method: 'POST' }); toast('info', 'Mission annulée'); onChange() }}><Ban size={14} /> Annuler</button>}
       </div>
       <div className="mt-4 grid grid-cols-2 gap-3">
         {([['Appels d\'outils', m.consomme.outils, m.budget.max_outils, ''], ['Durée', m.consomme.secondes, m.budget.max_secondes, ' s']] as const).map(([l, v, max, u]) => (

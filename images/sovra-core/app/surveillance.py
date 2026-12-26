@@ -222,6 +222,7 @@ class Surveillance:
                             "donneur": r.get("donneur"), "beneficiaire": r.get("beneficiaire"), "score": round(score, 2),
                             "dossier_id": case["id"] if case else None},
                 "risk": "critique" if niveau == "critique" else "eleve", "requested_by": SERVICE["name"],
+                "requested_by_id": "service:surveillance",   # aucune personne : tout humain habilité peut signer
                 "assistant": "surveillance"})
             alert = await self.store.update_alert(alert["id"], action_id=act["id"])
             if case:

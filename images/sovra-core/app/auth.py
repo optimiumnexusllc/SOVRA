@@ -27,21 +27,37 @@ def _b64(b):
     return base64.urlsafe_b64encode(b).decode().rstrip("=")
 
 
+def _secret_session():
+    """Secret de signature des sessions locales. Valeur par défaut ou trop courte : refus franc (sinon n'importe qui
+    forgerait un jeton administrateur — cas d'un déploiement où la variable n'était pas transmise)."""
+    s = settings.SESSION_SECRET or ""
+    if s == "change-me" or len(s.encode()) < 32:
+        raise HTTPException(503, "Authentification locale indisponible : SESSION_SECRET absent ou trop court "
+                                 "(32 octets au moins) — configuration de la plateforme à corriger")
+    return s.encode()
+
+
 def issue_local_token(name="sovra.admin", hours=10):
     payload = {"sub": name, "name": name, "roles": ALL_ROLES, "filiales": ["*"], "exp": int(time.time()) + hours * 3600}
     body = _b64(json.dumps(payload).encode())
-    sig = _b64(hmac.new(settings.SESSION_SECRET.encode(), body.encode(), hashlib.sha256).digest())
+    sig = _b64(hmac.new(_secret_session(), body.encode(), hashlib.sha256).digest())
     return f"{body}.{sig}"
 
 
+CHAMPS_SESSION = ("sub", "name", "roles", "filiales", "exp")
+
+
 def _verify_local(tok):
+    cle = _secret_session()
     try:
         body, sig = tok.split(".")
-        exp_sig = _b64(hmac.new(settings.SESSION_SECRET.encode(), body.encode(), hashlib.sha256).digest())
+        exp_sig = _b64(hmac.new(cle, body.encode(), hashlib.sha256).digest())
         if not hmac.compare_digest(sig, exp_sig):
             return None
         p = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        return p if p["exp"] > time.time() else None
+        if not isinstance(p, dict) or not isinstance(p.get("exp"), (int, float)) or p["exp"] <= time.time():
+            return None
+        return {k: p[k] for k in CHAMPS_SESSION if k in p}   # jamais d'autres champs (service, passerelle, demo…)
     except Exception:
         return None
 

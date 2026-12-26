@@ -14,6 +14,7 @@ modes:
   fichiers:
     connexion:
       type: local                     # local (répertoire monté en lecture seule) | sftp
+      # sftp : connexion.empreinte_hote requise (« SHA256:… » : ssh-keyscan HOTE | ssh-keygen -lf -)
       chemin: /data/connecteurs/swift # répertoire vu par SOVRA (cf. chemin_hote dans connecteurs.yaml)
       recursif: true
       # Pour SFTP : hote, port, utilisateur, mot_de_passe ou cle_privee ("${env:...}"), repertoire

@@ -27,6 +27,8 @@ from . import settings
 # identifiant STABLE de l'utilisateur de la requête (revendication « sub » OIDC, jamais le nom affiché) : il porte le
 # principe des quatre yeux (demandeur ≠ signataire), que le nom affiché, modifiable par l'utilisateur, ne garantit pas
 IDENTITE = contextvars.ContextVar("sovra_identite", default=None)
+# compte technique (clé de service, passerelle) à l'origine de la requête : il ne demande ni ne signe
+TECHNIQUE = contextvars.ContextVar("sovra_technique", default=False)
 FILIALE = contextvars.ContextVar("sovra_filiale", default=None)  # filiale active de la requête (journal d'audit)
 GROUPE_NIVEAU = "groupe"
 _ID = re.compile(r"^[a-z][a-z0-9-]{1,23}$")
@@ -205,6 +207,7 @@ def active(user, demandee=None):
 def resoudre(user, demandee=None):
     """Complète l'utilisateur (périmètre, filiale active) et fixe la filiale de la requête."""
     IDENTITE.set(identite(user))
+    TECHNIQUE.set(bool(user.get("service") or user.get("passerelle")))
     if not actif():
         return user
     user["filiale"] = active(user, demandee)
@@ -216,6 +219,14 @@ def resoudre(user, demandee=None):
 def identite(user):
     """Identifiant immuable : « id » (sub OIDC) s'il existe, sinon l'identifiant de connexion."""
     return (user or {}).get("id") or (user or {}).get("sub")
+
+
+def identite_demandeur(user, mission=False):
+    """Identifiant à enregistrer comme demandeur. Mission lancée avant 3.35 (lanceur sans « id ») : « nom:… », comparé
+    sur le nom — jamais l'identité de la requête en cours (celle du valideur qui a relancé la mission)."""
+    if mission and not (user or {}).get("id"):
+        return "nom:" + str((user or {}).get("name") or "")
+    return identite(user)
 
 
 def filiale_de(user):

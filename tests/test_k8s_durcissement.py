@@ -132,15 +132,54 @@ def test_epinglage_par_empreinte(plan):
     ancien = verrou.read_text() if existait else None
     try:
         verrou.write_text(f"# test\nIMG_LITELLM=ghcr.io/berriai/litellm:main-stable@{d}\nIMG_X=sans-empreinte:1\n")
+        # .env fait foi (render.py : verrou cohérent avec versions.env, miroir, hors ligne) — rendu refait
+        subprocess.run(["make", "-s", "plan-gpu"], cwd=ROOT, check=True, capture_output=True)
         subprocess.run([sys.executable, "lib/k8s.py"], cwd=ROOT, check=True, capture_output=True)
         gw = (ROOT / "generated/k8s/20-cortex.yaml").read_text()
         assert f"litellm:main-stable@{d}" in gw
+        core = (ROOT / "generated/k8s/40-core.yaml").read_text() if (ROOT / "generated/k8s/40-core.yaml").exists() else ""
+        assert "docker.io/sovra" not in core
     finally:
         if existait:
             verrou.write_text(ancien)
         else:
             verrou.unlink()
+        subprocess.run(["make", "-s", "plan-gpu"], cwd=ROOT, check=True, capture_output=True)
         subprocess.run([sys.executable, "lib/k8s.py"], cwd=ROOT, check=True, capture_output=True)
+
+
+def test_reseau_valide_metadonnees_exclues_dns_cible_pdb_sans_blocage(plan):
+    """3.35 : plages publiques trop larges refusées, métadonnées des clouds exclues d'une plage déclarée, DNS vers
+    CoreDNS seulement, PodDisruptionBudget qui ne bloque jamais un drain, nœud OpenBao scellé jamais « prêt »."""
+    import copy
+    import pytest
+    cfg, env = plan
+    c = copy.deepcopy(cfg)
+    c.setdefault("kubernetes", {}).setdefault("reseau", {})["sorties"] = [{"nom": "s", "cidr": "0.0.0.0/1", "ports": [443]}]
+    with pytest.raises(SystemExit, match="Internet"):
+        k8s.build(c, env)
+    c["kubernetes"]["reseau"]["sorties"] = [{"nom": "s", "cidr": "100.64.0.0/10", "ports": [443]}]
+    docs = k8s.build(c, env)
+    pols = {d["metadata"]["name"]: d for items in docs.values() for d in items if d.get("kind") == "NetworkPolicy"}
+    assert pols["sortie-s"]["spec"]["egress"][0]["to"][0]["ipBlock"]["except"] == ["100.100.100.200/32"]
+    assert pols["resolution-dns"]["spec"]["egress"][0]["to"][0]["podSelector"] == {"matchLabels": {"k8s-app": "kube-dns"}}
+    pdbs = [d for items in docs.values() for d in items if d.get("kind") == "PodDisruptionBudget"]
+    assert pdbs and all(d["spec"] == {"maxUnavailable": 1, "selector": d["spec"]["selector"]} for d in pdbs)
+    sts = [d for items in docs.values() for d in items if d.get("kind") == "StatefulSet" and d["metadata"]["name"] == "aegis-vault"]
+    assert all("sealedcode" not in d["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]["httpGet"]["path"]
+               for d in sts)
+
+
+def test_secrets_du_realm_jamais_en_clair_dans_la_ressource_d_import(plan):
+    docs = k8s.build(*plan)
+    imp = [d for items in docs.values() for d in items if d.get("kind") == "KeycloakRealmImport"]
+    if not imp:
+        return
+    texte = yaml.safe_dump(imp)
+    sec = next(d for d in docs["01-secrets"] if d["metadata"]["name"] == "sovra-realm-secrets")
+    for v in sec["stringData"].values():
+        assert v not in texte
+    assert set(imp[0]["spec"]["placeholders"]) == set(sec["stringData"])
 
 
 def test_volumes_uniques_et_montages_declares(plan):

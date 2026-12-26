@@ -123,8 +123,30 @@ class Rapprochement:
     def __init__(self, store, registry):
         self.store, self.reg = store, registry
 
+    async def _avec_filiale(self, rid, cfg):
+        """Configuration antérieure à 3.35 (sans filiale) en mode groupe : filiale déduite de ses connecteurs (qui
+        doivent concorder), puis enregistrée. Sinon elle serait invisible de tous et exécutée sans cloisonnement."""
+        from .. import groupe
+        if not groupe.actif() or cfg.get("filiale"):
+            return cfg
+        fil = {self.reg.filiale_de(self.reg.connectors[c]) for c in (cfg.get("operateur"), cfg.get("banque"))
+               if c in self.reg.connectors}
+        if len(fil) != 1:
+            raise ConnectorError(f"rapprochement {rid} : connecteurs de filiales différentes ou inconnus — à reconfigurer")
+        cfg = {**cfg, "filiale": next(iter(fil))}
+        await self.store.put_object(KIND_CFG, rid, {k: v for k, v in cfg.items()
+                                                   if k not in ("id", "owner", "created_at", "updated_at")})
+        return cfg
+
     async def configs(self):
-        return [{k: v for k, v in c.items() if k not in ("owner", "created_at")} for c in await self.store.list_objects(KIND_CFG, 100)]
+        out = []
+        for c in await self.store.list_objects(KIND_CFG, 100):
+            try:
+                c = await self._avec_filiale(c.get("id"), c)
+            except ConnectorError:
+                pass
+            out.append({k: v for k, v in c.items() if k not in ("owner", "created_at")})
+        return out
 
     def _op_for(self, cid, capacite):
         c = self.reg.connectors.get(cid)
@@ -149,7 +171,16 @@ class Rapprochement:
         self._op_for(body["banque"], "operations.historique")
         if not str(body.get("compte_miroir") or "").strip():
             raise ConnectorError("compte miroir (cantonnement) requis")
+        from .. import groupe
+        filiale = None
+        if groupe.actif():   # cloisonnement : la configuration appartient à la filiale de ses connecteurs
+            fil = {self.reg.filiale_de(self.reg.connectors[cid]) for cid in (body["operateur"], body["banque"])
+                   if cid in self.reg.connectors}
+            filiale = next(iter(fil)) if len(fil) == 1 else None
+            if len(fil) != 1 or (user.get("filiale") is not None and user["filiale"] != filiale):
+                raise ConnectorError("connecteurs d'une autre filiale (ou de filiales différentes) : refusé")
         cfg = {"operateur": body["operateur"], "banque": body["banque"], "compte_miroir": str(body["compte_miroir"]).strip(),
+               "filiale": filiale,
                "tolerance_jours": max(0, min(int(body.get("tolerance_jours", 1)), 5)),
                "montant": body.get("montant", "brut") if body.get("montant") in ("brut", "net") else "brut",
                "seuil_alerte": max(0, int(body.get("seuil_alerte", 0))), "actif": bool(body.get("actif", True)),
@@ -163,8 +194,10 @@ class Rapprochement:
         cfg = await self.store.get_object(KIND_CFG, rid)
         if not cfg:
             raise ConnectorError("rapprochement inconnu")
+        cfg = await self._avec_filiale(rid, cfg)
         day = str(date.fromisoformat(str(day)[:10]))
-        user = user or SYSTEME
+        # tâche quotidienne : agit pour la filiale de la configuration (le contrôle entre filiales s'applique)
+        user = user or {**SYSTEME, "filiale": cfg.get("filiale"), "filiales": [cfg["filiale"]] if cfg.get("filiale") else []}
         t0 = time.perf_counter()
         bk_id = self._op_for(cfg["banque"], "operations.historique")
         bk_rows, m2 = await self.reg.call_meta(cfg["banque"], bk_id, {"compte_id": cfg["compte_miroir"], "depuis": day,
@@ -190,7 +223,7 @@ class Rapprochement:
                     x["statut_operateur"] = statuts[ref]
             stats["categories"]["absent_banque"]["non_verifiable"] = True
         simu = m1.get("mode") == "simulation" or m2.get("mode") == "simulation"
-        rep = {"configuration": rid, "jour": day, "le": audit.now(), "par": user.get("name"),
+        rep = {"configuration": rid, "jour": day, "le": audit.now(), "par": user.get("name"), "filiale": cfg.get("filiale"),
                "couverture": couverture, "note": note,
                "sources": {"operateur": self.reg.connectors[cfg["operateur"]].cfg.get("nom"),
                            "banque": self.reg.connectors[cfg["banque"]].cfg.get("nom"), "simulation": simu},
@@ -204,7 +237,8 @@ class Rapprochement:
                 "rapprochement.ecarts", f"Rapprochement {rep['sources']['operateur']} du {day} : {stats['nb_ecarts']} écart(s)",
                 f"Différence {stats['difference']:,.0f} entre le compte miroir et le relevé opérateur."
                 .replace(",", " ") + (" (données simulées)" if simu else ""),
-                roles=["conformite", "responsable"], lien="connecteurs", niveau="alerte", cle=f"rappro:{rid}:{day}")
+                roles=["conformite", "responsable"], lien="connecteurs", niveau="alerte", cle=f"rappro:{rid}:{day}",
+                filiale=cfg.get("filiale"))
         return rep
 
     def _ops_for(self, cid, capacite):

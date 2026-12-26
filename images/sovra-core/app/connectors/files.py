@@ -6,8 +6,11 @@ Formats : csv, fixe (positions), json, xml, swift_mt, iso20022. Lecture seule : 
 modifié, déplacé ni supprimé.
 """
 import asyncio
+import base64
 import csv
 import fnmatch
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -138,12 +141,29 @@ class FilesDriver(Driver):
     def _sftp(self):
         import paramiko
         c = self.conn
+        brut = c.get("empreinte_hote") or ""
+        attendues = [str(x).strip() for x in (brut if isinstance(brut, list) else [brut]) if str(x).strip()]
+        attendues = [x if x.startswith("SHA256:") else "SHA256:" + x for x in attendues]
+        if not attendues:
+            raise ConnectorError("SFTP : empreinte de la clé du serveur requise (connexion.empreinte_hote, ex. "
+                                 "« SHA256:… » donnée par : ssh-keyscan HOTE | ssh-keygen -lf -) — sinon un serveur "
+                                 "usurpé recevrait le mot de passe et fournirait de faux relevés")
         t = paramiko.Transport((c["hote"], int(c.get("port", 22))))
-        key = None
-        if c.get("cle_privee"):
-            key = paramiko.RSAKey.from_private_key(io.StringIO(resolve_env(c["cle_privee"])))
-        t.connect(username=resolve_env(c["utilisateur"]), password=resolve_env(c.get("mot_de_passe", "")) or None,
-                  pkey=key)
+        try:
+            t.start_client(timeout=30)
+            cle_srv = t.get_remote_server_key()
+            vue = "SHA256:" + base64.b64encode(hashlib.sha256(cle_srv.asbytes()).digest()).decode().rstrip("=")
+            # plusieurs empreintes possibles (clés ed25519, ecdsa, rsa du même serveur : paramiko choisit son type)
+            if not any(hmac.compare_digest(vue.encode(), a.encode()) for a in attendues):
+                raise ConnectorError(f"SFTP : clé du serveur {c['hote']} inattendue ({vue}) — connexion refusée")
+            if c.get("cle_privee"):
+                t.auth_publickey(resolve_env(c["utilisateur"]),
+                                 paramiko.RSAKey.from_private_key(io.StringIO(resolve_env(c["cle_privee"]))))
+            else:
+                t.auth_password(resolve_env(c["utilisateur"]), resolve_env(c.get("mot_de_passe", "")))
+        except BaseException:
+            t.close()
+            raise
         return t, paramiko.SFTPClient.from_transport(t)
 
     def _collect(self, op, params=None):

@@ -103,9 +103,48 @@ Une mise à jour depuis git (`--source git`) reconstruit le paquet sur place, sa
 - **Unités systemd** : valeurs validées (un saut de ligne dans `sauvegardes.repertoire` ou une URL y aurait ajouté des directives).
 - **Canal DNS résiduel** : fermé par `platform.sorties.dns` (résolveurs internes de la banque imposés à chaque conteneur), prouvé en recette réelle.
 
+**Levé en 3.35** (relecture complète du cœur applicatif, de la console et du déploiement Kubernetes) :
+
+- **Principe des quatre yeux** : trois contournements fermés.
+  - Une mission reprise après validation d'une étape enregistrait les actions suivantes au nom du valideur, si bien que le lanceur pouvait signer seul sa déclaration de soupçon ou sa dérogation de crédit. Le demandeur est désormais toujours explicite.
+  - Une demande venue de la passerelle de conversation (LibreChat) avait pour demandeur « passerelle », et la personne qui l'avait formulée pouvait la signer. Les actions engageantes ne se proposent plus que dans la console.
+  - La clé de service (tous les rôles) pouvait occuper un emplacement de signature. Un compte technique ne signe plus jamais.
+- **Palier de signatures** : un montant proposé par l'IA ne fait jamais baisser le nombre de signatures (palier le plus élevé ; `montant_ia_fiable: true` dans la matrice pour l'assouplir).
+- **Sessions locales** : un secret de session absent ou court (moins de 32 octets) est refusé. Sous Kubernetes, la variable transmise n'était jamais lue : le secret restait « change-me » et les jetons étaient forgeables. Le jeton ne porte plus que les champs attendus.
+- **Cloisonnement** : les rapprochements mobile money se limitent aux connecteurs, configurations et rapports de la filiale, tâche quotidienne comprise. Le banc de recherche CODEX se limite au périmètre de la personne (documents, questions réelles, résultats). Une notification n'atteint plus un homonyme d'une autre filiale.
+- **Audit** : la clôture ou la reprise d'une alerte LCB-FT est journalisée (états avant et après, empreinte du motif), et l'annulation d'une mission l'est au nom de la personne.
+- **Connecteurs** : en SFTP, l'empreinte de la clé du serveur est désormais exigée (`empreinte_hote`). Le jeton du coffre ne suit plus une redirection hors de la grappe OpenBao.
+- **Console** :
+  - un lien sortant dans une réponse générée affiche sa destination complète et demande confirmation (exfiltration par une URL cachée) ;
+  - les identifiants tirés de l'adresse sont validés et encodés ;
+  - la marque est re-validée avant d'entrer dans une feuille de style.
+- **Kubernetes** :
+  - les secrets du realm Keycloak passent dans un Secret, au lieu d'apparaître en clair dans la ressource d'import ;
+  - les références d'images viennent du rendu (miroir de la banque, verrou cohérent) ;
+  - les images construites par SOVRA ne sont jamais tirées de Docker Hub (`kubernetes.registre`, sinon préchargées) ;
+  - les plages de sortie sont validées, métadonnées des clouds exclues ;
+  - le DNS est limité à CoreDNS ;
+  - les PodDisruptionBudget ne bloquent plus un drain ;
+  - un nœud OpenBao scellé n'est jamais « prêt » ;
+  - les points d'entrée de l'Ingress sont limités à leurs ports.
+
 **Limites restantes** :
 
 - Installation ou mise à jour depuis git (sans paquet publié) : les images sont épinglées par empreinte **sur le serveur**, au moment de l'installation ou de la mise à jour. Les reconstructions et tirages suivants sont alors reproductibles, mais cette première résolution fait confiance au registre à cet instant, comme un tirage par étiquette ; un paquet publié, lui, apporte des empreintes fixées à la publication et vérifiées par la recette. Registre injoignable (miroir seul) : étiquettes gardées, avec un avertissement.
 - **DNS, canal résiduel** (mesuré en recette réelle, 3.33) : une requête DNS directe d'un conteneur vers un résolveur public est refusée, mais la résolution des noms externes **fonctionne** sous restriction, car le DNS intégré de Docker relaie les requêtes depuis le serveur lui-même, donc hors du filtre des conteneurs. Un code malveillant dans un conteneur pourrait ainsi faire sortir des données dans des noms de domaine interrogés (tunnel DNS). Parade (3.34) : `platform.sorties.dns: [résolveurs internes]` impose ces résolveurs à chaque conteneur ; le DNS intégré de Docker ne relaie plus que vers eux. Prouvé en recette réelle : avec un « DNS de la banque » qui ne connaît que `banque.interne`, les conteneurs résolvent ce domaine et plus aucun nom externe. La limite publiée en 3.31 (« les noms externes ne se résolvent plus sans déclaration ») était inexacte : elle reposait sur une hypothèse non vérifiée.
 - La signature des paquets n'est active qu'une fois la clé de publication créée par l'éditeur. La première version qui livre la clé est acceptée sur confiance initiale : comparez son empreinte (`python3 lib/signature.py empreinte`) avec celle communiquée hors ligne.
+- **Kubernetes, relevé en 3.35 et encore à traiter** :
+  - réseau encore ouvert entre les pods de l'espace SOVRA (une politique par service reste à générer) ;
+  - pas de sauvegarde ni de restauration intégrées (CloudNativePG, Qdrant, OpenBao) : à configurer côté plateforme de la banque ;
+  - `helmfile.yaml` à figer et à répartir par espace ;
+  - fichier `01-secrets.yaml` écrit sur disque (0600) ;
+  - caches de modèles éphémères ;
+  - confirmation et rollout incomplets lors d'une mise à jour sur Kubernetes.
+- **Lakehouse** : `requete_sql` n'applique pas de filtre par filiale (catalogue ou prédicat par filiale à configurer côté Trino).
+- **Durcissements relevés, non traités** :
+  - frein de connexion locale global (blocage possible du seul compte local) ;
+  - table d'audit possédée par le rôle applicatif (un rôle en insertion seule est préférable) ;
+  - signature de fédération sans méthode ni nonce ;
+  - lecture seule des connecteurs MSSQL, Informix et SQLite assurée par le compte et la garde, sans mode de session ;
+  - après escalade, les rôles d'escalade s'ajoutent à chaque emplacement restant.
 - Les étiquettes git ne sont pas signées : la mise à jour depuis git reste une exception, consentie explicitement par l'opérateur.

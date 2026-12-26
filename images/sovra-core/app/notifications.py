@@ -44,9 +44,13 @@ def visible(n, user):
         return False
     if n.get("utilisateur") and n["utilisateur"] == user.get("sub"):
         return True
+    from . import groupe
+    # filiale vérifiée AVANT le nom d'affichage (modifiable par l'utilisateur : un homonyme d'une autre filiale ne
+    # reçoit jamais ses notifications)
+    if groupe.actif() and n.get("filiale") and not groupe.peut_voir(user, n["filiale"]):
+        return False
     if n.get("nom") and n["nom"] == user.get("name"):
         return True
-    from . import groupe
     if groupe.actif() and n.get("filiale") and not groupe.peut_voir(user, n["filiale"]):
         return False  # cloisonnement : un rôle ne donne pas accès aux demandes d'une autre filiale
     return bool(set(n.get("roles") or []) & set(user.get("roles") or []))

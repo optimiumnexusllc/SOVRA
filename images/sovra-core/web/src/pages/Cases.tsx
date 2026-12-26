@@ -31,7 +31,10 @@ export default function Cases() {
   const q = filtre === 'clos' ? '?statut=clos' : filtre === 'moi' ? '?statut=ouvert,en_instruction,validation_cloture&moi=true' : '?statut=ouvert,en_instruction,validation_cloture'
   const { data, reload } = usePoll<any>(`/api/dossiers${q}`, 5000)
   const { data: k } = usePoll<any>('/api/dossiers/indicateurs', 15000)
-  const [sel, setSel] = useState<string | null>(() => new URLSearchParams(location.hash.split('?')[1] || '').get('id'))
+  const [sel, setSel] = useState<string | null>(() => {   // forme stricte : jamais « ../ » ni « ? » dans un chemin d'API
+    const v = new URLSearchParams(location.hash.split('?')[1] || '').get('id')
+    return v && /^[A-Za-z0-9_-]{1,80}$/.test(v) ? v : null
+  })
   const rows: any[] = data?.dossiers || []
   useEffect(() => { if (!sel && rows[0]) setSel(rows[0].id) }, [rows.length])
   const rules = Object.entries(k?.precision_regles || {}) as [string, any][]
@@ -85,12 +88,12 @@ function CaseDetail({ id, onChange }: { id: string; onChange: () => void }) {
   const [qualif, setQualif] = useState('faux_positif')
   const [motif, setMotif] = useState('')
   const [rapport, setRapport] = useState<string | null>(null)
-  const load = () => api(`/api/dossiers/${id}`).then(setD).catch(() => setD(null))
+  const load = () => api(`/api/dossiers/${encodeURIComponent(id)}`).then(setD).catch(() => setD(null))
   useEffect(() => { setD(null); load(); const t = setInterval(load, 4000); return () => clearInterval(t) }, [id])
   if (!d) return <Card className="grid h-40 place-items-center"><Spinner /></Card>
   const c = d.dossier, open = c.statut !== 'clos'
   async function act(path: string, json?: any, ok?: string) {
-    try { await api(`/api/dossiers/${id}/${path}`, { method: 'POST', json: json ?? {} }); if (ok) toast('ok', ok); load(); onChange() }
+    try { await api(`/api/dossiers/${encodeURIComponent(id)}/${path}`, { method: 'POST', json: json ?? {} }); if (ok) toast('ok', ok); load(); onChange() }
     catch (e) { toast('err', (e as Error).message) }
   }
   return (
@@ -117,7 +120,7 @@ function CaseDetail({ id, onChange }: { id: string; onChange: () => void }) {
         </>}
         {c.statut === 'validation_cloture' && <button className="btn-primary" onClick={() => go('decisions')}>Validation en attente (conformité)</button>}
         {d.mission && <button className="btn-ghost" onClick={() => go('agents')}><Bot size={14} /> Mission : {MISSION[d.mission.statut] || d.mission.statut} ({d.mission.etape_courante}/{d.mission.etapes})</button>}
-        <button className="btn-ghost" onClick={async () => setRapport((await api(`/api/dossiers/${id}/rapport`)).rapport)}><Download size={14} /> Rapport</button>
+        <button className="btn-ghost" onClick={async () => setRapport((await api(`/api/dossiers/${encodeURIComponent(id)}/rapport`)).rapport)}><Download size={14} /> Rapport</button>
       </div>
 
       <div className="mt-5 label">Alertes rattachées</div>

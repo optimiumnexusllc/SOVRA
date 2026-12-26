@@ -324,8 +324,16 @@ class CoffreTransit(Coffre):
         self.source, self.filiales_transit = "transit", set(filiales or [])
         # Plusieurs adresses (grappe OpenBao en haute disponibilité) : bascule automatique sur la suivante
         self.adresses = [a.strip() for a in (addr or "").split(",") if a.strip()] or [""]
+        # redirections suivies (nœud de secours OpenBao → nœud actif), mais le jeton ne part QUE vers les nœuds déclarés
+        # (httpx ne retire que « Authorization » d'une redirection vers un autre hôte, pas « X-Vault-Token »)
+        hotes = {httpx.URL(a).host for a in self.adresses if a}
+
+        def _jeton_hors_grappe(req):
+            if req.url.host not in hotes:
+                req.headers.pop("X-Vault-Token", None)
         self.clients = [httpx.Client(base_url=a, headers={"X-Vault-Token": jeton}, timeout=settings.COFFRE_DELAI_S,
-                                     transport=transport, follow_redirects=True) for a in self.adresses]
+                                     transport=transport, follow_redirects=True,
+                                     event_hooks={"request": [_jeton_hors_grappe]}) for a in self.adresses]
         self.h = self.clients[0]
         self.courant, self.pause_jusqua, self.indisponibilites, self.bascules = 0, 0.0, 0, 0
         self.operations, self.duree_ms = 0, 0.0

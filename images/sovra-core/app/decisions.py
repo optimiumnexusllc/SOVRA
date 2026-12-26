@@ -205,8 +205,12 @@ class Decisions:
         mx = self.matrice(a.get("filiale"))
         paliers = mx["regles"].get(a["kind"]) or mx["regles"]["*"]
         montant, dev = self.amount(a)
+        ia = (a.get("payload") or {}).get("montant_source") == "ia" and not mx.get("montant_ia_fiable")
         if len(paliers) == 1:
             palier, note = paliers[0], "règle unique"
+        elif ia:   # le montant choisi par l'IA décide du nombre de signatures : jamais à la baisse (document piégé)
+            palier = paliers[-1]
+            note = "montant proposé par l'IA : palier le plus élevé appliqué (prudence)"
         elif montant is None:
             palier = paliers[-1]
             note = ("montant non renseigné" if dev is None else f"devise {dev} non convertible") + \
@@ -242,6 +246,8 @@ class Decisions:
     def meme_personne(ident, nom, user):
         """Comparaison sur l'identifiant stable quand il est connu ; sur le nom pour les demandes antérieures."""
         from . import groupe
+        if ident and str(ident).startswith("nom:"):   # mission antérieure à 3.35 : demandeur connu par son nom
+            return ident[4:] == user.get("name")
         if ident:
             return ident == groupe.identite(user)
         return nom is not None and nom == user.get("name")
@@ -265,6 +271,8 @@ class Decisions:
         """(peut_signer, index_signature, raison)."""
         if a.get("status") != "en_attente":
             return False, None, "demande déjà traitée"
+        if user.get("service") or user.get("passerelle"):   # compte technique : tous les rôles, aucune personne
+            return False, None, "un compte technique (clé de service, passerelle) ne signe jamais une demande"
         if not self.demo and self.est_demandeur(a, user):
             return False, None, "principe des quatre yeux : vous êtes le demandeur"
         from . import groupe

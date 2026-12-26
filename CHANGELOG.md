@@ -2,6 +2,95 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.35.0 — Relecture complète du cœur applicatif : principe des quatre yeux restauré, cloisonnement, Kubernetes
+
+Trois experts indépendants ont relu **en entier** le cœur applicatif (170 routes : authentification, autorisations, quatre yeux, filiales, connecteurs), la console web et le déploiement Kubernetes. Ces zones n'avaient plus été relues intégralement depuis la 3.30.
+
+### Principe des quatre yeux : trois contournements fermés
+- **Missions** (grave). Une mission reprend dans la requête de la personne qui vient de valider une étape. Les actions proposées ensuite étaient donc enregistrées au nom du **valideur**, et le **lanceur** pouvait les signer seul : déclaration de soupçon (investigation LCB-FT), mise à jour KYC, dérogation de crédit. Le demandeur est maintenant toujours passé explicitement, jamais déduit du contexte.
+- **Passerelle de conversation** (grave). Une action demandée dans LibreChat avait pour demandeur « passerelle », si bien que la personne qui l'avait formulée pouvait la signer dans la console. Une action engageante ne se propose plus que dans la console, avec un demandeur identifié.
+- **Clé de service** : elle porte tous les rôles et pouvait occuper un emplacement de signature. Un compte technique ne signe plus jamais.
+- **Montant choisi par l'IA** : un document piégé pouvait faire indiquer un petit montant pour réduire le nombre de signatures. Un montant proposé par l'IA impose désormais le palier le plus élevé ; une banque peut l'assouplir avec `montant_ia_fiable: true` dans sa matrice.
+
+### Authentification, cloisonnement, audit
+- **Kubernetes : jetons forgeables** (grave). Le secret de session était transmis sous un nom que l'application ne lit pas, et restait donc « change-me ». En mode d'authentification locale, n'importe qui pouvait forger un jeton administrateur.
+  - Le nom est corrigé.
+  - Un secret absent ou court est désormais refusé franchement, quel que soit le mode de déploiement.
+  - Le jeton ne porte plus que les champs attendus.
+- **Rapprochements mobile money** (grave). Une configuration pouvait viser le système bancaire d'une **autre filiale** ; la tâche quotidienne, sans filiale, en lisait l'historique des comptes, et les rapports étaient visibles de toutes les filiales. Configurations, exécutions et rapports sont maintenant cloisonnés.
+- **Banc de recherche CODEX** : questions réelles, documents (espace RH compris) et résultats de toutes les filiales étaient visibles. Ils sont limités au périmètre de la personne, et ne peuvent plus servir d'oracle sur des titres hors périmètre.
+- **Notifications** : la filiale est vérifiée avant le nom d'affichage (homonymes).
+- **Audit** :
+  - la clôture ou la reprise d'une alerte LCB-FT est journalisée, avec l'état d'avant, l'état d'après et l'empreinte du motif ;
+  - l'annulation d'une mission est journalisée au nom de la personne.
+- **Connecteurs** :
+  - SFTP exige l'empreinte de la clé du serveur, sans quoi un serveur usurpé recevait le mot de passe et fournissait de faux relevés ;
+  - le jeton du coffre ne suit plus une redirection hors de la grappe ;
+  - les dates d'export sont validées.
+
+### Console
+- **Liens dans les réponses générées** : un document piégé pouvait cacher des données dans une URL (« [justificatif](https://…?d=IBAN…) »). La destination complète est maintenant affichée et l'ouverture demande confirmation.
+- Les identifiants tirés de l'adresse sont validés et encodés, et la marque est re-validée avant d'entrer dans une feuille de style.
+- La relecture n'a trouvé aucune faille XSS : pas de HTML brut, schémas d'URL filtrés, politique de sécurité du contenu stricte.
+
+### Kubernetes
+- **Keycloak** : les secrets des clients et le mot de passe administrateur figuraient en clair dans la ressource d'import du realm (etcd, droits larges). Ils passent dans un Secret référencé par des emplacements.
+- **Images** :
+  - le verrou d'images écrasait le miroir de la banque : les nœuds tiraient depuis Docker Hub, et un verrou périmé l'emportait. Les références viennent désormais du rendu ;
+  - les images construites par SOVRA ne sont jamais tirées de Docker Hub, où l'espace `sovra` peut être occupé par n'importe qui : elles passent par le registre de la banque (`kubernetes.registre`), sinon elles sont préchargées.
+- **Réseau** :
+  - plages de sortie validées : `0.0.0.0/1` et autres découpages d'Internet sont refusés ;
+  - métadonnées des clouds exclues de toute plage déclarée ;
+  - sorties UDP possibles ;
+  - DNS limité à CoreDNS ;
+  - ports précis à l'entrée de l'Ingress.
+- **Disponibilité** :
+  - les PodDisruptionBudget (`maxUnavailable: 1`) ne bloquent plus un drain de nœud ;
+  - un nœud OpenBao scellé n'est jamais « prêt ».
+
+### Relecture de ces correctifs, avant publication
+Un quatrième relecteur a éprouvé mes propres corrections. Ce qu'il a trouvé est corrigé et testé.
+- **Contournements restants des quatre yeux** :
+  - un montant imbriqué dans `details` échappait au palier le plus élevé : tout montant proposé par l'IA est maintenant marqué ;
+  - une mission lancée avec la clé de service perdait l'indicateur de compte technique ;
+  - plus largement, la clé de service pouvait encore *demander*, puis la même personne signait avec son compte : un compte technique ne crée plus de demande soumise aux quatre yeux (les demandes système portent un identifiant explicite) ;
+  - une mission lancée avant 3.35 compare désormais son lanceur sur le nom, jamais sur l'identité du valideur.
+- **Régression évitée** : enregistrer le jeu d'essai CODEX effaçait les cas hors du périmètre de la personne. Ces cas sont maintenant conservés.
+- **Rapprochements** :
+  - les configurations antérieures (sans filiale) reçoivent celle de leurs connecteurs, au lieu de devenir invisibles et de s'exécuter sans cloisonnement ;
+  - leurs alertes vont à la bonne filiale.
+- **Autres corrections** :
+  - annulation d'une mission conservée malgré la boucle en cours ;
+  - SFTP accepte plusieurs empreintes (types de clé) ;
+  - clic du milieu sur un lien externe bloqué ;
+  - origine des liens internes vérifiée ;
+  - validation des plages réseau indépendante de la version de Python ;
+  - emplacements Keycloak préfixés `SOVRA_REALM_` ;
+  - adresse d'annonce OpenBao par nom de pod (le jeton suit une redirection au sein de la grappe).
+- **Effet assumé** : sous Kubernetes, un nœud OpenBao scellé n'étant plus « prêt », l'initialisation et le descellement passent par `kubectl exec` ou une redirection de port vers un pod, et non plus par l'adresse publiée.
+
+### Limites relevées, documentées, encore à traiter
+Elles figurent dans `docs/securite.md`, « Limites restantes » :
+- Kubernetes :
+  - réseau encore ouvert entre les pods de l'espace SOVRA ;
+  - pas de sauvegardes intégrées ;
+  - `helmfile` à figer ;
+  - fichier de secrets écrit sur disque ;
+  - caches de modèles éphémères ;
+  - confirmation lors d'une mise à jour.
+- Filtre par filiale du lakehouse.
+- Quelques durcissements mineurs.
+
+### Vérifié
+- Nouveaux tests :
+  - contournements des quatre yeux (mission reprise dans la requête du valideur, passerelle, compte technique, palier) ;
+  - secret de session et champs du jeton ;
+  - SFTP sans empreinte ;
+  - jeton du coffre hors grappe ;
+  - cloisonnement des rapprochements ;
+  - réseau, DNS, PodDisruptionBudget, OpenBao et secrets du realm sous Kubernetes.
+- Lint, 434 tests de SOVRA Core et 196 d'outillage, console reconstruite, accessibilité sans violation (WCAG 2.2 AA) et politique de sécurité du contenu respectée, recettes réelles sur ce commit avant publication.
+
 ## 3.34.2 — Publication de la 3.34 : démarrage en mode démonstration sans course entre processus
 
 La 3.34.1 n'a pas été publiée : un travail de la CI était rouge, et la barrière de publication l'a refusée.

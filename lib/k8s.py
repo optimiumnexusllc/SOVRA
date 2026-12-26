@@ -12,6 +12,7 @@ Autres couches (LEDGER, PRISM, MANDATE, AUGUR, OpenBao, LibreChat) : deploy/k8s/
 """
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -205,8 +206,31 @@ def service(name, ns, port, target=None, headless=False, sel=None):
 
 
 def pdb(name, ns, min_available=1):
+    """Une interruption volontaire à la fois (maxUnavailable: 1). Un minAvailable absolu égal au nombre de répliques
+    bloquait indéfiniment « kubectl drain » (maintenance des nœuds). min_available : conservé pour la compatibilité
+    d'appel ; le quorum des grappes (Qdrant, OpenBao) est préservé par une seule interruption à la fois."""
     return {"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "metadata": meta(name, ns),
-            "spec": {"minAvailable": min_available, "selector": {"matchLabels": {"app.kubernetes.io/name": name}}}}
+            "spec": {"maxUnavailable": 1, "selector": {"matchLabels": {"app.kubernetes.io/name": name}}}}
+
+
+# métadonnées des clouds : jamais joignables, même dans une plage déclarée (comme sous Docker Compose)
+METADONNEES = {4: ["169.254.169.254/32", "100.100.100.200/32"], 6: ["fd00:ec2::254/128"]}
+
+
+def bloc_ip(c, ou):
+    """ipBlock validé : plage publique trop large refusée, métadonnées des clouds exclues de la plage."""
+    try:
+        n = ipaddress.ip_network(str(c), strict=False)
+    except ValueError:
+        raise SystemExit(f"{ou} : {c!r} n'est pas une plage d'adresses")
+    # indépendant de la version de Python (is_global a changé) : une plage large n'est admise que si elle est
+    # entièrement privée (RFC 1918, CGNAT, ULA)
+    prives = [ipaddress.ip_network(x) for x in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+                                                "fc00::/7") if ipaddress.ip_network(x).version == n.version]
+    if n.prefixlen < (24 if n.version == 4 else 48) and not any(n.subnet_of(p) for p in prives):
+        raise SystemExit(f"{ou} : {n} ouvrirait une large part d'Internet (souveraineté) — plage plus précise attendue")
+    exc = [m for m in METADONNEES[n.version] if ipaddress.ip_network(m).subnet_of(n) and ipaddress.ip_network(m) != n]
+    return {"ipBlock": {"cidr": str(n), **({"except": exc} if exc else {})}}
 
 
 def hpa(name, ns, lo, hi, cpu=70):
@@ -285,12 +309,15 @@ def reseau(ns, k):
         np("flux-internes", {"podSelector": {}, "policyTypes": ["Ingress", "Egress"],
                              "ingress": [{"from": [{"podSelector": {}}]}], "egress": [{"to": [{"podSelector": {}}]}]}),
         np("resolution-dns", {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{
-            "to": [nsel(r.get("namespace_dns", "kube-system"))],
+            # seulement les pods de résolution (CoreDNS), pas tout l'espace kube-system
+            "to": [{**nsel(r.get("namespace_dns", "kube-system")),
+                    "podSelector": {"matchLabels": {"k8s-app": r.get("etiquette_dns", "kube-dns")}}}],
             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}]}),
         # points d'entrée publiés par l'Ingress : console et API, passerelle LLM, coffre, Keycloak (pods de l'opérateur)
         np("entree-ingress", {"podSelector": pods(["sovra-core", "cortex-gateway", "aegis-vault"]),
                               "policyTypes": ["Ingress"],
-                              "ingress": [{"from": [nsel(k.get("ingress_namespace", "ingress-nginx"))]}]}),
+                              "ingress": [{"from": [nsel(k.get("ingress_namespace", "ingress-nginx"))],
+                                           "ports": [{"protocol": "TCP", "port": p} for p in (8080, 4000, 8200)]}]}),
         np("entree-ingress-keycloak", {"podSelector": {"matchLabels": {"app": "keycloak"}}, "policyTypes": ["Ingress"],
                                        "ingress": [{"from": [nsel(k.get("ingress_namespace", "ingress-nginx"))],
                                                     "ports": [{"protocol": "TCP", "port": 8080}]}]}),
@@ -302,21 +329,23 @@ def reseau(ns, k):
                                                     "ingress": [{"from": [nsel(n) for n in admins]}]}))
     # pods pilotés par un opérateur qui parlent à l'API Kubernetes (gestionnaire d'instance CloudNativePG, Strimzi)
     api = r.get("api_serveur") or "0.0.0.0/0"  # « sovra k8s » refuse l'absence ; validation hors ligne seulement
+    bloc_api = {"ipBlock": {"cidr": "0.0.0.0/0"}} if api == "0.0.0.0/0" else bloc_ip(api, "kubernetes.reseau.api_serveur")
     for nom, cle in (("api-cloudnativepg", "cnpg.io/cluster"), ("api-strimzi", "strimzi.io/cluster")):
         out.append(np(nom, {"podSelector": {"matchExpressions": [{"key": cle, "operator": "Exists"}]},
                             "policyTypes": ["Egress"],
-                            "egress": [{"to": [{"ipBlock": {"cidr": api}}],
+                            "egress": [{"to": [bloc_api],
                                         "ports": [{"protocol": "TCP", "port": 443}, {"protocol": "TCP", "port": 6443}]}]}))
     for i, s in enumerate(r.get("sorties") or []):
         cidrs = s.get("cidr") if isinstance(s.get("cidr"), list) else [s.get("cidr")]
         if not all(cidrs) or not s.get("ports"):
             raise SystemExit(f"kubernetes.reseau.sorties[{i}] : cidr et ports obligatoires")
-        if any(c in ("0.0.0.0/0", "::/0") for c in cidrs):
-            raise SystemExit(f"kubernetes.reseau.sorties[{i}] : 0.0.0.0/0 ouvrirait Internet (souveraineté)")
+        proto = str(s.get("protocole", "TCP")).upper()
+        if proto not in ("TCP", "UDP"):
+            raise SystemExit(f"kubernetes.reseau.sorties[{i}] : protocole TCP ou UDP")
         out.append(np(f"sortie-{s.get('nom') or i}", {
             "podSelector": pods(s.get("pods") or ["sovra-core", "sovra-surveillance"]), "policyTypes": ["Egress"],
-            "egress": [{"to": [{"ipBlock": {"cidr": c}} for c in cidrs],
-                        "ports": [{"protocol": "TCP", "port": int(p)} for p in s["ports"]]}]}))
+            "egress": [{"to": [bloc_ip(c, f"kubernetes.reseau.sorties[{i}]") for c in cidrs],
+                        "ports": [{"protocol": proto, "port": int(p)} for p in s["ports"]]}]}))
     return out
 
 
@@ -478,7 +507,10 @@ def build(cfg, env):
     common_env = [
         {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "DATABASE_URL_CORE"}}},
         {"name": "LLM_API_KEY", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "LITELLM_KEY_CORE"}}},
-        *secret_env("QDRANT_API_KEY", "CORE_API_KEY", "CORE_GATEWAY_KEY", "CORE_SESSION_SECRET", "SOVRA_ADMIN_PASSWORD", "AUDIT_SIGNING_KEY",
+        # la variable lue par l'application est SESSION_SECRET (avant 3.35 : CORE_SESSION_SECRET, jamais lue, donc
+        # secret par défaut « change-me » et jetons locaux forgeables)
+        {"name": "SESSION_SECRET", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets", "key": "CORE_SESSION_SECRET"}}},
+        *secret_env("QDRANT_API_KEY", "CORE_API_KEY", "CORE_GATEWAY_KEY", "SOVRA_ADMIN_PASSWORD", "AUDIT_SIGNING_KEY",
                     "S3_ACCESS_KEY", "S3_SECRET_KEY"),
         {"name": "ANNUAIRE_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "sovra-secrets",
                                                                           "key": "OIDC_ANNUAIRE_SECRET", "optional": True}}},
@@ -591,9 +623,26 @@ def build(cfg, env):
         realm = json.loads(realm_file.read_text())
         if not theme:
             realm.pop("loginTheme", None)
+        # secrets des clients et mot de passe administrateur : dans un Secret (chiffrement au repos d'etcd, droits
+        # RBAC des Secrets), référencés par des emplacements ${…} ; jamais en clair dans la ressource d'import
+        ph = {}
+        for c in realm.get("clients", []):
+            if c.get("secret"):
+                cle = "SOVRA_REALM_" + re.sub(r"\W", "_", c["clientId"]).upper()
+                ph[cle], c["secret"] = c["secret"], "${%s}" % cle
+        for u in realm.get("users", []):
+            for i, cr in enumerate(u.get("credentials", [])):
+                if cr.get("value"):
+                    cle = "SOVRA_REALM_UTILISATEUR_" + re.sub(r"\W", "_", u.get("username", "x")).upper() + f"_{i}"
+                    ph[cle], cr["value"] = cr["value"], "${%s}" % cle
+        if ph:
+            docs["01-secrets"].append({"apiVersion": "v1", "kind": "Secret", "metadata": meta("sovra-realm-secrets", ns),
+                                       "type": "Opaque", "stringData": ph})
         docs["50-keycloak"].append({"apiVersion": "k8s.keycloak.org/v2alpha1", "kind": "KeycloakRealmImport",
                                     "metadata": meta("sovra-realm", ns),
-                                    "spec": {"keycloakCRName": "aegis-keycloak", "realm": realm}})
+                                    "spec": {"keycloakCRName": "aegis-keycloak", "realm": realm,
+                                             **({"placeholders": {n: {"secret": {"name": "sovra-realm-secrets", "key": n}}
+                                                                  for n in ph}} if ph else {})}})
 
     # 55 — AEGIS : coffre OpenBao en haute disponibilité (stockage Raft intégré)
     vb = k.get("coffre") or {}
@@ -618,10 +667,10 @@ def build(cfg, env):
                                                 "ports": [{"containerPort": 8200, "name": "http"}, {"containerPort": 8201, "name": "cluster"}],
                                                 "env": [{"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}},
                                                         {"name": "HOSTNAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
-                                                        {"name": "BAO_API_ADDR", "value": "http://$(POD_IP):8200"},
+                                                        {"name": "BAO_API_ADDR", "value": "http://$(HOSTNAME).aegis-vault-internal:8200"},
                                                         {"name": "BAO_CLUSTER_ADDR", "value": "http://$(HOSTNAME).aegis-vault-internal:8201"},
                                                         {"name": "BAO_ADDR", "value": "http://127.0.0.1:8200"}],
-                                                "readinessProbe": {"httpGet": {"path": "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204", "port": 8200},
+                                                "readinessProbe": {"httpGet": {"path": "/v1/sys/health?standbyok=true", "port": 8200},
                                                                    "periodSeconds": 10},
                                                 "resources": ressources("aegis-vault"),
                                                 "volumeMounts": [{"name": "data", "mountPath": "/openbao/data"},
@@ -756,6 +805,32 @@ def validate():
           f"+ {n_crd} d'opérateurs (CRD officielles, champs inconnus refusés)")
 
 
+def qualifier_images(docs, registre):
+    """Images construites par SOVRA (sovra/…, nom court) : un nœud résoudrait « sovra/core » en docker.io/sovra/core
+    (espace public que n'importe qui peut occuper). Avec kubernetes.registre : réécrites vers le registre de la
+    banque. Sans : jamais tirées (imagePullPolicy: Never) — préchargées sur les nœuds (kind load, ctr import)."""
+    def conteneurs(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k in ("containers", "initContainers") and isinstance(v, list):
+                    yield from (c for c in v if isinstance(c, dict) and "image" in c)
+                else:
+                    yield from conteneurs(v)
+        elif isinstance(o, list):
+            for x in o:
+                yield from conteneurs(x)
+    n = 0
+    for items in docs.values():
+        for c in conteneurs(items):
+            if str(c["image"]).startswith("sovra/"):
+                n += 1
+                if registre:
+                    c["image"] = f"{registre.rstrip('/')}/{c['image']}"
+                else:
+                    c["imagePullPolicy"] = "Never"
+    return n
+
+
 def main():
     if not (ROOT / ".env").exists() or not (GEN / "cortex/litellm.yaml").exists():
         sys.exit("Lancez d'abord « sovra plan » (génère .env et la configuration des services).")
@@ -766,16 +841,29 @@ def main():
         sys.exit("  ✘ kubernetes.reseau.api_serveur requis dans sovra.yaml : adresse de l'API Kubernetes, par ex.\n"
                  "    kubectl get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}'  → 10.0.0.1/32\n"
                  "    (« 0.0.0.0/0 » explicite pour l'ouvrir à tout le réseau, déconseillé)")
+    # .env (render.py) fait foi : références épinglées par images.lock quand elles concordent avec versions.env,
+    # préfixées par le miroir de la banque, sans empreinte de registre hors ligne. Avant 3.35, le verrou écrasait
+    # ces valeurs : miroir ignoré (tirage depuis Docker Hub), verrou périmé prioritaire sur versions.env.
     env = load_env(ROOT / ".env")
-    verrou = ROOT / "images.lock"
-    if verrou.exists():  # images épinglées par empreinte (produit à la publication) : déploiements reproductibles
-        env.update({c: v for c, v in load_env(verrou).items() if c.startswith("IMG_") and "@sha256:" in v})
+    plat = cfg.get("platform") or {}
+    miroir = (plat.get("registry_mirror") or "").rstrip("/")
+    verrou = load_env(ROOT / "images.lock") if (ROOT / "images.lock").exists() and not plat.get("offline") else {}
+    versions = load_env(ROOT / "versions.env")
     for c in ("IMG_QDRANT_NONROOT",):  # images propres à Kubernetes, absentes du .env de Docker Compose
         if c not in env:
-            env[c] = load_env(ROOT / "versions.env").get(c, "")
+            v = versions.get(c, "")
+            lv = verrou.get(c, "")
+            if lv.split("@")[0] == v and "@sha256:" in lv:
+                v = lv
+            env[c] = f"{miroir}/{v}" if miroir and v else v
     OUT.mkdir(parents=True, exist_ok=True)
     os.chmod(OUT, 0o700)
-    for name, items in build(cfg, env).items():
+    docs = build(cfg, env)
+    registre = ((cfg.get("kubernetes") or {}).get("registre") or "").strip()
+    if qualifier_images(docs, registre) and not registre:
+        print("  ! images construites par SOVRA (sovra/…) : jamais tirées (imagePullPolicy: Never) — chargez-les sur les "
+              "nœuds, ou déclarez kubernetes.registre (registre de la banque)", file=sys.stderr)
+    for name, items in docs.items():
         p = OUT / f"{name}.yaml"
         p.write_text("# Généré par SOVRA — sovra k8s\n" + yaml.safe_dump_all(items, sort_keys=False, allow_unicode=True))
         os.chmod(p, 0o600)

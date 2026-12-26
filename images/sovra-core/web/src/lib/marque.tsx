@@ -6,6 +6,25 @@ type Brand = Config['brand']
 import { encre } from './contraste'
 export { contraste, encre } from './contraste'
 
+const COULEUR = /^#[0-9a-fA-F]{6}$/
+const POLICE = /^[A-Za-z0-9][A-Za-z0-9 \-]{0,47}$/
+const IMAGE = /^data:image\/(png|jpeg|webp|x-icon|vnd\.microsoft\.icon|svg\+xml)[;,]/
+
+/** Défense en profondeur : la marque est validée côté serveur (lib/marque.py), mais la console ne fait passer
+ *  dans une feuille de style ou une adresse d'image QUE des valeurs de forme attendue (couleur #RRGGBB, police
+ *  simple, image embarquée ou de la plateforme). */
+export function assainirMarque(b: Brand): Brand {
+  const x: any = { ...b }
+  for (const k of ['accent_color', 'primary_color']) if (x[k] && !COULEUR.test(x[k])) delete x[k]
+  if (x.colors) x.colors = Object.fromEntries(Object.entries(x.colors).filter(([, v]) => typeof v === 'string' && COULEUR.test(v)))
+  for (const k of ['font', 'font_mono']) if (x[k] && !POLICE.test(x[k])) delete x[k]
+  for (const k of ['icon_url', 'logo_url', 'login_background_url']) {
+    const v = x[k]
+    if (v && !(IMAGE.test(v) || (typeof v === 'string' && v.startsWith('/') && !v.startsWith('//') && !/[()'"\\\s]/.test(v)))) delete x[k]
+  }
+  return x
+}
+
 export function appliquerMarque(b: Brand) {
   const c = b.colors || {}
   const acc = b.accent_color || c.accent || '#C9A227'

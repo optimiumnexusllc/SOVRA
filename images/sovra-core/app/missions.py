@@ -126,7 +126,9 @@ class Missions:
         mission = {"modele": modele, "nom": m["nom"] + (" — essai" if essai else ""), "entrees": entrees,
                    "spec": m, "version_modele": m.get("version"), "essai": essai, "statut": "en_cours", "etape_courante": 0,
                    "budget": m["budget"], "consomme": {"outils": 0, "secondes": 0.0},
-                   "lanceur": {k: user.get(k) for k in ("sub", "name", "roles", "filiale", "filiales")}, "lancee_le": now(),
+                   "lanceur": {**{k: user.get(k) for k in ("sub", "name", "roles", "filiale", "filiales",
+                                                           "service", "passerelle") if k in user},
+                               "id": groupe.identite(user)}, "lancee_le": now(),
                    "filiale": groupe.courante(),
                    "dossier_id": dossier_id,
                    "etapes": [{"id": e["id"], "titre": e["titre"], "statut": "a_faire",
@@ -144,6 +146,10 @@ class Missions:
 
     async def _save(self, mid, mission):
         from .store import _plus
+        if mission.get("statut") != "annulee":   # annulée entre-temps (requête) : la copie de la boucle ne l'efface pas
+            enreg = await self.store.get_object("mission", mid)
+            if enreg and enreg.get("statut") == "annulee":
+                mission.update(statut="annulee", terminee_le=enreg.get("terminee_le"), annulee_par=enreg.get("annulee_par"))
         mission["bail"] = {"instance": INSTANCE, "expire": _plus(BAIL_S)} if mission["statut"] == "en_cours" else None
         await self.store.put_object("mission", mid, {k: v for k, v in mission.items()
                                                      if k not in ("id", "owner", "created_at", "updated_at")})
@@ -210,6 +216,9 @@ class Missions:
                         "id": new_id("act_"), "kind": "mission_etape", "risk": "modere",
                         "title": f"Mission « {m['nom']} » — valider l'étape « {tpl['titre']} »{alerte}",
                         "summary": (step.get("resultat") or "")[:1500], "requested_by": user.get("name"),
+                        # identifiant EXPLICITE du lanceur : jamais celui de la requête en cours (la mission reprend dans
+                        # la requête du validateur précédent, ou sans requête : balayage, escalade)
+                        "requested_by_id": groupe.identite_demandeur(user, mission=True),
                         "assistant": f"mission:{mission['modele']}", "payload": {"mission_id": mid, "etape": tpl["id"]}})
                     step["validation"] = {"demande": a["id"], "statut": "en_attente"}
                     mission["statut"] = "en_attente_validation"
@@ -311,7 +320,8 @@ class Missions:
                                    m.get("erreur") or "Le rapport est disponible.", utilisateur=m["lanceur"].get("sub"),
                                    lien=f"agents?mission={mid}", niveau="alerte" if m["statut"] in ("erreur", "budget_depasse")
                                    else "info", cle=f"mis:{mid}:{m['statut']}:{m.get('reprises', 0)}")
-        await audit.record("mission.fin", "Agent SOVRA", mid, statut=m["statut"], outils=m["consomme"]["outils"],
+        await audit.record("mission.fin", m.get("annulee_par") or "Agent SOVRA", mid, statut=m["statut"],
+                           outils=m["consomme"]["outils"],
                            empreinte_rapport=audit.fp(m.get("rapport") or ""))
         if self.on_finish:
             try:
@@ -319,10 +329,10 @@ class Missions:
             except Exception:  # le rattachement au dossier ne doit jamais casser la mission
                 pass
 
-    async def cancel(self, mid):
+    async def cancel(self, mid, user=None):
         mission = await self.store.get_object("mission", mid)
         if mission and mission["statut"] in ("en_cours", "en_attente_validation"):
-            mission.update(statut="annulee", terminee_le=now())
+            mission.update(statut="annulee", terminee_le=now(), annulee_par=(user or {}).get("name"))
             mission["rapport"] = report(mission, mid, await self._actions(mission))
             await self._save(mid, mission)
             await self._finished(mid)
