@@ -173,7 +173,9 @@ def _mem_fil(x, filiale):
 # Contenus chiffrés PAR FILIALE (coffre.py) : ce qu'un administrateur de la base ne doit pas lire
 CHIFFRES = {"trace": ("utilisateur", "question", "reponse", "evenements"), "conversation": ("titre", "messages"),
             # copies de la question et de la réponse (file d'examen des avis, lacunes documentaires) : même protection
-            "retour": ("question", "reponse", "commentaire"), "lacune": ("question", "requete")}
+            "retour": ("question", "reponse", "commentaire"), "lacune": ("question", "requete"),
+            # dossiers des chaînes de traitement : données client, productions IA et chronologie
+            "chaine_dossier": ("titre", "donnees", "productions", "chronologie")}
 
 
 def _sceller(kind, data):

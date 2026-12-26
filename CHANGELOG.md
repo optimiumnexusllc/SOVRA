@@ -2,6 +2,86 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.36.0 — Chaînes de traitement : crédit, réclamations, revue KYC, recouvrement
+
+SOVRA couvrait l'assistance, la conformité et la surveillance. Cette version industrialise les **processus de production de la banque, de bout en bout** : un moteur commun et quatre chaînes métier, dans la console sous **Métier → Opérations**. Documentation : [docs/chaines.md](docs/chaines.md).
+
+### Ce qui est livré
+- **Crédit, de l'instruction à la mise en place** :
+  - saisie, pièces obligatoires paramétrables ;
+  - analyse de capacité (mensualité, taux d'endettement, reste à vivre) et score explicable du modèle en service ;
+  - note de crédit rédigée par l'IA, relue et réécrite par l'analyste, une autre personne que celle qui a instruit ;
+  - décision à quatre yeux selon le montant saisi : `octroi_credit`, ou `derogation_credit` si la politique n'est pas respectée ;
+  - mise en place confirmée par une personne, avec la référence du système de la banque.
+- **Réclamations clients** :
+  - qualification expliquée (catégorie, gravité, mots relevés, suspicion de fraude) ;
+  - échéance de réponse en jours ouvrés selon la gravité ;
+  - instruction, avec correction de la qualification tracée ;
+  - projet de réponse rédigé, relu, validé à quatre yeux (`reponse_reclamation`, paliers selon l'indemnisation), puis envoi confirmé.
+- **Revue KYC périodique** :
+  - collecte et contrôle des pièces (identité expirée, justificatif de domicile ancien, origine des fonds) ;
+  - recalcul expliqué du risque (PPE, pays et activités de vigilance de la banque, espèces au regard des revenus) ;
+  - synthèse rédigée, relue par la conformité ; une baisse de niveau doit être motivée ;
+  - validation à quatre yeux (`revue_kyc`), puis date de la prochaine revue.
+- **Prévention des impayés et recouvrement** :
+  - segment et priorité expliqués ;
+  - plan d'action et script d'appel respectueux rédigés, jamais envoyés par l'IA ;
+  - compte rendu du contact ;
+  - rééchelonnement seulement s'il est demandé, à quatre yeux (`restructuration_credit`) ;
+  - clôture contrôlée.
+- **Pilotage** : files et délai moyen par étape, délai de bout en bout, part des dossiers terminés à temps, part des étapes automatisées, part des brouillons de l'IA réécrits, taux d'acceptation des crédits. Seules des mesures réelles sont affichées.
+- **Console** : page Opérations (vue d'ensemble, chaîne avec ses files, fiche de dossier, formulaires générés depuis la définition des étapes, brouillon de l'IA prérempli pour relecture). Elle est vérifiée sans violation WCAG 2.2 AA.
+
+### Garanties imposées par le moteur
+- Une production de l'IA est toujours relue par une personne. Un contrôle de structure refuse de démarrer si une définition le contredit.
+- Un brouillon du modèle qui contient un chiffre absent des faits saisis ou calculés est écarté, et le gabarit déterministe le remplace.
+- Le classement par l'IA est borné aux catégories admises et ne baisse jamais la gravité.
+- Aucune personne intervenue sur le dossier, ouverture comprise, ne signe sa décision : nouveau contrôle `intervenants_ids` du circuit de décision.
+- Le montant qui fixe les signatures est celui saisi par une personne.
+- Cloisonnement par filiale, besoin d'en connaître par rôle, contenu chiffré par filiale, journal d'audit chaîné, délais en jours ouvrés du siège.
+
+### Relecture avant publication
+Deux relecteurs indépendants, l'un pour la sécurité, l'autre pour l'exactitude, ont éprouvé le moteur. Aucun constat critique. Tout ce qui suit est corrigé et testé :
+- **Décision jamais perdue.** Une décision qui tombait pendant qu'un commentaire occupait le dossier était abandonnée, et le dossier restait bloqué. Le moteur réessaie maintenant, puis applique la décision à la lecture suivante. Une erreur pendant l'application ne fait plus échouer la signature.
+- **Écriture réservée au détenteur du bail.** Un bail expiré pendant un appel lent au modèle, puis repris par une autre requête, n'est plus écrasé. Le bail couvre désormais la durée d'un appel au modèle.
+- **Contenu illisible jamais réécrit.** Sans la clé de la filiale, un dossier réécrit aurait perdu définitivement son contenu chiffré. Il n'est plus jamais modifié dans ce cas.
+- **Données client hors des demandes et des notifications.** Les demandes de décision ne citent que la référence, le type, le montant et les éléments de décision. Le détail reste dans le dossier, chiffré et réservé aux rôles de la chaîne.
+- **Proposition de l'IA imitant une chaîne.** Elle est sans effet : seules les demandes créées par le moteur font avancer un dossier, et les clés réservées (`chaine_dossier`, `intervenants_ids`, `etape`…) sont retirées des propositions de l'IA.
+- **Retours en arrière** : les saisies et les productions des étapes à refaire sont effacées. Un ancien motif de baisse KYC ne peut plus servir une seconde fois.
+- **Classement des réclamations** :
+  - un mot de fraude signale toujours la suspicion, quelle que soit la catégorie majoritaire ;
+  - les mots sont relevés en début de mot (« pressé » n'est plus « presse ») ;
+  - une gravité corrigée recalcule l'échéance et la priorité.
+- **Chiffres du client** : les chiffres d'une réclamation n'autorisent plus un brouillon à les reprendre, et les balises du texte client sont neutralisées.
+- **Rééchelonnement** :
+  - les signatures suivent l'exposition (encours) quand le montant saisi est plus bas ;
+  - l'issue « rééchelonné » exige une décision approuvée.
+- **Rôles** : les comptes techniques n'agissent sur aucun dossier, et l'administration technique n'a aucun passe-droit sur les étapes métier.
+- **Abandon** : une réclamation ou une revue KYC ne s'abandonne que par un responsable qui n'est pas intervenu sur le dossier.
+- **Saisies strictes** : bornes, entiers vrais, longueur refusée au-delà du maximum plutôt que tronquée, objets et listes rejetés.
+- **Divers** :
+  - commentaires bornés et impossibles sur un dossier terminé ; la chronologie n'est plus tronquée ;
+  - références à 10 caractères ;
+  - le formulaire en cours de saisie n'est plus réinitialisé par le commentaire d'un collègue ;
+  - les dossiers sans filiale sont rattachés au siège ;
+  - nombre de dossiers bloqués en erreur ajouté aux indicateurs ;
+  - codes HTTP 404, 409 et 422 distincts.
+- Le jeu de démonstration passe par le vrai circuit de signatures et n'est pas semé deux fois.
+- Le badge de notifications de l'en-tête a un contraste renforcé (WCAG AA).
+
+### Limites connues
+- Les connecteurs restent en lecture seule : la mise en place, l'envoi d'une réponse et l'enregistrement d'un rééchelonnement dans le système de la banque sont faits par une personne.
+- Les dossiers s'ouvrent à la main. L'ouverture automatique (revue KYC à échéance, retards lus dans le système de la banque) est le prochain chantier.
+- Le contrôle de bail à l'écriture est une lecture suivie d'une écriture : une fenêtre de concurrence infime subsiste. Une écriture conditionnelle côté base reste à faire.
+- Les listes et indicateurs portent sur les 5 000 dossiers les plus récents de la plateforme.
+- La devise saisie n'est pas imposée par la filiale. Les paliers en tiennent compte par conversion.
+- Les délais et listes par défaut sont des valeurs d'exemple : chaque banque les fixe selon sa politique et la réglementation applicable.
+
+### Vérifié
+- Lint, 25 tests dédiés, 459 tests de SOVRA Core et 196 d'outillage, console reconstruite.
+- Accessibilité sans violation (WCAG 2.2 AA, 16 pages × 2 thèmes) et politique de sécurité du contenu respectée.
+- Recettes réelles sur ce commit avant publication.
+
 ## 3.35.0 — Relecture complète du cœur applicatif : principe des quatre yeux restauré, cloisonnement, Kubernetes
 
 Trois experts indépendants ont relu **en entier** le cœur applicatif (170 routes : authentification, autorisations, quatre yeux, filiales, connecteurs), la console web et le déploiement Kubernetes. Ces zones n'avaient plus été relues intégralement depuis la 3.30.

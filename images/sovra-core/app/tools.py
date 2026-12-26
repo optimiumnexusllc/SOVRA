@@ -261,7 +261,10 @@ async def execute(name, args, ctx):
                                    "demande dans la console SOVRA (demandeur identifié, principe des quatre yeux)")
             risk = args.get("niveau_risque", "modere")
             mission = ctx.get("mission") or {}
-            details = {k: v for k, v in (args.get("details") or {}).items() if k != "montant_source"}
+            # clés réservées au moteur (chaînes, missions, quatre yeux) : jamais fournies par l'IA
+            reservees = {"montant_source", "chaine_dossier", "intervenants_ids", "mission_id", "etape", "dossier_id"}
+            details = {k: v for k, v in (args.get("details") or {}).items() if k not in reservees} \
+                if isinstance(args.get("details"), dict) else {}
             payload = {**details,
                        **{k: args[k] for k in ("montant", "devise") if args.get(k) not in (None, "")},
                        **({"mission_id": mission["id"], "etape": mission["etape"]} if mission.get("id") else {})}

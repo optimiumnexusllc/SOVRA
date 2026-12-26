@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-ROUTES = ["accueil", "assistant", "agents", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
+ROUTES = ["accueil", "assistant", "agents", "operations", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
           "connecteurs", "qualite", "conformite", "supervision", "sobriete", "groupe", "plateforme"]
 
 
@@ -40,6 +40,17 @@ async def main(base, sortie):
             await pg.wait_for_load_state("load")
             await pg.wait_for_timeout(2500)
             await pg.screenshot(path=str(sortie / f"{r}.png"))
+        # chaînes de traitement : vue d'une chaîne (files, délais) et fiche d'un dossier en cours de décision
+        for onglet, dossier, nom in (("Crédit", "Ousmane Bah", "operations-credit"),
+                                     ("Réclamations", "Pierre Gnamien", "operations-reclamation")):
+            await pg.goto(f"{base.rstrip('/')}/#operations")
+            await pg.wait_for_load_state("load")
+            await pg.wait_for_timeout(1500)
+            await pg.get_by_role("button", name=onglet, exact=True).first.click()
+            await pg.wait_for_timeout(1200)
+            await pg.get_by_text(dossier).first.click()
+            await pg.wait_for_timeout(2000)
+            await pg.screenshot(path=str(sortie / f"{nom}.png"), full_page=True)
         await pg.goto(f"{base.rstrip('/')}/#assistant")
         await pg.wait_for_load_state("load")
         await pg.get_by_text("Simule un prêt").first.click()
@@ -54,7 +65,7 @@ async def main(base, sortie):
         await pg.evaluate("document.documentElement.classList.remove('dark')")
         await pg.wait_for_timeout(500)
         await pg.screenshot(path=str(sortie / "accueil-clair.png"))
-        print(f"  ✔ {len(ROUTES) + 3} captures dans {sortie}")
+        print(f"  ✔ {len(ROUTES) + 5} captures dans {sortie}")
         await b.close()
 
 

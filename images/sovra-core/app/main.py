@@ -188,6 +188,16 @@ async def lifespan(app):
     async def restore_hook(phase, a):
         if phase == "apres":
             await STATE["codex"].on_decision(a)
+    from .chaines import Chaines
+    STATE["chaines"] = Chaines(store, llm, bank.get("chaines"), demo=settings.DEMO, decisions=decisions)
+
+    async def chaine_hook(phase, a):
+        # seules les demandes créées par le moteur des chaînes (jamais une proposition de l'IA qui imiterait le payload)
+        if phase == "apres" and (a.get("payload") or {}).get("chaine_dossier") and str(a.get("assistant")).startswith("chaine:"):
+            STATE["chaines"].cal = await _cal()
+            await STATE["chaines"].on_decision(a)
+    decisions.hooks.update(octroi_credit=chaine_hook, derogation_credit=chaine_hook, reponse_reclamation=chaine_hook,
+                           revue_kyc=chaine_hook, restructuration_credit=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -196,6 +206,9 @@ async def lifespan(app):
     if settings.DEMO:
         from .demo_seed import seed
         await seed(store, codex)
+        from .demo_seed import seed_chaines
+        STATE["chaines"].cal = await _cal()
+        await _safe(seed_chaines(STATE["chaines"]), "jeu de démonstration des chaînes")
     from . import mcp_client
     if mcp_client.config():  # chaque instance tient sa propre liste d'outils tiers (actualisée toutes les 10 min)
         STATE["mcp_client"] = asyncio.create_task(mcp_client.loop())
@@ -1890,6 +1903,116 @@ async def alert_update(aid: str, u: AlertUpdate, user=Depends(auth.require("conf
     await audit.record("surveillance.alerte.statut", user.get("name"), aid, avant=a.get("statut"), apres=u.statut,
                        niveau=a.get("niveau"), traite_avant=a.get("traite_par"), motif=audit.fp(u.commentaire.strip()))
     return await S["store"].update_alert(aid, statut=u.statut, commentaire=u.commentaire, traite_par=user.get("name"))
+
+
+# ── Chaînes de traitement (crédit, réclamations, revue KYC, recouvrement) ────
+from .chaines import DEFINITIONS as CHAINES_DEF, ChaineError  # noqa: E402
+
+CHAINES_LECTEURS = {cid: sorted(set(c["createurs"]) | {r for e in c["etapes"] for r in e.get("roles") or []} | {"direction"})
+                    for cid, c in CHAINES_DEF.items()}
+CHAINES_ROLES = sorted({r for v in CHAINES_LECTEURS.values() for r in v})
+
+
+def _peut_lire_chaine(user, cid):
+    roles = set(user.get("roles") or [])
+    return "sovra-admin" in roles or bool(roles & set(CHAINES_LECTEURS.get(cid, [])))
+
+
+async def _chaines():
+    ch = S["chaines"]
+    ch.cal = await _cal()
+    return ch
+
+
+async def _chaine_dossier(did, user):
+    """Dossier visible : même filiale active et chaîne lisible par l'un de ses rôles ; sinon introuvable."""
+    ch = await _chaines()
+    d = await ch.get(did)
+    if not d or not groupe.dans_filiale_active(user, d.get("filiale")) or not _peut_lire_chaine(user, d["chaine"]):
+        raise HTTPException(404, "Dossier introuvable")
+    return await ch.reconcilier(d)   # décision déjà rendue mais pas encore appliquée (dossier occupé) : appliquée ici
+
+
+async def _chaine_action(coro):
+    from .chaines import ChaineConflit, ChaineIntrouvable
+    try:
+        return await coro
+    except ChaineIntrouvable as e:
+        raise HTTPException(404, str(e))
+    except ChaineConflit as e:
+        raise HTTPException(409, str(e))
+    except ChaineError as e:
+        raise HTTPException(409 if "actualisez" in str(e) else 422, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+
+
+@app.get("/api/chaines")
+async def chaines_catalogue(user=Depends(auth.require(*CHAINES_ROLES))):
+    ch = await _chaines()
+    k = await ch.indicateurs(groupe.filiale_de(user))
+    return {"chaines": [dict(c, indicateurs=k[c["id"]]) for c in ch.catalogue(user) if _peut_lire_chaine(user, c["id"])]}
+
+
+@app.get("/api/chaines/dossiers")
+async def chaines_liste(chaine: str | None = None, statut: str | None = None, moi: bool = False,
+                        user=Depends(auth.require(*CHAINES_ROLES))):
+    ch = await _chaines()
+    dossiers = [d for d in await ch.lister(user, chaine, statut, groupe.filiale_de(user)) if _peut_lire_chaine(user, d["chaine"])]
+    dossiers = [await ch.reconcilier(d) if d.get("statut") == "attente_validation" else d for d in dossiers]
+    rows = [ch.resume(d, user) for d in dossiers if d]
+    if moi:
+        rows = [r for r in rows if r["a_traiter_par_moi"]]
+    rang = {"critique": 0, "elevee": 1, "normale": 2}
+    rows.sort(key=lambda r: (r["statut"] not in ("en_cours", "attente_validation"), not r["en_retard_etape"],
+                             not r["a_traiter_par_moi"], rang.get(r.get("priorite"), 3), str(r.get("echeance"))))
+    return {"dossiers": rows[:500]}
+
+
+@app.post("/api/chaines/{chaine}/dossiers")
+async def chaines_creer(chaine: str, body: dict, user=Depends(auth.require(*CHAINES_ROLES))):
+    if chaine not in CHAINES_DEF:
+        raise HTTPException(404, "Chaîne inconnue")
+    ch = await _chaines()
+    return ch.decorer(await _chaine_action(ch.creer(chaine, body.get("donnees") or {}, user)), user)
+
+
+@app.get("/api/chaines/dossiers/{did}")
+async def chaines_dossier(did: str, user=Depends(auth.require(*CHAINES_ROLES))):
+    d = await _chaine_dossier(did, user)
+    ch = S["chaines"]
+    demande = await S["store"].get_approval(d["demande"]) if d.get("demande") else None
+    return {"dossier": ch.decorer(d, user), "definition": next(c for c in ch.catalogue(user) if c["id"] == d["chaine"]),
+            "demande": {k: demande.get(k) for k in ("id", "status", "title", "signatures", "echeance")} if demande else None}
+
+
+@app.post("/api/chaines/dossiers/{did}/etapes/{etape}")
+async def chaines_avancer(did: str, etape: str, body: dict, user=Depends(auth.require(*CHAINES_ROLES))):
+    await _chaine_dossier(did, user)
+    ch = S["chaines"]
+    return ch.decorer(await _chaine_action(ch.avancer(did, etape, body.get("donnees") or {}, user)), user)
+
+
+class ChaineTexte(BaseModel):
+    texte: str
+
+
+@app.post("/api/chaines/dossiers/{did}/commentaire")
+async def chaines_commentaire(did: str, body: ChaineTexte, user=Depends(auth.require(*CHAINES_ROLES))):
+    await _chaine_dossier(did, user)
+    return S["chaines"].decorer(await _chaine_action(S["chaines"].commenter(did, body.texte, user)), user)
+
+
+@app.post("/api/chaines/dossiers/{did}/abandon")
+async def chaines_abandon(did: str, body: ChaineTexte, user=Depends(auth.require(*CHAINES_ROLES))):
+    await _chaine_dossier(did, user)
+    return S["chaines"].decorer(await _chaine_action(S["chaines"].abandonner(did, body.texte, user)), user)
+
+
+@app.post("/api/chaines/dossiers/{did}/reprise")
+async def chaines_reprise(did: str, user=Depends(auth.require(*CHAINES_ROLES))):
+    await _chaine_dossier(did, user)
+    return S["chaines"].decorer(await _chaine_action(S["chaines"].rejouer(did, user)), user)
 
 
 # ── Dossiers d'enquête ───────────────────────────────────────────────────────

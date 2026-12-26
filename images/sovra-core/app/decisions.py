@@ -52,6 +52,19 @@ DEFAUT = {
         "profil_reglementaire": [{"signatures": [["conformite"], ["responsable", "direction"]]}],
         "activation_connecteur": [{"signatures": [["sovra-admin"], ["conformite", "direction"]]}],
         "retablissement_document": [{"signatures": [["conformite"]]}],
+        # chaînes de traitement (app/chaines.py) : le montant est celui saisi par une personne
+        "octroi_credit": [
+            {"jusqua": 50000, "signatures": [["analyste-risque", "responsable"]]},
+            {"jusqua": 500000, "signatures": [["responsable"]]},
+            {"signatures": [["responsable"], ["direction"]]}],
+        "reponse_reclamation": [
+            {"jusqua": 5000, "signatures": [["responsable"]]},
+            {"signatures": [["responsable"], ["direction"]]}],
+        "revue_kyc": [{"signatures": [["conformite", "direction"]]}],
+        "restructuration_credit": [
+            {"jusqua": 50000, "signatures": [["analyste-risque", "responsable"]]},
+            {"jusqua": 500000, "signatures": [["responsable"]]},
+            {"signatures": [["responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -68,6 +81,8 @@ LIBELLES_TYPES = {
     "publication_modele_mission": "Publication de modèle de mission", "activation_outil_mcp": "Activation d'outil MCP",
     "installation_pack": "Installation de pack réglementaire", "validation_reglementaire": "Validation réglementaire",
     "profil_reglementaire": "Profil réglementaire", "activation_connecteur": "Mise en service de connecteur",
+    "octroi_credit": "Octroi de crédit", "reponse_reclamation": "Réponse à réclamation", "revue_kyc": "Revue KYC",
+    "restructuration_credit": "Rééchelonnement de crédit",
     "autre": "Action", "*": "Autres demandes"}
 
 
@@ -283,6 +298,9 @@ class Decisions:
             if f not in groupe.directes(user) and not groupe.config().get("signatures_groupe"):
                 return False, None, (f"signature réservée aux collaborateurs de la filiale {f} "
                                      "(groupe.signatures_groupe pour l'ouvrir aux fonctions du groupe)")
+        ids = (a.get("payload") or {}).get("intervenants_ids") or []
+        if ids and not self.demo and groupe.identite(user) in ids:   # chaînes : qui a agi sur le dossier ne le décide pas
+            return False, None, "séparation des tâches : vous êtes intervenu sur ce dossier"
         sigs = a.get("signatures") or []
         if any(self.meme_personne(s.get("par_id"), s.get("par"), user) for s in sigs if s.get("par")) and not self.demo:
             return False, None, "vous avez déjà signé cette demande"

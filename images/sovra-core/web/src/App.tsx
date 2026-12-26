@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, BadgeCheck, Building2, Leaf, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, BadgeCheck, Building2, Factory, Leaf, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -22,6 +22,7 @@ import Quality from './pages/Quality'
 import Compliance from './pages/Compliance'
 import Agents from './pages/Agents'
 import Cases from './pages/Cases'
+import Operations from './pages/Operations'
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
 export type Me = { sub: string; name: string; email?: string; roles: string[]; espaces: string[]; demo?: boolean
@@ -34,6 +35,7 @@ const NAV = [
   { id: 'accueil', label: "Vue d'ensemble", icon: LayoutDashboard, section: 'Pilotage' },
   { id: 'assistant', label: 'Assistants IA', icon: Bot, section: 'Pilotage' },
   { id: 'agents', label: 'Agents & missions', icon: Rocket, section: 'Pilotage' },
+  { id: 'operations', label: 'Opérations', icon: Factory, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -93,6 +95,7 @@ export default function App({ config }: { config: Config }) {
       case 'assistant': return <Assistant />
       case 'agents': return <Agents />
       case 'dossiers': return <Cases />
+      case 'operations': return <Operations />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

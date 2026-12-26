@@ -28,7 +28,7 @@ export default function Notifications({ go }: { go: (r: string) => void }) {
     <div className="relative" ref={box}>
       <button className="btn-ghost relative !p-2.5" onClick={() => setOpen(!open)} title="Notifications">
         {n ? <BellRing size={16} className="text-accent" /> : <Bell size={16} />}
-        {n > 0 && <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-bad px-1 text-[10px] font-bold text-white">{n > 99 ? '99+' : n}</span>}
+        {n > 0 && <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-[#b91c1c] px-1 text-[10px] font-bold text-white">{n > 99 ? '99+' : n}</span>}
       </button>
       {open && (
         <div className="absolute right-0 top-12 z-50 w-[420px] overflow-hidden rounded-2xl border border-line bg-elev shadow-2xl rise">
