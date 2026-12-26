@@ -27,7 +27,7 @@ from playwright.async_api import async_playwright
 BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8080"
 AXE = open(sys.argv[2] if len(sys.argv) > 2 else "images/sovra-core/web/node_modules/axe-core/axe.min.js").read()
 RAPPORT = sys.argv[3] if len(sys.argv) > 3 else None
-PAGES = ["accueil", "assistant", "agents", "operations", "tresorerie", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
+PAGES = ["accueil", "assistant", "agents", "operations", "tresorerie", "controle", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
          "connecteurs", "qualite", "conformite", "supervision", "sobriete", "groupe", "plateforme"]
 REGLES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 

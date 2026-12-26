@@ -1,5 +1,5 @@
 # Version et paquet à déployer
-sovra_version: "3.39.0"
+sovra_version: "3.40.0"
 # Source : paquet (construit par « make package », SHA256SUMS à côté), publication (GitHub) ou git (clone)
 sovra_source: paquet
 sovra_package: "../dist/sovra-{{ sovra_version }}.tar.gz"

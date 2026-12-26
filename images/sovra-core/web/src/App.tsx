@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, BadgeCheck, Building2, Factory, Leaf, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, BadgeCheck, Building2, Factory, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -24,6 +24,7 @@ import Agents from './pages/Agents'
 import Cases from './pages/Cases'
 import Operations from './pages/Operations'
 import Tresorerie from './pages/Tresorerie'
+import Controle from './pages/Controle'
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
 export type Me = { sub: string; name: string; email?: string; roles: string[]; espaces: string[]; demo?: boolean
@@ -38,6 +39,7 @@ const NAV = [
   { id: 'agents', label: 'Agents & missions', icon: Rocket, section: 'Pilotage' },
   { id: 'operations', label: 'Opérations', icon: Factory, section: 'Métier' },
   { id: 'tresorerie', label: 'Trésorerie', icon: Landmark, section: 'Métier' },
+  { id: 'controle', label: 'Contrôle comptable', icon: ScanSearch, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -82,7 +84,9 @@ export default function App({ config }: { config: Config }) {
   }, [route, titrePage, config.brand])
 
   const nav = NAV.filter(n => (!n.layer || config.enabled_layers.includes(n.layer) || config.demo)
-    && (n.id !== 'groupe' || me?.groupe?.actif))
+    && (n.id !== 'groupe' || me?.groupe?.actif)
+    // contrôle comptable : fonction de conformité seule (le service contrôlé ne voit ni anomalies ni saisisseurs)
+    && (n.id !== 'controle' || !!me?.demo || !!me?.roles.includes('conformite')))
   const commands: Cmd[] = useMemo(() => [
     ...nav.map(n => ({ id: n.id, label: n.label, hint: 'Aller à', icon: n.icon, run: () => go(n.id) })),
     ...((assts?.assistants || []) as any[]).map(a => ({
@@ -99,6 +103,7 @@ export default function App({ config }: { config: Config }) {
       case 'dossiers': return <Cases />
       case 'operations': return <Operations />
       case 'tresorerie': return <Tresorerie />
+      case 'controle': return <Controle />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

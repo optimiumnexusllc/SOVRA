@@ -11,7 +11,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 [![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.39.0-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.40.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
@@ -25,7 +25,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 
 <div align="center">
 
-| 9 couches activables | 1 commande | 0 donnée sortante | 4 yeux | ≈ 675 tests |
+| 9 couches activables | 1 commande | 0 donnée sortante | 4 yeux | ≈ 690 tests |
 |:---:|:---:|:---:|:---:|:---:|
 | du socle sécurisé à la console | installer · mettre à jour · mettre en service | modèles, index, secrets et journaux sur site | pour toute action engageante | et une recette tout-en-un réelle à chaque modification |
 
@@ -36,7 +36,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 | | |
 |---|---|
 | **Souveraine** | Modèles de langage, index, secrets et journaux restent dans l'infrastructure de la banque. Aucune télémétrie ; les adresses externes sont refusées sauf surcharge validée. Fonctionne en site isolé (air-gap). |
-| **Productive** | Chaînes de traitement de bout en bout — crédit, réclamations, revue KYC, recouvrement, fidélisation, commande de fonds : l'IA calcule, qualifie et rédige les brouillons, les équipes relisent et décident ; délais en jours ouvrés, files, retards et part d'automatisation mesurés ; revues KYC à échéance, impayés et clients qui décrochent ouverts automatiquement, jamais en double ; trésorerie des agences et GAB prévue jour par jour (précision mesurée), commandes de fonds à quatre yeux. |
+| **Productive** | Chaînes de traitement de bout en bout — crédit, réclamations, revue KYC, recouvrement, fidélisation, commande de fonds, contrôle comptable : l'IA calcule, qualifie et rédige les brouillons, les équipes relisent et décident ; délais en jours ouvrés, files, retards et part d'automatisation mesurés ; revues KYC à échéance, impayés et clients qui décrochent ouverts automatiquement, jamais en double ; trésorerie des agences et GAB prévue jour par jour (précision mesurée), commandes de fonds à quatre yeux ; contrôle permanent des écritures comptables par des règles expliquées, régularisations à quatre yeux. |
 | **Sous contrôle humain** | L'IA propose, les personnes habilitées décident : toute action engageante passe par une validation « quatre yeux » avec matrice de délégation, délais et escalade. Jamais d'approbation automatique. |
 | **Traçable** | Chaque échange IA est tracé ; le journal d'audit est chaîné et scellé, exportable pour l'inspection ; documentation de conformité IA (AI Act) générée. |
 | **Adaptée au terrain** | Packs réglementaires UMOA et CEMAC, connecteurs en lecture seule aux core banking du marché (Amplitude, Carthago, Finacle…), mobile money, SWIFT, bureaux de crédit. |
@@ -152,14 +152,15 @@ sudo sovra rollback                                  # retour à la version d'av
 | | | |
 |---|---|---|
 | ![](docs/captures/assistant.png) Assistants | ![](docs/captures/agents.png) Agents & missions | ![](docs/captures/dossiers.png) Dossiers d'enquête |
-| ![](docs/captures/tresorerie.png) Trésorerie | ![](docs/captures/operations.png) Opérations | ![](docs/captures/decisions.png) Décisions |
+| ![](docs/captures/tresorerie.png) Trésorerie | ![](docs/captures/controle.png) Contrôle comptable | ![](docs/captures/operations.png) Opérations |
+| ![](docs/captures/decisions.png) Décisions | ![](docs/captures/connecteurs.png) Connecteurs | ![](docs/captures/conformite.png) Conformité IA |
 | ![](docs/captures/risque.png) Risque | ![](docs/captures/operations-credit.png) Chaîne crédit | ![](docs/captures/operations-reclamation.png) Réclamation |
 | ![](docs/captures/qualite.png) Qualité des assistants | ![](docs/captures/supervision.png) Supervision | ![](docs/captures/plateforme.png) Plateforme |
 | ![](docs/captures/palette.png) Palette de commandes | ![](docs/captures/accueil.png) Vue d'ensemble | ![](docs/captures/terminal-plan.png) Plan de déploiement |
 
 </details>
 
-> Captures de la console réalisées en mode démonstration (version 3.39.0, données fictives). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
+> Captures de la console réalisées en mode démonstration (version 3.40.0, données fictives). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
 
 ## Marque blanche
 
@@ -258,6 +259,7 @@ Chaque version du [journal des versions](CHANGELOG.md) indique ce qui a été te
 | Document | Contenu |
 |---|---|
 | [Installation](docs/installation.md) | Prérequis, installation et mise à jour tout-en-un (publication, git, copie locale), mise en service, site isolé, Ansible |
+| [Contrôle comptable](docs/controle-comptable.md) | Contrôle permanent des écritures par des règles expliquées (équilibre, séparation des tâches, doublons, Benford…), dossiers de contrôle et régularisation à quatre yeux |
 | [Trésorerie des agences et GAB](docs/tresorerie.md) | Prévision expliquée et mesurée des retraits, ruptures et excédents, commandes de fonds à quatre yeux |
 | [Chaînes de traitement](docs/chaines.md) | Crédit, réclamations, revue KYC, recouvrement, fidélisation : étapes, garanties (IA qui prépare, quatre yeux, séparation des tâches), paramètres, API |
 | [Architecture](docs/architecture.md) | Les 9 couches, composants et licences, dimensionnement CPU / GPU |

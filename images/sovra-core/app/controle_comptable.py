@@ -1,0 +1,451 @@
+"""SOVRA Core — contrôle permanent des écritures comptables.
+
+Contrôles DÉTERMINISTES et EXPLIQUÉS sur le journal lu en lecture seule (capacité comptabilite.ecritures). Chaque
+anomalie cite la règle, les écritures en cause et la raison ; rien n'est corrigé par SOVRA : une anomalie ouvre un
+dossier de la chaîne « controle_comptable » (justification, revue par la conformité, régularisation à quatre yeux).
+
+Le contrôle tourne SÉPARÉMENT pour chaque source (connecteur, donc filiale) : jamais deux journaux mêlés.
+
+Règles :
+  • equilibre       — pièce dont le total des débits diffère du total des crédits, PAR DEVISE ; une pièce coupée par
+                      la fenêtre de lecture ou dont une ligne est illisible n'est pas jugée (pièce incomplète) ;
+  • separation      — écriture validée par la personne qui l'a saisie, ou sans validation ;
+  • hors_heures     — saisie un jour non ouvré ou hors de la plage horaire, dans le fuseau de la banque ;
+  • antidatage      — date comptable éloignée de plus de N jours de la date de saisie (antidatage ou postdatage) ;
+  • doublon         — même compte, montant, devise, date et libellé sous 2 ou 3 pièces (au-delà : un lot, pas un doublon) ;
+  • montant_rond    — montant élevé et rond (multiple exact du pas paramétré) ;
+  • atypique        — score z modifié (Iglewicz et Hoaglin, seuil publié 3,5) sur le logarithme des montants du compte
+                      dans sa devise ; écart absolu moyen (constante 1,253314) quand l'écart absolu médian est nul ;
+  • compte_sensible — mouvement sur un compte de la liste de la banque : AUCUNE liste n'est fournie ; règle inactive
+                      tant que la banque ne l'a pas renseignée ;
+  • benford         — premiers chiffres des montants d'un saisisseur comparés à la loi de Benford (écart absolu moyen,
+                      seuils publiés par M. Nigrini pour le premier chiffre) ; indicateur à instruire, jamais une preuve.
+
+Chaque anomalie porte une EMPREINTE de son contenu (écritures, montant, devise, source, période pour Benford) : une
+anomalie traitée n'est jamais rouverte, mais une anomalie DIFFÉRENTE sur la même pièce l'est.
+"""
+import hashlib
+import logging
+import math
+import re
+import unicodedata
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from statistics import mean, median
+
+log = logging.getLogger("sovra.controle")
+
+REGLES = {
+    "equilibre": ("Pièce déséquilibrée", "critique"),
+    "separation": ("Saisie et validation par la même personne", "elevee"),
+    "hors_heures": ("Saisie hors des heures ou jours ouvrés", "normale"),
+    "antidatage": ("Écriture antidatée ou postdatée", "elevee"),
+    "doublon": ("Doublon probable", "elevee"),
+    "montant_rond": ("Montant rond élevé", "normale"),
+    "atypique": ("Montant atypique pour le compte", "elevee"),
+    "compte_sensible": ("Mouvement sur un compte sensible", "normale"),
+    "benford": ("Distribution des montants non conforme à la loi de Benford", "normale"),
+}
+# règles dont le verdict dépend d'une lecture COMPLÈTE : rien n'est ouvert automatiquement si la lecture est tronquée
+REGLES_LECTURE_COMPLETE = {"equilibre", "doublon", "atypique", "benford"}
+GRAVITES = ["normale", "elevee", "critique"]
+# Seuils de l'écart absolu moyen (MAD) pour le test du premier chiffre — Nigrini, « Benford's Law » (2012)
+NIGRINI_PREMIER_CHIFFRE = [(0.006, "conformité étroite"), (0.012, "conformité acceptable"),
+                           (0.015, "conformité marginale"), (math.inf, "non-conformité")]
+BENFORD = {d: math.log10(1 + 1 / d) for d in range(1, 10)}
+# montants très répétitifs (écart absolu médian nul) : l'écart moyen est petit, donc on exige en plus un facteur sur le
+# montant typique pour ne pas signaler de simples variations de barème
+FACTEUR_MIN_REPETITIF = 10
+TAILLE_LOT = 3          # au-delà de 3 pièces identiques : écritures en lot (frais, salaires), pas un doublon
+
+PARAMETRES = {"jours": 31, "heure_debut": 7, "heure_fin": 20, "antidatage_jours": 5, "pas_rond": 1_000_000,
+              "montant_rond_min": 10_000_000, "atypique_seuil": 3.5, "atypique_min_ecritures": 20,
+              "comptes_sensibles": [], "benford_min_ecritures": 300, "tolerance_equilibre": 0.5,
+              "max_anomalies": 500, "fuseau": "UTC", "intervalle_min_s": 60}
+BORNES = {"jours": (7, 400), "heure_debut": (0, 23), "heure_fin": (1, 24), "antidatage_jours": (1, 60),
+          "pas_rond": (1, 1e12), "montant_rond_min": (1, 1e13), "atypique_seuil": (2.0, 10.0),
+          "atypique_min_ecritures": (5, 10000), "benford_min_ecritures": (100, 1_000_000),
+          "tolerance_equilibre": (0, 1000), "max_anomalies": (10, 10000), "intervalle_min_s": (0, 3600)}
+
+
+def _plain(t):
+    t = unicodedata.normalize("NFKD", str(t or "").lower())
+    return " ".join("".join(c for c in t if not unicodedata.combining(c)).split())
+
+
+def fmt(x, dec=0):
+    """Montant lisible à la française : 95 000 000 ou 1 234,56."""
+    s = f"{x:,.{dec}f}".replace(",", "\u202f").replace(".", ",")
+    return s
+
+
+def _virgule(x, dec=1):
+    return f"{x:.{dec}f}".replace(".", ",")
+
+
+def empreinte(*parts):
+    return hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:16]
+
+
+def _valides(lignes, fuseau):
+    """Lignes exploitables. Montant d'une ligne = |débit − crédit| (un débit négatif est un crédit) ; la ligne garde
+    son sens. Renvoie aussi les pièces touchées par une ligne illisible (jamais jugées) et les lignes sans horodatage."""
+    out, ecartees, pieces_incompletes, sans_horodatage = [], 0, set(), 0
+    for li in lignes:
+        piece = str(li.get("piece") or "").strip() or None
+        try:
+            d = date.fromisoformat(str(li["date"])[:10])
+            deb, cre = float(li.get("debit") or 0), float(li.get("credit") or 0)
+            if not all(math.isfinite(x) and abs(x) < 1e15 for x in (deb, cre)) or not li.get("ecriture_id"):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            ecartees += 1
+            if piece:
+                pieces_incompletes.add(piece)
+            continue
+        net = deb - cre
+        saisie = None
+        brut = str(li.get("date_saisie") or "")
+        if len(brut) > 10:          # une date sans heure ne dit rien de l'heure de saisie
+            try:
+                s = datetime.fromisoformat(brut.replace("Z", "+00:00"))
+                saisie = s.astimezone(fuseau) if s.tzinfo else s.replace(tzinfo=fuseau)
+            except ValueError:
+                saisie = None
+        if saisie is None:
+            sans_horodatage += 1
+        out.append({**li, "_d": d, "_deb": max(net, 0.0), "_cre": max(-net, 0.0), "_m": abs(net), "_saisie": saisie,
+                    "_piece": piece, "_devise": str(li.get("devise") or "").strip().upper() or None})
+    return out, ecartees, pieces_incompletes, sans_horodatage
+
+
+def niveau_nigrini(mad):
+    return next(lib for seuil, lib in NIGRINI_PREMIER_CHIFFRE if mad <= seuil)
+
+
+def benford(montants):
+    """(effectif, observés par chiffre, attendus, écart absolu moyen) — premiers chiffres des montants ≥ 10."""
+    premiers = [int(str(int(m))[0]) for m in montants if m >= 10]
+    n = len(premiers)
+    if not n:
+        return 0, {}, BENFORD, None
+    obs = {d: premiers.count(d) / n for d in range(1, 10)}
+    mad = sum(abs(obs[d] - BENFORD[d]) for d in range(1, 10)) / 9
+    return n, obs, BENFORD, mad
+
+
+def controler(lignes, p, cal=None, debut=None, source="", periode=""):
+    """Applique toutes les règles à UNE source ; renvoie anomalies, statistiques et indicateurs de Benford.
+    « debut » : premier jour de la fenêtre lue (les pièces qui la chevauchent ne sont pas jugées sur l'équilibre)."""
+    try:
+        from zoneinfo import ZoneInfo
+        fuseau = ZoneInfo(p.get("fuseau") or "UTC")
+    except Exception:
+        fuseau = timezone.utc
+    ecr, ecartees, incompletes, sans_horodatage = _valides(lignes, fuseau)
+    anomalies, vues = [], {}
+
+    def ajoute(regle, refs, texte, montant=None, compte=None, devise=None, piece=None, cle_contenu=None):
+        """Une anomalie par règle ET par pièce ; l'empreinte porte sur le CONTENU (une anomalie différente sur la même
+        pièce a une autre clé)."""
+        lib, grav = REGLES[regle]
+        if piece and (regle, piece) in vues:
+            a = vues[(regle, piece)]
+            a["ecritures"] = sorted(set(a["ecritures"]) | set(refs))[:20]
+            a["montant"] = max(a["montant"] or 0, round(montant or 0, 2))
+            a["cle"] = f"{regle}:{piece}:" + empreinte(source, a["ecritures"], a["montant"], a["devise"])
+            return
+        refs = sorted(set(refs))
+        a = {"regle": regle, "libelle": lib, "gravite": grav, "ecritures": refs[:20], "explication": texte,
+             "montant": round(montant, 2) if montant is not None else None, "compte": compte, "devise": devise,
+             "piece": piece, "source": source,
+             "cle": f"{regle}:{piece or '-'}:" + (cle_contenu or empreinte(source, refs[:20], montant, devise))}
+        anomalies.append(a)
+        if piece:
+            vues[(regle, piece)] = a
+    # 1. équilibre par pièce ET par devise ; pièces incomplètes (ligne illisible, bord de fenêtre) non jugées
+    pieces = defaultdict(list)
+    for e in ecr:
+        if e["_piece"]:
+            pieces[e["_piece"]].append(e)
+    bord = (debut + timedelta(days=1)) if debut else None
+    non_jugees = 0
+    for piece, es in pieces.items():
+        if piece in incompletes or (bord and min(e["_d"] for e in es) <= bord):
+            non_jugees += 1
+            continue
+        devises = sorted({e["_devise"] or "?" for e in es})
+        for dev in devises:
+            sous = [e for e in es if (e["_devise"] or "?") == dev]
+            ecart = sum(e["_deb"] for e in sous) - sum(e["_cre"] for e in sous)
+            if abs(ecart) > p["tolerance_equilibre"]:
+                multi = f" ; pièce multi-devises ({', '.join(devises)}) : chaque devise est jugée seule" if len(devises) > 1 else ""
+                ajoute("equilibre", [e["ecriture_id"] for e in sous],
+                       f"Pièce {piece} : débits − crédits = {fmt(ecart, 2)} {dev if dev != '?' else '(devise absente)'} "
+                       f"sur {len(sous)} ligne(s){multi}.", abs(ecart), devise=None if dev == "?" else dev,
+                       piece=f"{piece}/{dev}" if len(devises) > 1 else piece)
+    # 2. séparation des tâches : par ligne (pièce ou non), noms normalisés ; validation absente signalée
+    for e in ecr:
+        s_, v_ = _plain(e.get("saisi_par")), _plain(e.get("valide_par"))
+        if s_ and (s_ == v_ or not v_):
+            raison = "saisie et validée par la même personne" if v_ else "sans validation"
+            ajoute("separation", [e["ecriture_id"]],
+                   f"{'Pièce ' + e['_piece'] if e['_piece'] else 'Écriture ' + str(e['ecriture_id'])} {raison} "
+                   f"({e.get('saisi_par')}).", e["_m"], e.get("compte"), e["_devise"], piece=e["_piece"])
+    for e in ecr:
+        s, m = e["_saisie"], e["_m"]
+        # 3. hors heures (fuseau de la banque)
+        if s is not None:
+            jour_ouvre = cal.ouvre(s.date()) if cal is not None else s.weekday() < 5
+            if not jour_ouvre or not p["heure_debut"] <= s.hour < p["heure_fin"]:
+                ajoute("hors_heures", [e["ecriture_id"]],
+                       f"Saisie le {s.date().isoformat()} à {s.strftime('%H:%M')} (heure de la banque)"
+                       + (", jour non ouvré" if not jour_ouvre else ", hors plage horaire") + ".",
+                       m, e.get("compte"), e["_devise"], piece=e["_piece"])
+            # 4. antidatage ou postdatage
+            ecart_j = (s.date() - e["_d"]).days
+            if abs(ecart_j) > p["antidatage_jours"]:
+                sens = (f"antérieure de {ecart_j} jours" if ecart_j > 0 else f"postérieure de {-ecart_j} jours")
+                ajoute("antidatage", [e["ecriture_id"]], f"Date comptable {e['_d'].isoformat()} {sens} à la saisie.",
+                       m, e.get("compte"), e["_devise"], piece=e["_piece"])
+        # 6. montant rond élevé
+        if m >= p["montant_rond_min"] and p["pas_rond"] and m % p["pas_rond"] == 0:
+            ajoute("montant_rond", [e["ecriture_id"]], f"Montant rond de {fmt(m)} {e['_devise'] or ''}"
+                   f"{' (pièce ' + e['_piece'] + ')' if e['_piece'] else ''}.".replace("  ", " "),
+                   m, e.get("compte"), e["_devise"], piece=e["_piece"])
+        # 8. comptes sensibles (liste de la banque)
+        if any(str(e.get("compte") or "").startswith(str(c)) for c in p["comptes_sensibles"]):
+            ajoute("compte_sensible", [e["ecriture_id"]], f"Mouvement sur le compte sensible {e.get('compte')}.",
+                   m, e.get("compte"), e["_devise"], piece=e["_piece"])
+    # 5. doublons : 2 ou 3 pièces identiques (au-delà : un lot) ; montants nuls exclus ; clé stable
+    groupes = defaultdict(list)
+    for e in ecr:
+        if e["_m"] > 0:
+            groupes[(str(e.get("compte")), round(e["_m"], 2), e["_devise"], e["_d"], _plain(e.get("libelle")),
+                     e["_deb"] > 0)].append(e)
+    for (compte, m, dev, d, lib, _), es in groupes.items():
+        pcs = sorted({e["_piece"] or str(e["ecriture_id"]) for e in es})
+        if 1 < len(pcs) <= TAILLE_LOT:
+            ajoute("doublon", [e["ecriture_id"] for e in es],
+                   f"Pièces {', '.join(pcs)} : écritures identiques le {d.isoformat()} (compte {compte}, montant "
+                   f"{fmt(m)} {dev or ''}, même libellé).".replace("  ", " "), m, compte, dev, piece="+".join(pcs[:2]))
+    # 7. montant atypique pour le compte, dans sa devise
+    par_compte = defaultdict(list)
+    for e in ecr:
+        if e["_m"] > 0:
+            par_compte[(str(e.get("compte")), e["_devise"])].append(e)
+    seuil = p["atypique_seuil"]
+    for (compte, dev), es in par_compte.items():
+        if len(es) < p["atypique_min_ecritures"]:
+            continue
+        logs = [math.log(e["_m"]) for e in es]
+        med = median(logs)
+        mad = median(abs(x - med) for x in logs)
+        facteur_min = 1.0
+        if mad > 0:
+            echelle, methode = mad / 0.6745, "écart absolu médian"
+        else:                               # variante d'Iglewicz et Hoaglin quand plus de la moitié des montants sont égaux
+            meanad = mean(abs(x - med) for x in logs)
+            if meanad <= 0:
+                continue
+            echelle, methode = 1.253314 * meanad, "écart absolu moyen (montants très répétitifs)"
+            facteur_min = FACTEUR_MIN_REPETITIF
+        typique = math.exp(med)
+        for e, lx in zip(es, logs):
+            z = (lx - med) / echelle
+            if z > seuil and e["_m"] >= facteur_min * typique:
+                ajoute("atypique", [e["ecriture_id"]],
+                       f"Montant {fmt(e['_m'])} {dev or ''} sur le compte {compte}"
+                       f"{' (pièce ' + e['_piece'] + ')' if e['_piece'] else ''}, environ {round(e['_m'] / typique)} "
+                       f"fois le montant typique du compte ({fmt(typique)}) ; score z modifié {_virgule(z)} "
+                       f"(seuil {_virgule(seuil)}, {methode}).".replace("  ", " "), e["_m"], compte, dev, piece=e["_piece"])
+    # 9. Benford par saisisseur (une valeur par pièce : la contrepartie d'une même pièce n'est pas comptée deux fois)
+    par_saisisseur = defaultdict(dict)
+    for e in ecr:
+        if e.get("saisi_par") and e["_m"] > 0:
+            k = e["_piece"] or e["ecriture_id"]
+            par_saisisseur[_plain(e["saisi_par"])][k] = max(par_saisisseur[_plain(e["saisi_par"])].get(k, 0), e["_m"])
+    indicateurs = []
+    for qui, montants in sorted(par_saisisseur.items()):
+        n, obs, att, mad = benford(list(montants.values()))
+        if mad is None:
+            continue
+        niveau = niveau_nigrini(mad)
+        ok = n >= p["benford_min_ecritures"]
+        indicateurs.append({"saisi_par": qui, "ecritures": n, "ecart_absolu_moyen": round(mad, 4), "niveau": niveau,
+                            "suffisant": ok, "observes": {str(k): round(v, 4) for k, v in obs.items()},
+                            "attendus": {str(k): round(v, 4) for k, v in att.items()}})
+        if ok and niveau == "non-conformité":
+            ajoute("benford", [f"saisisseur:{qui}"],
+                   f"Premiers chiffres de {n} pièces saisies par {qui} : écart absolu moyen {_virgule(mad, 4)} "
+                   f"(seuil de non-conformité 0,015). Indicateur à instruire, pas une preuve.",
+                   cle_contenu=empreinte(source, qui, periode))
+    # personnes MISES EN CAUSE (saisie ou validation des écritures) : exclues du traitement de leur propre anomalie
+    qui = {e["ecriture_id"]: {_plain(e.get("saisi_par")), _plain(e.get("valide_par"))} for e in ecr}
+    for a in anomalies:
+        noms = set()
+        for x in a["ecritures"]:
+            noms |= qui.get(x, set()) if not str(x).startswith("saisisseur:") else {str(x)[11:]}
+        a["mis_en_cause"] = sorted(n for n in noms if n)[:20]
+    anomalies.sort(key=lambda a: (-GRAVITES.index(a["gravite"]), -(a["montant"] or 0)))
+    stats = {r: {"libelle": REGLES[r][0], "gravite": REGLES[r][1], "anomalies": 0,
+                 "active": bool(p["comptes_sensibles"]) if r == "compte_sensible" else True} for r in REGLES}
+    for a in anomalies:
+        stats[a["regle"]]["anomalies"] += 1
+    total = len(ecr)
+    concernees = {x for a in anomalies for x in a["ecritures"] if not str(x).startswith("saisisseur:")}
+    return {"ecritures": total, "ecartees": ecartees, "pieces_non_jugees": non_jugees,
+            "sans_horodatage": sans_horodatage, "anomalies": anomalies, "regles": stats, "benford": indicateurs,
+            "taux_anomalies_pct": round(100 * len(concernees) / total, 2) if total else None}
+
+
+def _fusion(resultats, p):
+    """Assemble les résultats par source (chaque source contrôlée seule)."""
+    anomalies = sorted((a for r in resultats for a in r["anomalies"]),
+                       key=lambda a: (-GRAVITES.index(a["gravite"]), -(a["montant"] or 0)))
+    regles = {k: dict(v, anomalies=sum(r["regles"][k]["anomalies"] for r in resultats))
+              for k, v in (resultats[0]["regles"] if resultats else controler([], p)["regles"]).items()}
+    tot = sum(r["ecritures"] for r in resultats)
+    concern = sum((r["taux_anomalies_pct"] or 0) * r["ecritures"] / 100 for r in resultats)
+    return {"ecritures": tot, "ecartees": sum(r["ecartees"] for r in resultats),
+            "pieces_non_jugees": sum(r["pieces_non_jugees"] for r in resultats),
+            "sans_horodatage": sum(r["sans_horodatage"] for r in resultats),
+            "anomalies": anomalies[: p["max_anomalies"]], "tronque": len(anomalies) > p["max_anomalies"],
+            "total_anomalies": len(anomalies), "regles": regles,
+            "benford": [b for r in resultats for b in r["benford"]],
+            "taux_anomalies_pct": round(100 * concern / tot, 2) if tot else None}
+
+
+class ControleComptable:
+    def __init__(self, cfg=None):
+        p = dict(PARAMETRES)
+        for k, v in (cfg or {}).items():
+            if k not in PARAMETRES:
+                continue
+            if k == "comptes_sensibles":
+                if not isinstance(v, list) or not all(re.fullmatch(r"[0-9A-Za-z]{1,20}", str(c)) for c in v):
+                    raise ValueError("controle_comptable.comptes_sensibles : liste de racines de comptes attendue")
+                p[k] = [str(c) for c in v]
+            elif k == "fuseau":
+                from zoneinfo import ZoneInfo
+                try:
+                    ZoneInfo(str(v))
+                except Exception:
+                    raise ValueError("controle_comptable.fuseau : fuseau horaire inconnu (ex. Africa/Abidjan)")
+                p[k] = str(v)
+            else:
+                lo, hi = BORNES[k]
+                if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
+                    raise ValueError(f"controle_comptable.{k} : valeur attendue entre {lo} et {hi}")
+                p[k] = v
+        if not p["heure_debut"] < p["heure_fin"]:
+            raise ValueError("controle_comptable : plage horaire invalide")
+        self.p = p
+        self.dernier = {}
+        self._derniere_execution = {}
+
+    def parametres_publics(self):
+        """Ce qui peut être montré : jamais les seuils de détection (un contrôle qu'on connaît se contourne)."""
+        return {"jours": self.p["jours"], "benford_min_ecritures": self.p["benford_min_ecritures"]}
+
+    def trop_tot(self, filiale):
+        import time
+        t = self._derniere_execution.get(filiale or "*")
+        return t is not None and time.monotonic() - t < self.p["intervalle_min_s"]
+
+    async def executer(self, registre, filiale=None, cal=None):
+        """Lecture des journaux (capacité comptabilite.ecritures) et contrôle SOURCE PAR SOURCE."""
+        import asyncio
+        import time
+        from . import groupe
+        self._derniere_execution[filiale or "*"] = time.monotonic()
+        lectures, erreurs = [], []
+        auj = datetime.now(timezone.utc).date()
+        debut = auj - timedelta(days=int(self.p["jours"]))
+        for cid, c in sorted((getattr(registre, "connectors", None) or {}).items()):
+            if not c.cfg.get("actif"):
+                continue
+            f_c = registre.filiale_de(c) if hasattr(registre, "filiale_de") else None
+            if groupe.actif():
+                f_c = f_c or groupe.siege()
+            if filiale and f_c != filiale:
+                continue
+            for op, spec in (c.ops or {}).items():
+                if spec.get("capacite") != "comptabilite.ecritures":
+                    continue
+                user = {"sub": "sovra-controle", "name": "Contrôle permanent SOVRA", "roles": ["sovra-admin"],
+                        **({"filiale": f_c, "filiales": [f_c]} if f_c else {})}
+                try:
+                    ls, _ = await registre.call_meta(cid, op, {"jours": int(self.p["jours"])}, user)
+                except Exception as e:
+                    erreurs.append(f"lecture d'un journal comptable ({type(e).__name__})")
+                    log.warning("contrôle comptable : lecture de %s impossible : %s", cid, e)
+                    continue
+                tronque = c.cfg.get("mode") != "simulation" and len(ls) >= int(spec.get("max_lignes") or 200)
+                if tronque:
+                    erreurs.append("lecture tronquée au plafond de lignes : règles d'ensemble non ouvertes en dossier")
+                lectures.append((f"{cid}:{op}", f_c, ls, tronque))
+        periode = auj.strftime("%Y-%m")
+
+        def calcul():
+            resultats = []
+            for source, f_c, ls, tronque in lectures:
+                r = controler(ls, self.p, cal, debut, source, periode)
+                for a in r["anomalies"]:
+                    a["filiale"] = f_c
+                    a["lecture_complete"] = not tronque
+                resultats.append(r)
+            return _fusion(resultats, self.p)
+        r = await asyncio.to_thread(calcul)
+        r.update(sources=len(lectures), erreurs=erreurs, le=datetime.now(timezone.utc).isoformat())
+        self.dernier[filiale or "*"] = r
+        return r
+
+
+def generer_demo(today, rnd):
+    """Journal FICTIF de démonstration avec quelques anomalies réalistes (utilisé par le pilote de simulation)."""
+    users = ["k.yao", "a.diallo", "m.traore", "f.ndiaye"]
+    comptes = ["251100", "251200", "371000", "571000", "601100", "706100"]
+    echelle = {"251100": 900_000, "251200": 1_500_000, "371000": 6_000_000, "571000": 400_000, "601100": 750_000,
+               "706100": 120_000}
+    out, n = [], 0
+
+    def ligne(piece, d, compte, deb, cre, lib, saisi, valide, heure=10, decalage=0):
+        nonlocal n
+        n += 1
+        s = datetime(d.year, d.month, d.day, heure, rnd.randint(0, 59)) + timedelta(days=decalage)
+        out.append({"ecriture_id": f"E{n:06d}", "piece": piece, "date": d.isoformat(), "journal": "OD",
+                    "compte": compte, "libelle": lib, "debit": deb, "credit": cre, "devise": "XOF",
+                    "saisi_par": saisi, "valide_par": valide, "date_saisie": s.isoformat(), "agence": "Plateau"})
+    for k in range(29, 0, -1):
+        d = today - timedelta(days=k)
+        if d.weekday() >= 5:
+            continue
+        for j in range(rnd.randint(18, 26)):
+            u = rnd.choice(users)
+            v = rnd.choice([x for x in users if x != u])
+            c1, c2 = rnd.sample(comptes, 2)
+            m = round(math.exp(rnd.gauss(math.log(math.sqrt(echelle[c1] * echelle[c2])), 0.55)), -2)
+            piece = f"P{d.strftime('%m%d')}{j:03d}"
+            lib = rnd.choice(["Virement client", "Frais de tenue", "Remise chèque", "Retrait guichet", "Commission"])
+            ligne(piece, d, c1, m, 0, lib, u, v, heure=rnd.randint(8, 17))
+            ligne(piece, d, c2, 0, m, lib, u, v, heure=rnd.randint(8, 17))
+    d = today - timedelta(days=6)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    ligne("PX-001", d, "571000", 2_450_000, 0, "Régularisation caisse", "k.yao", "a.diallo")
+    ligne("PX-001", d, "251100", 0, 2_405_000, "Régularisation caisse", "k.yao", "a.diallo")       # déséquilibre
+    ligne("PX-002", d, "371000", 18_000_000, 0, "Ajustement compte de liaison", "m.traore", "m.traore")
+    ligne("PX-002", d, "251200", 0, 18_000_000, "Ajustement compte de liaison", "m.traore", "m.traore")
+    samedi = today - timedelta(days=(today.weekday() + 2) % 7 or 7)
+    ligne("PX-003", samedi, "601100", 640_000, 0, "Prestation informatique", "f.ndiaye", "k.yao", heure=23)
+    ligne("PX-003", samedi, "251100", 0, 640_000, "Prestation informatique", "f.ndiaye", "k.yao", heure=23)
+    ancien = today - timedelta(days=20)
+    ligne("PX-004", ancien, "706100", 0, 1_250_000, "Commission d'arrangement", "a.diallo", "f.ndiaye", decalage=12)
+    ligne("PX-004", ancien, "251200", 1_250_000, 0, "Commission d'arrangement", "a.diallo", "f.ndiaye", decalage=12)
+    for piece in ("PX-005", "PX-006"):
+        ligne(piece, d, "601100", 3_150_000, 0, "Facture fournisseur 2291", "m.traore", "k.yao")
+        ligne(piece, d, "251100", 0, 3_150_000, "Facture fournisseur 2291", "m.traore", "k.yao")
+    ligne("PX-007", d, "251200", 95_000_000, 0, "Virement interne", "k.yao", "f.ndiaye")
+    ligne("PX-007", d, "571000", 0, 95_000_000, "Virement interne", "k.yao", "f.ndiaye")
+    return out

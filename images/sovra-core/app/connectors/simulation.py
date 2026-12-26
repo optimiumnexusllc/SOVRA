@@ -122,6 +122,9 @@ def generate(entity, params, solution):
         return [{"document_id": f"D{i}", "titre": t, "chemin": f"/ged/{t.lower().replace(' ', '_')}.pdf",
                  "modifie_le": str(today - timedelta(days=i * 11))}
                 for i, t in enumerate(["Procédure crédit", "Politique LCB-FT", "Grille tarifaire"])]
+    if entity == "ecriture_comptable":   # journal fictif, stable sur la journée, avec quelques anomalies réalistes
+        from ..controle_comptable import generer_demo
+        return generer_demo(today, _rnd("journal", solution, str(today)))
     if entity == "flux_point":   # 6 points fictifs, saisonnalité hebdomadaire et pic de paie ; stables sur la journée
         rj = _rnd("tresorerie", solution, str(today))
         # (id, libellé, type, capacité, seuil, agence, retraits moyens, dépôts / retraits)

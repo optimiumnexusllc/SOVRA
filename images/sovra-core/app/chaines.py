@@ -1056,7 +1056,138 @@ APPROVISIONNEMENT = {
     ],
 }
 
-DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT)}
+# ══ Chaîne 7 : contrôle permanent des écritures comptables ══════════════════
+REGLES_CONTROLE = ["equilibre", "separation", "hors_heures", "antidatage", "doublon", "montant_rond", "atypique",
+                   "compte_sensible", "benford", "autre"]
+
+
+async def _ctl_synthese(ch, d):
+    x = d["donnees"]
+    concl = {"justifiee": "anomalie justifiée", "erreur_a_corriger": "erreur à corriger",
+             "suspicion_fraude": "suspicion de fraude"}[x["conclusion"]]
+    gabarit = "\n".join([
+        f"## Synthèse de contrôle — {x['titre_dossier']}",
+        f"Règle : {x['regle']} ; gravité : {x['gravite']} ; écritures : {x.get('ecritures') or 'non précisées'}.",
+        "",
+        "### Anomalie relevée",
+        x["anomalie"],
+        "",
+        "### Justification du service",
+        x["explication"],
+        f"Pièces justificatives : {x.get('pieces_justificatives') or 'aucune fournie'}.",
+        "",
+        "### Conclusion proposée par le service",
+        f"- {concl.capitalize()}"
+        + (f" ; régularisation proposée : {montant(x['montant_regularisation'], x.get('devise') or '')}"
+           if float(x.get("montant_regularisation") or 0) > 0 else "") + ".",
+        "- Avis de la conformité à rendre : conforme, régularisation à décider, ou escalade (dossier d'enquête).",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "gravite", "ecritures", "anomalie", "explication",
+                                               "pieces_justificatives", "conclusion", "montant_regularisation", "devise")},
+                       ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la synthèse d'une anomalie de contrôle comptable pour "
+                                        "la conformité, sans conclure à sa place.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _ctl_apres_revue(ch, d):
+    """Le montant et la devise de la régularisation sont RETENUS par la conformité (jamais le seul chiffre du service
+    contrôlé : c'est lui qui fixe le palier de signatures)."""
+    x = d["donnees"]
+    if x["avis"] == "regularisation":
+        m = float(x.get("montant_retenu") or 0)
+        if m <= 0:
+            raise ChaineError("régularisation : la conformité doit indiquer le montant retenu")
+        x["devise"] = x.get("devise_retenue") or x.get("devise")
+        if not x.get("devise"):
+            raise ChaineError("régularisation : devise à retenir par la conformité (elle fixe les signatures)")
+        en_cause = float(x.get("montant") or 0)
+        if en_cause > 0 and abs(m - en_cause) > 0.005 * en_cause and len((x.get("motif_ecart") or "").strip()) < 15:
+            raise ChaineError("régularisation : le montant retenu s'écarte du montant en cause ; motif de l'écart "
+                              "obligatoire (15 caractères au moins)")
+        x["montant_regularisation"] = m
+
+
+def _ctl_regularisation(d):
+    return d["donnees"].get("avis") == "regularisation"
+
+
+def _ctl_demande(ch, d):
+    x = d["donnees"]
+    return {"kind": "regularisation_comptable", "risk": "eleve" if x["gravite"] == "critique" else "modere",
+            "title": f"Régularisation comptable — {d['reference']} — {montant(x['montant_regularisation'], x['devise'])}",
+            "summary": f"Règle {x['regle']} ({x['gravite']}) ; conclusion du service : {x['conclusion']} ; avis de la "
+                       f"conformité : régularisation." + DETAIL,
+            "montant": x["montant_regularisation"], "devise": x["devise"], "montant_source": "conformite"}
+
+
+def _ctl_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if x["issue"] == "corrigee":
+        if dec.get("decision") != "approuvee":
+            raise ChaineError("issue « corrigée » impossible sans régularisation approuvée à quatre yeux")
+        if len(x.get("reference_regularisation") or "") < 3:
+            raise ChaineError("issue « corrigée » : référence de l'écriture de régularisation obligatoire")
+    if x["issue"] == "escaladee" and x.get("avis") != "escalade":
+        raise ChaineError("issue « escaladée » : l'avis de la conformité doit être une escalade")
+    if x["issue"] == "justifiee" and x.get("avis") != "conforme":
+        raise ChaineError("issue « justifiée » : l'avis de la conformité doit être « conforme »")
+
+
+CONTROLE_COMPTABLE = {
+    "id": "controle_comptable", "nom": "Contrôle comptable", "titre": "Contrôle permanent des écritures comptables",
+    "prefixe": "CTL",
+    "description": "Anomalie relevée par une règle expliquée (ou une personne), justification du service, synthèse "
+                   "rédigée, revue par la conformité, régularisation à quatre yeux ou escalade.",
+    "createurs": ["conformite"], "sla_total_jours": 10,
+    "issues": {"justifiee": "Justifiée", "corrigee": "Corrigée", "escaladee": "Escaladée (enquête)"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie", "roles": ["conformite"],
+         "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "regle", "libelle": "Règle", "type": "choix", "obligatoire": True, "choix": REGLES_CONTROLE},
+             {"id": "gravite", "libelle": "Gravité", "type": "choix", "obligatoire": True,
+              "choix": ["normale", "elevee", "critique"]},
+             {"id": "anomalie", "libelle": "Anomalie constatée", "obligatoire": True, "min_car": 10, "max_car": 2000},
+             {"id": "ecritures", "libelle": "Écritures en cause", "max_car": 400},
+             {"id": "compte", "libelle": "Compte", "max_car": 30},
+             {"id": "montant", "libelle": "Montant en cause", "type": "nombre", "min": 0},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence de l'anomalie", "max_car": 200},
+             {"id": "mis_en_cause", "libelle": "Personnes mises en cause (identifiants du journal, séparés par des "
+              "virgules)", "max_car": 400}]},
+        {"id": "justification", "titre": "Justification du service", "type": "saisie", "roles": ["responsable"],
+         "sla_jours": 3, "autre_que": ["signalement"], "champs": [
+             {"id": "explication", "libelle": "Explication", "obligatoire": True, "min_car": 30, "max_car": 4000},
+             {"id": "pieces_justificatives", "libelle": "Pièces justificatives", "max_car": 1000},
+             {"id": "conclusion", "libelle": "Conclusion du service", "type": "choix", "obligatoire": True,
+              "choix": ["justifiee", "erreur_a_corriger", "suspicion_fraude"]},
+             {"id": "montant_regularisation", "libelle": "Montant à régulariser", "type": "nombre", "min": 0,
+              "defaut": 0}]},
+        {"id": "synthese", "titre": "Synthèse (brouillon IA)", "type": "ia", "fn": _ctl_synthese},
+        {"id": "revue", "titre": "Revue par la conformité", "type": "saisie", "roles": ["conformite"], "sla_jours": 3,
+         "relit": "synthese", "autre_que": ["justification"], "apres": _ctl_apres_revue, "champs": [
+             {"id": "synthese_validee", "libelle": "Synthèse relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Avis", "type": "choix", "obligatoire": True,
+              "choix": ["conforme", "regularisation", "escalade"]},
+             {"id": "montant_retenu", "libelle": "Montant de régularisation retenu par la conformité", "type": "nombre",
+              "min": 0},
+             {"id": "devise_retenue", "libelle": "Devise retenue", "type": "choix", "choix": DEVISES},
+             {"id": "motif_ecart", "libelle": "Motif d'un écart avec le montant en cause", "max_car": 1000}]},
+        {"id": "decision", "titre": "Régularisation (quatre yeux)", "type": "validation", "sla_jours": 2,
+         "si": _ctl_regularisation, "demande": _ctl_demande, "si_refus": {"retour": "justification"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 3,
+         "termine": "justifiee", "apres": _ctl_apres_cloture, "autre_que": ["justification"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["justifiee", "corrigee", "escaladee"]},
+             {"id": "reference_regularisation", "libelle": "Référence de l'écriture de régularisation", "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10, "max_car": 2000}]},
+    ],
+}
+
+DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT,
+                                    CONTROLE_COMPTABLE)}
 
 # Paramètres de la banque : VALEURS D'EXEMPLE, à fixer selon sa politique et la réglementation applicable
 PARAMETRES = {
@@ -1082,7 +1213,8 @@ PARAMETRES = {
                           "argument": "encaissements et trésorerie du professionnel"}]},
     # ouverture automatique : revues KYC arrivées à échéance, crédits en retard lus dans le système de la banque
     "ouverture_auto": {"actif": True, "intervalle_h": 6, "kyc_anticipation_jours": 30, "recouvrement_jours_min": 1,
-                       "max_par_passage": 50, "fidelisation_niveau_min": "eleve", "fidelisation_carence_jours": 90},
+                       "max_par_passage": 50, "fidelisation_niveau_min": "eleve", "fidelisation_carence_jours": 90,
+                       "controle_gravite_min": "elevee"},
 }
 SYSTEME_NOM, SYSTEME_ID = "SOVRA (ouverture automatique)", "systeme:chaines"
 
@@ -1119,6 +1251,7 @@ class Chaines:
     def __init__(self, store, llm=None, cfg=None, demo=False, decisions=None):
         self.store, self.llm, self.demo, self.decisions = store, llm, demo, decisions
         self.tresorerie = None   # prévision de trésorerie (app/tresorerie.py), branchée par main
+        self.controle = None     # contrôle permanent des écritures (app/controle_comptable.py), branché par main
         self.params = copy.deepcopy(PARAMETRES)
         for cid, over in ((cfg or {}).items() if isinstance(cfg, dict) else []):
             if cid in self.params and isinstance(over, dict):
@@ -1128,6 +1261,8 @@ class Chaines:
                     elif k in self.params[cid]:
                         self.params[cid][k] = v
         self.cal = None
+        if self.params["ouverture_auto"].get("controle_gravite_min") not in ("normale", "elevee", "critique"):
+            raise ValueError("chaines.ouverture_auto.controle_gravite_min : normale, elevee ou critique")
         if self.params["ouverture_auto"].get("fidelisation_niveau_min") not in NIVEAUX:
             raise ValueError("chaines.ouverture_auto.fidelisation_niveau_min : faible, moyen ou eleve")
         err = verifier_definitions()
@@ -1230,7 +1365,7 @@ class Chaines:
         if (deja := await self._deja_suivi(chaine, filiale, saisie)) is not None:
             raise ChaineError(f"déjà suivi par le dossier {deja['reference']} (en cours)")
         cles = {"cle": self._cle(None, chaine, filiale, saisie)} \
-            if chaine in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement") else None
+            if chaine in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable") else None
         if chaine == "fidelisation":
             cles["cle_nom"] = self._cle_nom(None, filiale, saisie)
         return await self._nouveau(c, saisie, filiale, user, cles)
@@ -1254,7 +1389,8 @@ class Chaines:
         did = new_id("chd_")
         maintenant, auj = now_iso(), _aujourdhui()
         d = {"did": did, "chaine": chaine, "reference": f"{c['prefixe']}-{auj.year}-{did[-10:].upper()}",
-             "titre": saisie.get("client") or c["nom"], "filiale": filiale, "statut": "en_cours",
+             "titre": saisie.get("client") or saisie.get("titre_dossier") or saisie.get("point") or c["nom"],
+             "filiale": filiale, "statut": "en_cours",
              "etape": 0, "donnees": saisie, "productions": {}, "chronologie": [], "intervenants": [],
              "cree_par": par, "cree_par_id": groupe.identite(user) if user else SYSTEME_ID, "cree_le": maintenant,
              "echeance": ajouter_jours_ouvres(auj, c["sla_total_jours"], self.cal).isoformat(), "priorite": "normale",
@@ -1283,6 +1419,7 @@ class Chaines:
         (lancement manuel) ; sinon toute la plateforme (instance de traitement). Plafonné ; compte rendu en volumes."""
         cfg = self.params["ouverture_auto"]
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
+                   "controles": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -1395,12 +1532,13 @@ class Chaines:
                 except Exception as e:
                     rapport["erreurs"].append(f"ligne d'impayé écartée ({type(e).__name__}) : {self._sans_valeur(e)}")
         await self._constater_regularisations(presents_par_source, rapport, dans)
+        reste = await self._ouvrir_controles(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
         if rapport["erreurs"]:
             log.warning("ouvertures automatiques : %d erreur(s) : %s", len(rapport["erreurs"]), rapport["erreurs"][:10])
         await audit.record("chaine.ouvertures_auto", par, None, kyc=rapport["kyc"], recouvrement=rapport["recouvrement"],
                            fidelisation=rapport["fidelisation"], regularisations=rapport["regularisations"],
-                           commandes=rapport["commandes"],
+                           commandes=rapport["commandes"], controles=rapport["controles"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -1557,6 +1695,57 @@ class Chaines:
                 rapport["erreurs"].append(f"commande de fonds non ouverte ({type(e).__name__}) : {self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_controles(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Dossier de contrôle pour chaque anomalie de gravité suffisante. Une anomalie déjà traitée (quel que soit
+        l'état de son dossier) n'est jamais rouverte ; la clé porte une EMPREINTE du contenu : une anomalie différente
+        sur la même pièce (autre écart, autres écritures, autre période) ouvre un nouveau dossier."""
+        if self.controle is None or reste <= 0:
+            return reste
+        gravites = ["normale", "elevee", "critique"]
+        seuil = gravites.index(cfg.get("controle_gravite_min", "elevee"))
+        await renouveler()
+        try:
+            r = await self.controle.executer(registre, None, self.cal)
+        except Exception as e:
+            rapport["erreurs"].append(f"contrôle comptable indisponible ({type(e).__name__})")
+            return reste
+        await renouveler()
+        rapport["erreurs"].extend(r.get("erreurs") or [])
+        deja = set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "controle_comptable"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+        from .controle_comptable import REGLES_LECTURE_COMPLETE
+        for a in r["anomalies"]:
+            if reste <= 0:
+                break
+            if gravites.index(a["gravite"]) < seuil or not dans(a.get("filiale")):
+                continue
+            if not a.get("lecture_complete", True) and a["regle"] in REGLES_LECTURE_COMPLETE:
+                rapport["ignores"] += 1      # lecture tronquée : une pièce coupée n'est pas une anomalie
+                continue
+            donnees = {"titre_dossier": f"{a['libelle']} — {a.get('piece') or ', '.join(a['ecritures'][:2])}"[:160],
+                       "regle": a["regle"], "gravite": a["gravite"], "anomalie": a["explication"][:2000],
+                       "ecritures": ", ".join(a["ecritures"])[:400], "compte": (a.get("compte") or None),
+                       "montant": a.get("montant"), "devise": (str(a.get("devise") or "").upper() or None),
+                       "reference_anomalie": a["cle"][:200], "mis_en_cause": ", ".join(a.get("mis_en_cause") or [])[:400]}
+            if donnees["devise"] not in DEVISES:
+                donnees["devise"] = None
+            k = self._cle(None, "controle_comptable", a.get("filiale"), donnees)
+            if k in deja:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("controle_comptable", donnees, a.get("filiale"), {
+                    "type": "controle_permanent", "libelle": f"règle « {a['libelle']} »"}, k)
+                deja.add(k)
+                rapport["controles"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"anomalie non ouverte ({type(e).__name__}) : {self._sans_valeur(e)}")
+        return reste
+
     async def entrees_tresorerie(self, jours=15):
         """Commandes de fonds EXÉCUTÉES récemment, par point : la prévision les intègre si la source ne les reflète pas
         encore (jamais de seconde commande pour une livraison déjà faite)."""
@@ -1592,6 +1781,7 @@ class Chaines:
         x = donnees if donnees is not None else (d.get("donnees") or {})
         f = self._filiale_effective(filiale if d is None else d.get("filiale"))
         valeur = {"recouvrement": x.get("reference_credit"), "approvisionnement": x.get("point_id"),
+                  "controle_comptable": x.get("reference_anomalie") or x.get("titre_dossier"),
                   "fidelisation": x.get("client_id") or x.get("client")}.get(chaine, x.get("client"))
         valeur = " ".join(_plain(valeur).split())
         from .coffre import COFFRE, cle_index
@@ -1601,7 +1791,7 @@ class Chaines:
         return "h:" + _h.new(k, f"{chaine}:{f or ''}:{valeur}".encode(), hashlib.sha256).hexdigest()[:40]
 
     async def _deja_suivi(self, chaine, filiale, donnees):
-        if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement"):
+        if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -1642,6 +1832,20 @@ class Chaines:
         sien = await self.store.get_object("chaine_ouvertures", f"dernier:{filiale}") if filiale else None
         return max([r for r in (tous, sien) if r], key=lambda r: r.get("le") or "", default=None)
 
+    @staticmethod
+    def _mis_en_cause(d, user):
+        """Vrai si la personne a saisi ou validé les écritures en cause (identifiants du journal comparés aux
+        identifiants de connexion, normalisés)."""
+        from .controle_comptable import _plain
+        brut = (d.get("donnees") or {}).get("mis_en_cause") or []
+        cause = {_plain(x) for x in (brut.split(",") if isinstance(brut, str) else brut) if _plain(x)}
+        if not cause:
+            return False
+        u = user or {}
+        noms = {u.get("sub"), u.get("id"), u.get("name"), u.get("preferred_username"), u.get("login"),
+                (u.get("email") or "").split("@")[0] or None}
+        return bool({_plain(n) for n in noms if n} & cause)
+
     # ── Avancer une étape de saisie ──────────────────────────────────────────
     async def avancer(self, did, etape_id, donnees, user):
         self._personne(user)
@@ -1657,6 +1861,9 @@ class Chaines:
             if not roles & set(e["roles"]):
                 raise PermissionError("habilitation insuffisante pour cette étape")
             ident = groupe.identite(user)
+            if self._mis_en_cause(d, user) and not self.demo:
+                raise ChaineError("séparation des tâches : vous êtes mis en cause par l'anomalie (saisie ou validation "
+                                  "des écritures) ; une autre personne doit traiter le dossier")
             for prec in e.get("autre_que") or []:
                 if any(i["id"] == ident and prec in i["etapes"] for i in d["intervenants"]) and not self.demo:
                     raise ChaineError("séparation des tâches : cette étape doit être faite par une autre personne "
@@ -1754,6 +1961,8 @@ class Chaines:
         payload = {"chaine_dossier": d["did"], "chaine": d["chaine"], "etape": e["id"], "reference": d["reference"],
                    # personnes ayant agi sur le dossier : aucune ne signe sa décision (au-delà du seul demandeur)
                    "intervenants_ids": sorted({i["id"] for i in d["intervenants"] if i.get("id")})}
+        if (d.get("donnees") or {}).get("mis_en_cause"):   # contrôle comptable : qui a saisi ou validé ne signe pas
+            payload["mis_en_cause"] = [x.strip() for x in str(d["donnees"]["mis_en_cause"]).split(",") if x.strip()][:20]
         if spec.get("montant") is not None:   # montant SAISI par une personne : il fixe les signatures requises
             payload.update(montant=spec["montant"], devise=spec.get("devise"),
                            montant_source=spec.get("montant_source", "saisie"))
@@ -1864,7 +2073,7 @@ class Chaines:
 
     async def _terminer(self, d, issue, par, statut="termine"):
         c = DEFINITIONS[d["chaine"]]
-        if d["chaine"] in ("recouvrement", "fidelisation") and statut == "termine":
+        if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable") and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))
         self._fait(d, "fin", par, None, {"issue": issue, "libelle": c["issues"].get(issue, issue)})
@@ -1898,7 +2107,11 @@ class Chaines:
         d = await self._prendre(did, "en_cours")
         roles, ident = set(user.get("roles") or []), groupe.identite(user)
         intervenu = any(i["id"] == ident for i in d["intervenants"])
-        if d["chaine"] in ("reclamation", "kyc_revue"):
+        if d["chaine"] == "controle_comptable":
+            # une anomalie ne disparaît pas sur la décision du service contrôlé : seule la conformité l'abandonne
+            ok = "conformite" in roles and (not intervenu or self.demo) and not self._mis_en_cause(d, user)
+            refus = "abandon d'un contrôle réservé à la conformité, non intervenue et non mise en cause"
+        elif d["chaine"] in ("reclamation", "kyc_revue"):
             # une réclamation ou une revue KYC ne disparaît pas sur la seule décision de qui la traite
             ok = bool(roles & {"responsable", "direction"}) and (not intervenu or self.demo)
             refus = "abandon réservé à un responsable qui n'est pas intervenu sur le dossier"

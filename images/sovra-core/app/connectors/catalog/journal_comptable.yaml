@@ -1,0 +1,45 @@
+# ═══ Profil NEXUS : journal comptable (contrôle permanent) ═══
+# Source : comptabilité générale du core banking ou entrepôt de données (écritures et leur piste d'audit).
+# HONNÊTETÉ : aucune table n'est supposée ; la DSI renseigne la requête (ou l'API) qui restitue les écritures de la
+# période avec la personne qui a saisi, celle qui a validé et l'horodatage de saisie ; la reconnaissance et la recette
+# de mise en service vérifient le résultat avant activation (quatre yeux).
+# Lecture seule : SOVRA ne passe jamais d'écriture ; une régularisation est décidée à quatre yeux puis saisie par une
+# personne dans le système de la banque.
+nom: Journal comptable
+editeur: Système de la banque
+ressource: core_banking
+description: "Écritures comptables et piste d'audit : contrôle permanent (équilibre, séparation des tâches, doublons…)."
+mode_conseille: sql
+roles: [conformite]
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:JOURNAL_TOKEN}"}
+    operations:
+      ecritures:
+        capacite: comptabilite.ecritures
+        parametres: [{nom: jours}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {ecriture_id: A_RENSEIGNER, piece: A_RENSEIGNER, date: A_RENSEIGNER, journal: A_RENSEIGNER,
+                         compte: A_RENSEIGNER, libelle: A_RENSEIGNER, debit: A_RENSEIGNER, credit: A_RENSEIGNER,
+                         devise: A_RENSEIGNER, saisi_par: A_RENSEIGNER, valide_par: A_RENSEIGNER,
+                         date_saisie: A_RENSEIGNER}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:JOURNAL_DB_USER}", mot_de_passe: "${env:JOURNAL_DB_PASSWORD}"}
+    operations:
+      ecritures:
+        capacite: comptabilite.ecritures
+        parametres: [{nom: jours}]
+        max_lignes: 500000
+        requete: >-
+          SELECT A_RENSEIGNER AS ecriture_id, A_RENSEIGNER AS piece, A_RENSEIGNER AS date, A_RENSEIGNER AS journal,
+          A_RENSEIGNER AS compte, A_RENSEIGNER AS libelle, A_RENSEIGNER AS debit, A_RENSEIGNER AS credit,
+          A_RENSEIGNER AS devise, A_RENSEIGNER AS saisi_par, A_RENSEIGNER AS valide_par, A_RENSEIGNER AS date_saisie
+          FROM A_RENSEIGNER WHERE A_RENSEIGNER >= A_RENSEIGNER OR A_RENSEIGNER >= A_RENSEIGNER
+          ORDER BY A_RENSEIGNER
+        # filtre de période à écrire dans le dialecte de la base : date de SAISIE ≥ jour − :jours OU date comptable
+        # ≥ jour − :jours (sinon une écriture saisie aujourd'hui avec une date comptable ancienne échappe au contrôle) ;
+        # tri par pièce ; toutes les lignes d'une pièce lue doivent être restituées (pièce incomplète = non jugée)

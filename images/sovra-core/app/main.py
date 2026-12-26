@@ -192,6 +192,8 @@ async def lifespan(app):
     STATE["chaines"] = Chaines(store, llm, bank.get("chaines"), demo=settings.DEMO, decisions=decisions)
     from .tresorerie import Tresorerie
     STATE["tresorerie"] = STATE["chaines"].tresorerie = Tresorerie(bank.get("tresorerie"))
+    from .controle_comptable import ControleComptable
+    STATE["controle"] = STATE["chaines"].controle = ControleComptable(bank.get("controle_comptable"))
 
     async def chaine_hook(phase, a):
         # seules les demandes créées par le moteur des chaînes (jamais une proposition de l'IA qui imiterait le payload)
@@ -200,7 +202,7 @@ async def lifespan(app):
             await STATE["chaines"].on_decision(a)
     decisions.hooks.update(octroi_credit=chaine_hook, derogation_credit=chaine_hook, reponse_reclamation=chaine_hook,
                            revue_kyc=chaine_hook, restructuration_credit=chaine_hook, geste_fidelisation=chaine_hook,
-                           commande_fonds=chaine_hook)
+                           commande_fonds=chaine_hook, regularisation_comptable=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2027,7 +2029,7 @@ async def chaines_ouvertures_rapport(user=Depends(auth.require(*CHAINES_ROLES)))
     if r and r.get("par") not in ("SOVRA", "Démonstration", user.get("name")):
         r = {**r, "par": "une personne habilitée"}     # jamais le nom d'une personne d'une autre filiale
     peut = bool(set(user.get("roles") or []) & set(OUVERTURES_ROLES)) and not (user.get("service") or user.get("passerelle"))
-    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes",
+    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles",
                                                       "regularisations",
                                                       "ignores", "inactif", "plafond")}
             | {"erreurs": len((r or {}).get("erreurs") or [])} if r else None,
@@ -2046,7 +2048,8 @@ async def chaines_ouvertures_lancer(user=Depends(auth.require(*OUVERTURES_ROLES)
     # le passage couvre toute la plateforme : seuls des volumes reviennent (aucune référence d'une autre filiale)
     if r.get("deja_en_cours"):
         raise HTTPException(409, "un passage d'ouverture automatique est déjà en cours")
-    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "regularisations",
+    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles",
+                                  "regularisations",
                                   "ignores",
                                   "inactif", "plafond")} | \
         {"erreurs": len(r.get("erreurs") or []), "sources": len(r.get("sources") or [])}
@@ -2087,6 +2090,53 @@ async def tresorerie_point(point_id: str, user=Depends(auth.require(*TRESORERIE_
     if not a:
         raise HTTPException(404, "Point introuvable")
     return a | {"commande": commandes.get(point_id)}
+
+
+# ── Contrôle permanent des écritures comptables ──────────────────────────────
+CONTROLE_ROLES = ("conformite",)     # fonction de contrôle seule : jamais le service contrôlé (anomalies, saisisseurs)
+_CONTROLE_CACHE_S = 600
+_CONTROLE_VERROU = asyncio.Lock()     # une seule lecture des journaux à la fois (charge du système comptable)
+
+
+async def _controle(user, force=False):
+    ch = await _chaines()
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    import time as _t
+    async with _CONTROLE_VERROU:
+        r = S["controle"].dernier.get(f or "*")
+        perime = not r or _t.time() - r.get("_t", 0) > _CONTROLE_CACHE_S
+        if (force and not S["controle"].trop_tot(f)) or perime:
+            r = await S["controle"].executer(tools.REGISTRY, f, ch.cal)
+            r["_t"] = _t.time()
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "controle_comptable"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"],
+                                 "issue": d.get("issue")}
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("controle.consultation", user.get("name"), None, ecritures=r["ecritures"],
+                       anomalies=len(visibles))
+    return {k: v for k, v in r.items() if k not in ("_t", "anomalies")} | {
+        "anomalies": [{k: v for k, v in a.items() if k != "mis_en_cause"} | {"dossier": dossiers.get(a["cle"])}
+                      for a in visibles],
+        "parametres": S["controle"].parametres_publics(),
+        "erreurs": len(r.get("erreurs") or []),
+        "ouverture_auto": ch.params["ouverture_auto"].get("controle_gravite_min"),
+        "peut_ouvrir": "conformite" in set(user.get("roles") or [])}
+
+
+@app.get("/api/controle")
+async def controle_etat(user=Depends(auth.require(*CONTROLE_ROLES))):
+    return await _controle(user)
+
+
+@app.post("/api/controle/executer")
+async def controle_executer(user=Depends(auth.require(*CONTROLE_ROLES))):
+    if user.get("service") or user.get("passerelle"):
+        raise HTTPException(403, "un compte technique ne lance pas le contrôle")
+    return await _controle(user, force=True)
 
 
 class ChaineTexte(BaseModel):

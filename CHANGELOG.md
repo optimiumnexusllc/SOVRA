@@ -2,6 +2,59 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.40.0 — Contrôle permanent des écritures comptables
+
+Chantier suivant de la feuille de route : contrôler en continu le journal comptable avec des règles expliquées, et traiter chaque anomalie dans une septième chaîne, jusqu'à la régularisation à quatre yeux. Documentation : [docs/controle-comptable.md](docs/controle-comptable.md).
+
+### Ce qui est livré
+- **Neuf règles déterministes et expliquées**, appliquées source par source :
+  - pièce déséquilibrée, devise par devise ;
+  - séparation des tâches (saisie et validation par la même personne, ou sans validation) ;
+  - saisie hors heures ou un jour non ouvré, dans le fuseau de la banque ;
+  - antidatage ou postdatage ;
+  - doublon probable (deux ou trois pièces identiques ; au-delà, un lot) ;
+  - montant rond élevé ;
+  - montant atypique pour le compte (score z modifié d'Iglewicz et Hoaglin sur le logarithme) ;
+  - compte sensible, inactive tant que la banque n'a pas fourni sa liste ;
+  - loi de Benford par saisisseur (seuils publiés par M. Nigrini), indicateur à instruire et jamais une preuve.
+- **Septième chaîne, « Contrôle comptable »** :
+  - signalement par une règle ou par la conformité ;
+  - justification par le service ;
+  - synthèse rédigée par l'IA et relue ;
+  - revue par la conformité, qui retient le montant et la devise d'une régularisation ;
+  - régularisation à quatre yeux (`regularisation_comptable`), signée hors du service contrôlé ;
+  - clôture cohérente avec l'avis : corrigée, justifiée ou escaladée.
+- **Ouverture automatique** d'un dossier pour chaque anomalie de gravité élevée ou critique. La même anomalie n'est jamais rouverte ; une anomalie différente sur la même pièce l'est.
+- **Nouvelle capacité `comptabilite.ecritures`** et profil générique `journal_comptable`, sans table supposée, réservé à la conformité.
+- **Console** : page Contrôle comptable (indicateurs, filtre par règle, anomalies avec leur dossier, graphique de Benford avec valeurs attendues, légende et tableau). Elle est vérifiée sans violation WCAG 2.2 AA.
+
+### Relecture avant publication
+Un relecteur indépendant a confirmé l'absence de secret en clair et de faille XSS, l'exactitude des seuils de Nigrini et du score z modifié, et la cohérence de la clôture. Ses constats sont corrigés et testés :
+- **Le service contrôlé pouvait faire disparaître une anomalie** : un collègue l'abandonnait, et la clé de dédoublonnage l'empêchait ensuite de revenir. L'abandon est désormais réservé à la conformité non intervenue.
+- **Préemption** : un responsable pouvait créer le dossier avant l'ouverture automatique, avec un texte réécrit. Seule la conformité crée désormais un dossier de contrôle, et la justification est faite par une autre personne que le signalement.
+- **Anomalie nouvelle sur une pièce déjà traitée** : la clé `règle:pièce` la rendait muette. La clé porte maintenant une empreinte du contenu (écritures, montant, devise, source ; période pour Benford).
+- **Filiales mêlées** : un seul calcul sur toutes les sources pouvait compenser deux déséquilibres, créer un faux doublon ou rattacher une anomalie à la mauvaise filiale. Chaque source est désormais contrôlée seule et rattachée à sa filiale.
+- **Exposition au service contrôlé** : les anomalies, les noms des saisisseurs et les seuils étaient servis aux responsables et à la direction. La page, l'API et le profil sont réservés à la conformité, et les seuils ne sont plus renvoyés.
+- **Personne mise en cause** : celle qui a saisi ou validé les écritures pouvait instruire ou signer. Elle est maintenant écartée de toutes les étapes, de l'abandon et de la signature.
+- **Antidatage ancien invisible** : le profil filtrait sur la date comptable. Il lit désormais la date de saisie ou la date comptable, et le postdatage est signalé.
+- **Faux déséquilibres critiques** : une lecture tronquée, une pièce au bord de la fenêtre ou une ligne illisible créaient des dossiers. Ces pièces ne sont plus jugées, et une lecture tronquée n'ouvre aucun dossier pour les règles qui demandent une lecture complète.
+- **Multi-devises** : l'équilibre est jugé devise par devise, et la devise entre dans les clés de doublon et d'atypique.
+- **Montant de régularisation** : il était choisi par le service et pouvait passer sous le palier. Il est retenu par la conformité, avec un motif obligatoire en cas d'écart, et les signatures viennent de la conformité ou de la direction.
+- **Doublons en lot, montants nuls, clé instable** ; **écart médian nul** qui neutralisait le score atypique ; **pièce absente** ; **fuseau horaire et date sans heure** ; **contre-passations et lignes à double sens** : tous traités.
+- **Coût** : une seule lecture à la fois, pas plus d'une relance par minute, calcul hors de la boucle d'évènements, paramètres bornés.
+- **Console** : compteur sur le total réel, liste tronquée signalée, pièces incomplètes et lignes sans heure affichées, entrée de menu visible de la seule conformité, message en cas d'erreur.
+
+### Limites connues
+- Les rapprochements de comptes et les soldes ne sont pas encore contrôlés.
+- Le calcul se fait en mémoire, source par source ; la lecture en flux pièce par pièce n'est pas faite.
+- Les seuils de montant rond sont communs à toutes les devises.
+- La correspondance entre les identifiants du journal et ceux de l'annuaire est textuelle.
+
+### Vérifié
+- Lint, tests dédiés (règles, chaîne, ouverture automatique, filiales, devises, fuseau), 494 tests de SOVRA Core et 196 d'outillage, console reconstruite.
+- Accessibilité sans violation (WCAG 2.2 AA, 18 pages × 2 thèmes).
+- Recettes réelles sur ce commit avant publication.
+
 ## 3.39.0 — Prévision de trésorerie des agences et GAB, commandes de fonds à quatre yeux
 
 Chantier suivant de la feuille de route : prévoir les besoins en liquide de chaque agence et de chaque distributeur, et commander les fonds au bon moment. Documentation : [docs/tresorerie.md](docs/tresorerie.md).

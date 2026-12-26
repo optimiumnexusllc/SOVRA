@@ -72,6 +72,9 @@ DEFAUT = {
         "commande_fonds": [
             {"jusqua": 100000, "signatures": [["responsable", "direction"]]},
             {"signatures": [["responsable"], ["direction"]]}],
+        "regularisation_comptable": [
+            {"jusqua": 10000, "signatures": [["conformite", "direction"]]},
+            {"signatures": [["conformite"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -90,7 +93,7 @@ LIBELLES_TYPES = {
     "profil_reglementaire": "Profil réglementaire", "activation_connecteur": "Mise en service de connecteur",
     "octroi_credit": "Octroi de crédit", "reponse_reclamation": "Réponse à réclamation", "revue_kyc": "Revue KYC",
     "restructuration_credit": "Rééchelonnement de crédit", "geste_fidelisation": "Geste de fidélisation",
-    "commande_fonds": "Commande de fonds",
+    "commande_fonds": "Commande de fonds", "regularisation_comptable": "Régularisation comptable",
     "autre": "Action", "*": "Autres demandes"}
 
 
@@ -309,6 +312,11 @@ class Decisions:
         ids = (a.get("payload") or {}).get("intervenants_ids") or []
         if ids and not self.demo and groupe.identite(user) in ids:   # chaînes : qui a agi sur le dossier ne le décide pas
             return False, None, "séparation des tâches : vous êtes intervenu sur ce dossier"
+        cause = (a.get("payload") or {}).get("mis_en_cause") or []
+        if cause and not self.demo:
+            from .chaines import Chaines
+            if Chaines._mis_en_cause({"donnees": {"mis_en_cause": cause}}, user):
+                return False, None, "séparation des tâches : vous êtes mis en cause par l'anomalie"
         sigs = a.get("signatures") or []
         if any(self.meme_personne(s.get("par_id"), s.get("par"), user) for s in sigs if s.get("par")) and not self.demo:
             return False, None, "vous avez déjà signé cette demande"

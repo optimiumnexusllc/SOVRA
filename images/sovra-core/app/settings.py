@@ -11,7 +11,7 @@ DEMO = E("SOVRA_DEMO", "0") == "1"
 if DEMO and (os.environ.get("DATABASE_URL") or os.environ.get("OIDC_ISSUER")) and E("SOVRA_DEMO_FORCE", "0") != "1":
     raise SystemExit("SOVRA_DEMO=1 sur une instance configurée (DATABASE_URL / OIDC_ISSUER) : démarrage refusé — "
                      "retirez SOVRA_DEMO (la démonstration n'a ni authentification ni quatre yeux)")
-VERSION = E("SOVRA_VERSION", "3.39.0")
+VERSION = E("SOVRA_VERSION", "3.40.0")
 
 BRAND = E("SOVRA_BRAND", "SOVRA")
 ORG = E("SOVRA_ORG", "Banque Exemple")
