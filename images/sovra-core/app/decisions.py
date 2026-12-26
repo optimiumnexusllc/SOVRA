@@ -65,6 +65,10 @@ DEFAUT = {
             {"jusqua": 50000, "signatures": [["analyste-risque", "responsable"]]},
             {"jusqua": 500000, "signatures": [["responsable"]]},
             {"signatures": [["responsable"], ["direction"]]}],
+        "geste_fidelisation": [
+            {"jusqua": 300, "signatures": [["responsable"]]},
+            {"jusqua": 5000, "signatures": [["responsable"]]},
+            {"signatures": [["responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -82,7 +86,7 @@ LIBELLES_TYPES = {
     "installation_pack": "Installation de pack réglementaire", "validation_reglementaire": "Validation réglementaire",
     "profil_reglementaire": "Profil réglementaire", "activation_connecteur": "Mise en service de connecteur",
     "octroi_credit": "Octroi de crédit", "reponse_reclamation": "Réponse à réclamation", "revue_kyc": "Revue KYC",
-    "restructuration_credit": "Rééchelonnement de crédit",
+    "restructuration_credit": "Rééchelonnement de crédit", "geste_fidelisation": "Geste de fidélisation",
     "autre": "Action", "*": "Autres demandes"}
 
 

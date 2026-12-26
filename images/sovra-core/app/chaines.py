@@ -22,7 +22,9 @@ de connecteurs.yaml) selon sa politique et la réglementation qui lui est applic
 import asyncio
 import copy
 import hashlib
+import inspect
 import json
+import math
 import logging
 import re
 import unicodedata
@@ -786,7 +788,206 @@ RECOUVREMENT = {
     ],
 }
 
-DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT)}
+# ══ Chaîne 5 : fidélisation (risque de départ, opportunités) ════════════════
+def _n(v):
+    """Nombre fini, ou None (donnée absente ou invalide : le facteur n'est pas évalué, jamais compté comme zéro)."""
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def risque_depart(x, cfg):
+    """Facteurs de départ EXPLIQUÉS (points) à partir d'indicateurs d'activité ; aucune donnée personnelle sensible.
+    Une donnée absente n'est jamais comptée comme zéro : le facteur correspondant n'est pas évalué."""
+    f = []
+    m12, m3 = _n(x.get("solde_moyen_12m")), _n(x.get("solde_moyen_3m"))
+    if m12 and m12 > 0 and m3 is not None:
+        if m3 < 0:
+            f.append(("Solde moyen devenu négatif sur 3 mois", 3))
+        elif m3 < m12 * (1 - cfg["baisse_solde"]):
+            f.append((f"Solde moyen en baisse de {fr(100 * (1 - m3 / m12), 0)} % sur 3 mois", 3))
+    o12, o3 = _n(x.get("operations_mois_12m")), _n(x.get("operations_mois_3m"))
+    if o12 and o12 > 0 and o3 is not None and o3 < o12 * (1 - cfg["baisse_activite"]):
+        f.append((f"Activité en baisse de {fr(100 * (1 - o3 / o12), 0)} % (opérations par mois)", 3))
+    inact = _n(x.get("jours_depuis_derniere_operation"))
+    if inact is not None and inact >= cfg["inactivite_jours"]:
+        f.append((f"Aucune opération depuis {int(inact)} jours", 2))
+    rec = _n(x.get("reclamations_12m"))
+    if rec is not None and rec >= 2:
+        f.append((f"{int(rec)} réclamations sur 12 mois", 2))
+    if x.get("salaire_domicilie") is False and x.get("segment") == "particulier":
+        f.append(("Salaire non domicilié", 1))
+    prod = _n(x.get("nb_produits"))
+    if prod is not None and prod <= 1:
+        f.append(("Un seul produit détenu", 1))
+    anc = _n(x.get("anciennete_mois"))
+    if anc is not None and 0 < anc < 12:
+        f.append(("Client depuis moins d'un an", 1))
+    pts = sum(p for _, p in f)
+    niveau = "eleve" if pts >= 6 else "moyen" if pts >= 3 else "faible"
+    return niveau, [{"facteur": t, "points": p} for t, p in f], pts
+
+
+def offres_eligibles(x, offres):
+    """Offres du catalogue DE LA BANQUE auxquelles le client est éligible, avec la raison (jamais une promesse)."""
+    out = []
+    for o in offres or []:
+        if o.get("segments") and x.get("segment") not in o["segments"]:
+            continue
+        if float(x.get("solde_moyen_12m") or 0) < float(o.get("solde_min") or 0):
+            continue
+        if o.get("produits_max") is not None and int(x.get("nb_produits") or 0) > int(o["produits_max"]):
+            continue
+        if o.get("si_salaire_non_domicilie") and x.get("salaire_domicilie") is not False:
+            continue
+        out.append({"id": o["id"], "libelle": o["libelle"], "argument": o.get("argument", "")})
+    return out
+
+
+async def _fid_analyse(ch, d):
+    x, cfg = d["donnees"], ch.cfg("fidelisation")
+    niveau, facteurs, pts = risque_depart(x, cfg)
+    d["priorite"] = {"eleve": "elevee", "moyen": "normale", "faible": "normale"}[niveau]
+    delai = cfg["delais_contact_jours"][niveau]
+    return {"niveau": niveau, "points": pts, "facteurs": facteurs,
+            "offres": offres_eligibles(x, cfg["offres"])[:4], "delai_contact_jours": delai,
+            "contact_avant": ajouter_jours_ouvres(_aujourdhui(), delai, ch.cal).isoformat(),
+            "avertissement": "Score explicable fondé sur l'activité du compte : une aide à la priorisation, jamais une "
+                             "décision sur le client."}
+
+
+async def _fid_plan(ch, d):
+    x, a = d["donnees"], d["productions"]["diagnostic"]
+    lib = {"faible": "faible", "moyen": "moyen", "eleve": "élevé"}
+    offres = a["offres"]
+    gabarit = "\n".join([
+        f"## Plan de contact — {x['client']}",
+        f"Risque de départ {lib[a['niveau']]} ({a['points']} points) ; contact avant le {a['contact_avant']}.",
+        "",
+        "### Signaux relevés",
+        *([f"- {f['facteur']}" for f in a["facteurs"]] or ["- Aucun signal marquant."]),
+        "",
+        "### Objectif de l'appel",
+        "- Comprendre la situation et les attentes du client, recueillir un éventuel motif d'insatisfaction.",
+        *([f"- Présenter si pertinent : {o['libelle']} ({o['argument']})" if o["argument"] else f"- Présenter si pertinent : {o['libelle']}"
+           for o in offres] or ["- Aucune offre du catalogue n'est éligible : priorité à l'écoute."]),
+        "",
+        "### Script (à adapter)",
+        "« Bonjour, je suis votre conseiller. Je vous appelle pour faire le point sur vos besoins et m'assurer que "
+        "nos services vous conviennent. Avez-vous quelques minutes ? »",
+        "",
+        "Rappel : aucune pression commerciale ; respect du choix du client ; tout geste commercial est soumis à "
+        "validation interne avant d'être annoncé.",
+    ])
+    faits = json.dumps({"donnees": x, "diagnostic": a}, ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige un plan de contact de fidélisation respectueux, sans "
+                                        "pression commerciale ni promesse.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _fid_geste(d):
+    return float(d["donnees"].get("geste_montant") or 0) > 0
+
+
+async def _fid_demande(ch, d):
+    """Le palier de signatures porte sur le CUMUL des gestes accordés au client sur 12 mois glissants : impossible de
+    fractionner un geste en plusieurs dossiers pour rester sous un palier."""
+    x = d["donnees"]
+    cle, depuis, cumul = ch._cle(d), (_aujourdhui() - timedelta(days=365)).isoformat(), 0.0
+    for o in await ch.store.list_objects_filtre(KIND, ["termine"], {"chaine": "fidelisation"}):
+        if o.get("did") == d["did"] or o.get("illisible") or str(o.get("termine_le") or "") < depuis:
+            continue
+        dec = next((e for e in o.get("etapes") or [] if e["id"] == "decision"), {})
+        if dec.get("decision") == "approuvee" and (o.get("cle") == cle or ch._cle(o) == cle):
+            cumul += float((o.get("donnees") or {}).get("geste_montant") or 0)
+    dev = x.get("devise") or "XOF"
+    return {"kind": "geste_fidelisation", "risk": "modere",
+            "title": f"Geste de fidélisation — {d['reference']} — {montant(x['geste_montant'], dev)}",
+            "summary": (f"Résultat du contact : {x.get('resultat')} ; offre retenue : {x.get('offre_retenue') or 'aucune'}."
+                        + (f" Gestes déjà accordés à ce client sur 12 mois : {montant(cumul, dev)} ; palier appliqué au "
+                           f"cumul ({montant(cumul + float(x['geste_montant']), dev)})." if cumul else "") + DETAIL),
+            "montant": cumul + float(x["geste_montant"]), "devise": dev}
+
+
+def _fid_apres_contact(ch, d):
+    x = d["donnees"]
+    if x.get("resultat") == "depart_confirme" and not x.get("motif_depart"):
+        raise ChaineError("départ confirmé : motif du départ obligatoire (mesure de la qualité de service)")
+    if _fid_geste(d) and x.get("resultat") not in ("interesse", "offre_acceptee"):
+        raise ChaineError("un geste commercial ne se propose qu'à un client intéressé")
+    if x.get("offre_retenue"):
+        offres = (d["productions"].get("diagnostic") or {}).get("offres") or []
+        o = next((o for o in offres if x["offre_retenue"] in (o["id"], o["libelle"])), None)
+        if not o:
+            raise ChaineError("offre retenue hors des offres éligibles du catalogue pour ce client")
+        x["offre_retenue"] = o["libelle"]
+
+
+def _fid_apres_cloture(ch, d):
+    x = d["donnees"]
+    if x.get("issue") in ("retenu", "offre_souscrite") and x.get("resultat") not in ("interesse", "offre_acceptee"):
+        raise ChaineError("issue incohérente avec le résultat du contact (client non intéressé ou injoignable)")
+    if x.get("issue") == "offre_souscrite" and not x.get("offre_retenue"):
+        raise ChaineError("offre souscrite : l'offre retenue doit être indiquée au contact")
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if _fid_geste(d) and d["donnees"].get("issue") in ("retenu", "offre_souscrite") and dec.get("decision") != "approuvee":
+        raise ChaineError("geste commercial non validé : il ne peut pas avoir été accordé")
+
+
+FIDELISATION = {
+    "id": "fidelisation", "nom": "Fidélisation", "titre": "Fidélisation — risque de départ et opportunités",
+    "prefixe": "FID",
+    "description": "Signaux de départ expliqués (soldes, activité, inactivité, réclamations), offres éligibles du "
+                   "catalogue de la banque, plan de contact rédigé, geste commercial à quatre yeux, rétention mesurée.",
+    "createurs": ["conseiller", "responsable"], "sla_total_jours": 15,
+    "issues": {"retenu": "Client retenu", "offre_souscrite": "Offre souscrite", "parti": "Client parti",
+               "sans_suite": "Sans suite"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie", "roles": ["conseiller", "responsable"],
+         "sla_jours": 1, "champs": [
+             {"id": "client", "libelle": "Client", "obligatoire": True, "min_car": 2, "max_car": 120},
+             {"id": "client_id", "libelle": "Identifiant client", "obligatoire": True, "min_car": 2, "max_car": 60},
+             {"id": "segment", "libelle": "Segment", "type": "choix", "obligatoire": True,
+              "choix": ["particulier", "professionnel", "entreprise"]},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES, "defaut": "XOF"},
+             {"id": "anciennete_mois", "libelle": "Ancienneté (mois)", "type": "nombre", "entier": True, "min": 0, "max": 1200},
+             {"id": "solde_moyen_12m", "libelle": "Solde moyen sur 12 mois", "type": "nombre", "obligatoire": True},
+             {"id": "solde_moyen_3m", "libelle": "Solde moyen sur 3 mois", "type": "nombre", "obligatoire": True},
+             {"id": "operations_mois_12m", "libelle": "Opérations par mois (moyenne 12 mois)", "type": "nombre", "min": 0},
+             {"id": "operations_mois_3m", "libelle": "Opérations par mois (moyenne 3 mois)", "type": "nombre", "min": 0},
+             {"id": "nb_produits", "libelle": "Produits détenus", "type": "nombre", "entier": True, "min": 0, "max": 100},
+             {"id": "jours_depuis_derniere_operation", "libelle": "Jours depuis la dernière opération", "type": "nombre",
+              "entier": True, "min": 0, "max": 20000},
+             {"id": "reclamations_12m", "libelle": "Réclamations sur 12 mois", "type": "nombre", "entier": True, "min": 0,
+              "max": 1000, "defaut": 0},
+             {"id": "salaire_domicilie", "libelle": "Salaire domicilié", "type": "booleen"}]},
+        {"id": "diagnostic", "titre": "Risque de départ et offres éligibles", "type": "auto", "fn": _fid_analyse},
+        {"id": "plan", "titre": "Plan de contact (brouillon IA)", "type": "ia", "fn": _fid_plan},
+        {"id": "contact", "titre": "Contact du client", "type": "saisie", "roles": ["conseiller", "responsable"],
+         "sla_jours": 0, "sla_depuis": "diagnostic.contact_avant", "relit": "plan", "apres": _fid_apres_contact, "champs": [
+             {"id": "resultat", "libelle": "Résultat du contact", "type": "choix", "obligatoire": True,
+              "choix": ["interesse", "offre_acceptee", "pas_interesse", "injoignable", "depart_confirme"]},
+             {"id": "offre_retenue", "libelle": "Offre retenue", "max_car": 120},
+             {"id": "geste_montant", "libelle": "Geste commercial proposé (frais offerts…)", "type": "nombre", "min": 0,
+              "defaut": 0},
+             {"id": "motif_depart", "libelle": "Motif de départ", "type": "choix",
+              "choix": ["tarifs", "qualite_service", "concurrence", "demenagement", "offre_digitale", "autre"]},
+             {"id": "notes_contact", "libelle": "Compte rendu", "obligatoire": True, "min_car": 10, "max_car": 2000}]},
+        {"id": "decision", "titre": "Geste commercial (quatre yeux)", "type": "validation", "sla_jours": 2,
+         "si": _fid_geste, "demande": _fid_demande, "si_refus": {"retour": "contact"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conseiller", "responsable"], "sla_jours": 5,
+         "termine": "sans_suite", "apres": _fid_apres_cloture, "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["retenu", "offre_souscrite", "parti", "sans_suite"]},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10, "max_car": 2000}]},
+    ],
+}
+
+DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION)}
 
 # Paramètres de la banque : VALEURS D'EXEMPLE, à fixer selon sa politique et la réglementation applicable
 PARAMETRES = {
@@ -798,9 +999,21 @@ PARAMETRES = {
                   "ratio_especes_revenus": 1.0},
     "recouvrement": {"seuils_jours": [30, 90], "montant_significatif": 1000000,
                      "delais_contact_jours": {"critique": 1, "elevee": 2, "normale": 5}},
+    # offres : CATALOGUE D'EXEMPLE, à remplacer par les offres réelles de la banque (libellés, conditions)
+    "fidelisation": {"baisse_solde": 0.3, "baisse_activite": 0.4, "inactivite_jours": 45,
+                     "delais_contact_jours": {"eleve": 2, "moyen": 5, "faible": 10},
+                     "offres": [
+                         {"id": "domiciliation", "libelle": "Domiciliation du salaire", "segments": ["particulier"],
+                          "si_salaire_non_domicilie": True, "argument": "avantages tarifaires liés à la domiciliation"},
+                         {"id": "pack", "libelle": "Pack bancaire", "produits_max": 2,
+                          "argument": "regroupe compte, carte et banque à distance"},
+                         {"id": "epargne", "libelle": "Épargne programmée", "solde_min": 500000,
+                          "argument": "versements automatiques adaptés au budget"},
+                         {"id": "pro", "libelle": "Offre professionnelle", "segments": ["professionnel", "entreprise"],
+                          "argument": "encaissements et trésorerie du professionnel"}]},
     # ouverture automatique : revues KYC arrivées à échéance, crédits en retard lus dans le système de la banque
     "ouverture_auto": {"actif": True, "intervalle_h": 6, "kyc_anticipation_jours": 30, "recouvrement_jours_min": 1,
-                       "max_par_passage": 50},
+                       "max_par_passage": 50, "fidelisation_niveau_min": "eleve", "fidelisation_carence_jours": 90},
 }
 SYSTEME_NOM, SYSTEME_ID = "SOVRA (ouverture automatique)", "systeme:chaines"
 
@@ -845,6 +1058,8 @@ class Chaines:
                     elif k in self.params[cid]:
                         self.params[cid][k] = v
         self.cal = None
+        if self.params["ouverture_auto"].get("fidelisation_niveau_min") not in NIVEAUX:
+            raise ValueError("chaines.ouverture_auto.fidelisation_niveau_min : faible, moyen ou eleve")
         err = verifier_definitions()
         if err:
             raise ValueError("définitions de chaînes invalides : " + " ; ".join(err))
@@ -944,8 +1159,11 @@ class Chaines:
         filiale = groupe.filiale_de(user)
         if (deja := await self._deja_suivi(chaine, filiale, saisie)) is not None:
             raise ChaineError(f"déjà suivi par le dossier {deja['reference']} (en cours)")
-        return await self._nouveau(c, saisie, filiale, user, {"cle": self._cle(None, chaine, filiale, saisie)}
-                                   if chaine in ("recouvrement", "kyc_revue") else None)
+        cles = {"cle": self._cle(None, chaine, filiale, saisie)} \
+            if chaine in ("recouvrement", "kyc_revue", "fidelisation") else None
+        if chaine == "fidelisation":
+            cles["cle_nom"] = self._cle_nom(None, filiale, saisie)
+        return await self._nouveau(c, saisie, filiale, user, cles)
 
     async def creer_systeme(self, chaine, donnees, filiale, origine, cle, extra=None):
         """Ouverture par SOVRA (revue KYC à échéance, impayé lu dans le système de la banque). SOVRA n'est pas une
@@ -994,7 +1212,8 @@ class Chaines:
         ouverts pour la même clé (client ou crédit, par filiale). « filiale » : passage limité à cette filiale
         (lancement manuel) ; sinon toute la plateforme (instance de traitement). Plafonné ; compte rendu en volumes."""
         cfg = self.params["ouverture_auto"]
-        rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "ignores": 0, "erreurs": [],
+        rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "regularisations": 0,
+                   "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
         if not cfg.get("actif"):
             rapport["inactif"] = True
@@ -1020,7 +1239,10 @@ class Chaines:
         for d in await self.store.list_objects_filtre(KIND, OUVERTS):   # sans limite de nombre
             if d.get("did") and not d.get("illisible"):
                 ouverts |= {d.get("cle"), self._cle(d)}
+                if d["chaine"] == "fidelisation":
+                    ouverts |= {d.get("cle_nom"), self._cle_nom(d)}
         reste = cfg["max_par_passage"]
+        presents_par_source = {}
         limite = (_aujourdhui() + timedelta(days=int(cfg["kyc_anticipation_jours"]))).isoformat()
         kyc = [d for d in await self.store.list_objects_filtre(KIND, egal={"chaine": "kyc_revue"})
                if d.get("did") and not d.get("illisible") and dans(d.get("filiale"))]
@@ -1067,12 +1289,20 @@ class Chaines:
                 rapport["erreurs"].append(f"lecture d'un connecteur d'impayés ({type(e).__name__})")
                 log.warning("ouvertures automatiques : lecture de %s impossible : %s", cid, e)
                 continue
-            rapport["sources"].append({"lignes": len(lignes), "tronque": len(lignes) >= 200})
+            tronque = self._tronque(c, op, len(lignes), 500)
+            rapport["sources"].append({"lignes": len(lignes), "tronque": tronque})
+            # constat de régularisation : seulement sur une lecture COMPLÈTE, non vide, réelle (pas de simulation)
+            if not tronque and lignes and c.cfg.get("mode") != "simulation":
+                presents_par_source[cid] = {self._cle(None, "recouvrement", f_c, {"reference_credit": str(
+                    li.get("reference_credit") or "").strip()}) for li in lignes}
             for li in sorted(lignes, key=lambda r: -float(r.get("jours_retard") or 0)):
                 if reste <= 0:
                     break
                 ref = str(li.get("reference_credit") or "").strip()
                 if not ref or float(li.get("jours_retard") or 0) < int(cfg["recouvrement_jours_min"]):
+                    continue
+                if not li.get("devise"):
+                    rapport["erreurs"].append("ligne d'impayé écartée : devise absente")
                     continue
                 donnees = {"client": li.get("client") or li.get("client_id") or ref, "reference_credit": ref,
                            "encours": li.get("encours"), "impaye": li.get("impaye"), "devise": li.get("devise") or None,
@@ -1084,18 +1314,137 @@ class Chaines:
                 try:
                     await self.creer_systeme("recouvrement", donnees, f_c, {
                         "type": "impaye", "libelle": f"impayé lu dans {c.cfg.get('nom') or cid}", "connecteur": cid,
-                        "date_arrete": li.get("date_arrete")}, k)
+                        "date_arrete": li.get("date_arrete"), "jours_min": int(cfg["recouvrement_jours_min"])}, k)
                     ouverts.add(k)
                     rapport["recouvrement"] += 1
                     reste -= 1
                     await renouveler()
                 except Exception as e:
                     rapport["erreurs"].append(f"ligne d'impayé écartée ({type(e).__name__}) : {self._sans_valeur(e)}")
+        await self._constater_regularisations(presents_par_source, rapport, dans)
+        reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
         if rapport["erreurs"]:
             log.warning("ouvertures automatiques : %d erreur(s) : %s", len(rapport["erreurs"]), rapport["erreurs"][:10])
         await audit.record("chaine.ouvertures_auto", par, None, kyc=rapport["kyc"], recouvrement=rapport["recouvrement"],
+                           fidelisation=rapport["fidelisation"], regularisations=rapport["regularisations"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
+
+    @staticmethod
+    def _tronque(c, op, n, demande):
+        """Lecture tronquée si elle atteint le plafond EFFECTIF (celui de l'opération, sinon celui du pilote)."""
+        plafond = int(((c.ops or {}).get(op) or {}).get("max_lignes") or 200)
+        return n >= min(int(demande), plafond)
+
+    async def _constater_regularisations(self, presents_par_source, rapport, dans):
+        """Dossier de recouvrement ouvert depuis un connecteur dont le crédit n'apparaît plus parmi les impayés de DEUX
+        lectures complètes consécutives (même seuil de retard qu'à l'ouverture) : SOVRA le SIGNALE dans la chronologie ;
+        une personne vérifie et clôture (jamais de clôture seule). S'il réapparaît, le signalement est retiré."""
+        if not presents_par_source:
+            return
+        seuil = int(self.params["ouverture_auto"]["recouvrement_jours_min"])
+        for d in await self.store.list_objects_filtre(KIND, ["en_cours"], {"chaine": "recouvrement"}):
+            o = d.get("origine") or {}
+            cid = o.get("connecteur")
+            if not d.get("did") or d.get("illisible") or cid not in presents_par_source or not dans(d.get("filiale")) \
+                    or int(o.get("jours_min") or seuil) != seuil:
+                continue
+            present = self._cle(d) in presents_par_source[cid]
+            absences = int(d.get("absences_impayes") or 0)
+            if present and not absences and not d.get("regularisation_constatee"):
+                continue
+            if not present and d.get("regularisation_constatee"):
+                continue
+            x = None
+            try:
+                x = await self._prendre(d["did"], "en_cours")
+                if present:      # de nouveau en retard : compteur et signalement retirés
+                    x["absences_impayes"] = 0
+                    if x.pop("regularisation_constatee", None):
+                        self._fait(x, "regularisation", "SOVRA", None, {
+                            "texte": "Le crédit apparaît de nouveau parmi les impayés : signalement de régularisation retiré."})
+                else:
+                    x["absences_impayes"] = absences + 1
+                    if x["absences_impayes"] >= 2:
+                        x["regularisation_constatee"] = _aujourdhui().isoformat()
+                        self._fait(x, "regularisation", "SOVRA", None, {
+                            "texte": "Le crédit n'apparaît plus parmi les impayés du système de la banque (deux lectures "
+                                     "complètes) : vérifier la régularisation, puis clôturer le dossier."})
+                        rapport["regularisations"] += 1
+                        await audit.record("chaine.regularisation_constatee", "SOVRA", d["did"], chaine="recouvrement")
+                await self._ecrire(x, int(x.get("rev") or 0) + 1)
+            except ChaineError:
+                if x is not None:
+                    await self._liberer(d["did"], x)
+                continue      # dossier occupé : constaté au passage suivant
+            except BaseException:
+                if x is not None:
+                    await self._liberer(d["did"], x)
+                raise
+
+    async def _ouvrir_fidelisation(self, cfg, rapport, registre, dans, ouverts, reste, renouveler):
+        seuil = NIVEAUX.index(cfg["fidelisation_niveau_min"])
+        params, champs = self.cfg("fidelisation"), FIDELISATION["etapes"][0]["champs"]
+        # carence : un client dont le dossier vient de se terminer n'est pas recontacté aussitôt ; un départ confirmé
+        # n'est jamais rouvert automatiquement (aucune pression commerciale)
+        depuis = (_aujourdhui() - timedelta(days=int(cfg["fidelisation_carence_jours"]))).isoformat()
+        bloques = set()
+        for o in await self.store.list_objects_filtre(KIND, ["termine", "refuse", "abandonne"], {"chaine": "fidelisation"}):
+            if o.get("did") and not o.get("illisible") and (o.get("issue") == "parti" or str(o.get("termine_le")) >= depuis):
+                bloques |= {o.get("cle"), o.get("cle_nom"), self._cle(o), self._cle_nom(o)}
+        for cid, c, op in self._sources(registre, "clients.signaux"):
+            if reste <= 0:
+                break
+            f_c = registre.filiale_de(c) if hasattr(registre, "filiale_de") else None
+            if not dans(f_c):
+                continue
+            utilisateur = {"sub": "sovra-chaines", "name": "Ouvertures automatiques SOVRA", "roles": ["sovra-admin"],
+                           **({"filiale": f_c, "filiales": [f_c]} if f_c else {})}
+            try:
+                lignes, _ = await registre.call_meta(cid, op, {"limite": 2000}, utilisateur)
+            except Exception as e:
+                rapport["erreurs"].append(f"lecture d'un connecteur de clientèle ({type(e).__name__})")
+                log.warning("ouvertures automatiques : lecture de %s impossible : %s", cid, e)
+                continue
+            rapport["sources"].append({"lignes": len(lignes), "tronque": self._tronque(c, op, len(lignes), 2000)})
+            candidats = []
+            for li in lignes:       # chaque ligne est VALIDÉE avant d'être notée : même score à la sélection et au dossier
+                try:
+                    if not li.get("devise"):
+                        raise ChaineError("devise absente")
+                    donnees = valider_saisie(champs, {**{k: li.get(k) for k in (sp["id"] for sp in champs)},
+                                                      "client": li.get("client") or li.get("client_id")})
+                    niveau, _, pts = risque_depart(donnees, params)
+                except Exception as e:
+                    rapport["erreurs"].append(f"client écarté ({type(e).__name__}) : {self._sans_valeur(e)}")
+                    continue
+                if NIVEAUX.index(niveau) >= seuil:
+                    candidats.append((pts, donnees, li))
+            for _, donnees, li in sorted(candidats, key=lambda t: -t[0]):     # les clients les plus à risque d'abord
+                if reste <= 0:
+                    break
+                k, kn = self._cle(None, "fidelisation", f_c, donnees), self._cle_nom(None, f_c, donnees)
+                if {k, kn} & (ouverts | bloques):
+                    rapport["ignores"] += 1
+                    continue
+                try:
+                    await self.creer_systeme("fidelisation", donnees, f_c, {
+                        "type": "signaux_depart", "libelle": f"signaux de départ lus dans {c.cfg.get('nom') or cid}",
+                        "connecteur": cid, "date_arrete": li.get("date_arrete")}, k, extra={"cle_nom": kn})
+                    ouverts |= {k, kn}
+                    rapport["fidelisation"] += 1
+                    reste -= 1
+                    await renouveler()
+                except Exception as e:
+                    rapport["erreurs"].append(f"client écarté ({type(e).__name__}) : {self._sans_valeur(e)}")
+        rapport["tronque"] = any(x.get("tronque") for x in rapport["sources"])
+        return reste
+
+    def _cle_nom(self, d, filiale=None, donnees=None):
+        """Seconde clé de la fidélisation, sur le NOM normalisé : un dossier ouvert sans identifiant (ou avec un
+        identifiant différent) pour le même client n'est pas dupliqué."""
+        x = donnees if donnees is not None else (d.get("donnees") or {})
+        return self._cle(None, "fidelisation_nom", filiale if d is None else d.get("filiale"), {"client": x.get("client")})
 
     @staticmethod
     def _sans_valeur(e):
@@ -1113,7 +1462,8 @@ class Chaines:
         chaine = chaine or d["chaine"]
         x = donnees if donnees is not None else (d.get("donnees") or {})
         f = self._filiale_effective(filiale if d is None else d.get("filiale"))
-        valeur = x.get("reference_credit") if chaine == "recouvrement" else x.get("client")
+        valeur = {"recouvrement": x.get("reference_credit"),
+                  "fidelisation": x.get("client_id") or x.get("client")}.get(chaine, x.get("client"))
         valeur = " ".join(_plain(valeur).split())
         from .coffre import COFFRE, cle_index
         from . import settings
@@ -1122,11 +1472,16 @@ class Chaines:
         return "h:" + _h.new(k, f"{chaine}:{f or ''}:{valeur}".encode(), hashlib.sha256).hexdigest()[:40]
 
     async def _deja_suivi(self, chaine, filiale, donnees):
-        if chaine not in ("recouvrement", "kyc_revue"):
+        if chaine not in ("recouvrement", "kyc_revue", "fidelisation"):
             return None
-        cle = self._cle(None, chaine, filiale, donnees)
+        cles = {self._cle(None, chaine, filiale, donnees)}
+        if chaine == "fidelisation":
+            cles.add(self._cle_nom(None, filiale, donnees))
         for d in await self.store.list_objects_filtre(KIND, OUVERTS, {"chaine": chaine}):
-            if d.get("did") and not d.get("illisible") and (d.get("cle") == cle or self._cle(d) == cle):
+            if not d.get("did") or d.get("illisible"):
+                continue
+            siennes = {d.get("cle"), self._cle(d)} | ({d.get("cle_nom"), self._cle_nom(d)} if chaine == "fidelisation" else set())
+            if cles & siennes:
                 return d
         return None
 
@@ -1136,13 +1491,17 @@ class Chaines:
             raise ChaineError("montant impayé supérieur à l'encours : données incohérentes")
 
     @staticmethod
-    def _sources_impayes(registre):
+    def _sources(registre, capacite):
         for cid, c in sorted(((getattr(registre, "connectors", None) or {}).items())):
             if not c.cfg.get("actif"):
                 continue
             for op, spec in (c.ops or {}).items():
-                if spec.get("capacite") == "credit.impayes":
+                if spec.get("capacite") == capacite:
                     yield cid, c, op
+
+    @classmethod
+    def _sources_impayes(cls, registre):
+        return cls._sources(registre, "credit.impayes")
 
     async def _rapport(self, r):
         await self.store.put_object("chaine_ouvertures", "dernier:" + (r.get("filiale") or "*"), r)
@@ -1260,6 +1619,8 @@ class Chaines:
 
     async def _demander(self, d, c, e):
         spec = e["demande"](self, d)
+        if inspect.isawaitable(spec):
+            spec = await spec
         dernier = d["intervenants"][-1] if d["intervenants"] else {"id": d["cree_par_id"], "nom": d["cree_par"]}
         payload = {"chaine_dossier": d["did"], "chaine": d["chaine"], "etape": e["id"], "reference": d["reference"],
                    # personnes ayant agi sur le dossier : aucune ne signe sa décision (au-delà du seul demandeur)
@@ -1366,7 +1727,7 @@ class Chaines:
 
     async def _terminer(self, d, issue, par, statut="termine"):
         c = DEFINITIONS[d["chaine"]]
-        if d["chaine"] == "recouvrement" and statut == "termine":
+        if d["chaine"] in ("recouvrement", "fidelisation") and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))
         self._fait(d, "fin", par, None, {"issue": issue, "libelle": c["issues"].get(issue, issue)})
@@ -1540,5 +1901,7 @@ class Chaines:
                 "brouillons_ia_modifies_pct": round(100 * modifies / redac, 1) if redac else None,
                 "taux_acceptation_pct": (round(100 * sum(1 for d in decides if d["statut"] != "refuse") / len(decides), 1)
                                          if decides and cid == "credit" else None),
+                "taux_retention_pct": (round(100 * sum(1 for d in finis if d.get("issue") in ("retenu", "offre_souscrite"))
+                                             / len(finis), 1) if finis and cid == "fidelisation" else None),
             }
         return out

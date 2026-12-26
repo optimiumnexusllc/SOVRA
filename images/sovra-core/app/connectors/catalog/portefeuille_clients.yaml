@@ -1,0 +1,42 @@
+# ═══ Profil NEXUS : indicateurs d'activité de la clientèle (fidélisation) ═══
+# Source : entrepôt de données, CRM ou core banking (agrégats mensuels). HONNÊTETÉ : aucune table n'est supposée ;
+# la DSI renseigne la requête (ou l'API) qui restitue, par client, les agrégats ci-dessous à la date d'arrêté ; la
+# reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
+# Aucune donnée n'est écrite dans le système de la banque : lecture seule.
+# CONSEIL : préfiltrer côté source (baisse de solde ou d'activité, inactivité) et trier par gravité décroissante :
+# au-delà du plafond de lignes de l'opération (max_lignes), les clients suivants ne sont pas évalués.
+nom: Portefeuille clients (activité)
+editeur: Système de la banque
+ressource: core_banking
+description: "Indicateurs d'activité par client : détection du risque de départ et ouverture des dossiers de fidélisation."
+mode_conseille: sql
+roles: [conseiller, responsable]
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:PORTEFEUILLE_CLIENTS_TOKEN}"}
+    operations:
+      signaux:
+        capacite: clients.signaux
+        parametres: [{nom: limite}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {client_id: A_RENSEIGNER, client: A_RENSEIGNER, segment: A_RENSEIGNER,
+                         anciennete_mois: A_RENSEIGNER, solde_moyen_3m: A_RENSEIGNER, solde_moyen_12m: A_RENSEIGNER,
+                         operations_mois_3m: A_RENSEIGNER, operations_mois_12m: A_RENSEIGNER, nb_produits: A_RENSEIGNER,
+                         jours_depuis_derniere_operation: A_RENSEIGNER, reclamations_12m: A_RENSEIGNER,
+                         salaire_domicilie: A_RENSEIGNER, devise: A_RENSEIGNER, date_arrete: A_RENSEIGNER}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:PORTEFEUILLE_CLIENTS_DB_USER}", mot_de_passe: "${env:PORTEFEUILLE_CLIENTS_DB_PASSWORD}"}
+    operations:
+      signaux:
+        capacite: clients.signaux
+        parametres: [{nom: limite}]
+        requete: >-
+          SELECT A_RENSEIGNER AS client_id, A_RENSEIGNER AS client, A_RENSEIGNER AS segment,
+          A_RENSEIGNER AS anciennete_mois, A_RENSEIGNER AS solde_moyen_3m, A_RENSEIGNER AS solde_moyen_12m,
+          A_RENSEIGNER AS operations_mois_3m, A_RENSEIGNER AS operations_mois_12m, A_RENSEIGNER AS nb_produits,
+          A_RENSEIGNER AS jours_depuis_derniere_operation, A_RENSEIGNER AS reclamations_12m,
+          A_RENSEIGNER AS salaire_domicilie, A_RENSEIGNER AS devise, A_RENSEIGNER AS date_arrete FROM A_RENSEIGNER

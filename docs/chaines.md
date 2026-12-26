@@ -1,12 +1,13 @@
 # Chaînes de traitement (« Opérations »)
 
-Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte quatre chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
+Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte cinq chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
 
 | Chaîne | Ce qu'elle couvre | Décision à quatre yeux |
 |---|---|---|
 | **Crédit** | Instruction, pièces, analyse de capacité et score explicable, note de crédit rédigée par l'IA, relecture par l'analyste, décision, mise en place | `octroi_credit`, ou `derogation_credit` si la politique de crédit n'est pas respectée |
 | **Réclamations** | Enregistrement, qualification et échéance, instruction, projet de réponse rédigé, relecture, validation, envoi | `reponse_reclamation`, avec des paliers selon l'indemnisation |
 | **Revue KYC** | Déclenchement, collecte, contrôle des pièces, recalcul expliqué du risque, synthèse rédigée, relecture par la conformité, validation, prochaine revue | `revue_kyc` |
+| **Fidélisation** | Signalement, risque de départ expliqué et offres éligibles du catalogue de la banque, plan de contact rédigé, contact, geste commercial si nécessaire, clôture | `geste_fidelisation`, seulement si un geste est proposé |
 | **Recouvrement** | Signalement, priorisation expliquée, plan d'action et script d'appel rédigés, contact, rééchelonnement si nécessaire, clôture | `restructuration_credit`, seulement si un rééchelonnement est demandé |
 
 ## Principes garantis par le moteur
@@ -57,12 +58,44 @@ Certains dossiers ne doivent pas dépendre de la mémoire de quelqu'un. L'instan
   - Aucune table de progiciel n'est supposée. La reconnaissance et la recette de mise en service (à quatre yeux) vérifient le résultat avant toute activation.
   - Un connecteur rattaché à une filiale n'ouvre des dossiers que dans cette filiale.
 
+- **Clients qui décrochent.** SOVRA lit, en lecture seule, des indicateurs d'activité par client (capacité `clients.signaux`, profil générique `portefeuille_clients`) :
+  - soldes moyens sur 3 et 12 mois, opérations par mois, jours depuis la dernière opération ;
+  - réclamations, produits détenus, ancienneté, domiciliation du salaire.
+
+  Il calcule le risque de départ avec les mêmes règles expliquées que la chaîne de fidélisation, et ouvre un dossier pour chaque client au niveau de risque retenu (« élevé » par défaut), les plus à risque d'abord.
+- **Impayés régularisés.** SOVRA signale, sur la fiche et dans la chronologie, un crédit suivi qui n'apparaît plus parmi les impayés de **deux lectures complètes consécutives** du même connecteur, avec le même seuil de retard qu'à l'ouverture. Une personne vérifie et clôture.
+  - SOVRA ne clôture jamais seul.
+  - Il ne conclut rien d'une lecture vide, tronquée (au plafond effectif de l'opération), en erreur ou simulée.
+  - Si le crédit réapparaît, le signalement est retiré.
+
 Garanties :
 - **Jamais de doublon.** Un crédit ou un client déjà suivi par un dossier ouvert, à la main ou automatiquement, est ignoré. Un seul passage tourne à la fois sur toute la plateforme (verrou en base).
 - **Aucune étape sautée.** SOVRA ouvre le dossier, puis toutes les étapes suivantes restent humaines. SOVRA n'est pas une personne : il ne compte pas parmi les intervenants, et le demandeur de toute décision reste la personne qui a agi en dernier.
 - **Données lues contrôlées.** Les valeurs lues passent par les mêmes contrôles de saisie que celles d'une personne. Une ligne invalide est écartée et comptée comme erreur.
 - **Plafond.** Au plus 50 ouvertures par passage (paramétrable).
 - **Traçabilité.** Chaque passage est inscrit au journal d'audit, en volumes. Le compte rendu affiché ne contient que des volumes : aucune référence d'une autre filiale.
+
+## Fidélisation : ce que le score dit et ne dit pas
+
+Le risque de départ est une **aide à la priorisation**, jamais une décision sur le client. Il additionne des points expliqués, tous tirés de l'activité du compte :
+
+| Signal | Points |
+|---|---|
+| Solde moyen sur 3 mois en baisse de plus de 30 % par rapport à 12 mois | 3 |
+| Opérations par mois en baisse de plus de 40 % | 3 |
+| Aucune opération depuis 45 jours ou plus | 2 |
+| Deux réclamations ou plus sur 12 mois | 2 |
+| Salaire non domicilié (particulier) | 1 |
+| Un seul produit | 1 |
+| Client depuis moins d'un an | 1 |
+
+Le niveau est élevé à partir de 6 points et moyen à partir de 3. Les seuils sont paramétrables.
+
+Aucune caractéristique personnelle (âge, sexe, origine, situation familiale) n'entre dans le calcul. Une donnée absente n'est jamais comptée comme zéro : le facteur correspondant n'est simplement pas évalué. En ouverture automatique, chaque ligne est validée avant d'être notée, et une ligne invalide est écartée sans interrompre le passage.
+
+Un client dont le dossier de fidélisation vient de se terminer n'est pas recontacté avant un délai de carence (90 jours par défaut, `fidelisation_carence_jours`). Un départ confirmé n'est jamais rouvert automatiquement. Le dédoublonnage porte à la fois sur l'identifiant client, désormais obligatoire, et sur le nom normalisé.
+
+Le palier de signatures d'un geste porte sur le **cumul des gestes accordés au même client sur 12 mois glissants** : on ne peut pas fractionner un geste pour rester sous un palier. L'offre retenue doit faire partie des offres éligibles. Une issue « retenu » ou « offre souscrite » exige un client intéressé. Les offres proposées sont celles du **catalogue de la banque**, avec leurs conditions d'éligibilité : le catalogue livré n'est qu'un exemple. Un geste commercial (frais offerts…) ne se propose qu'à un client intéressé et passe par les quatre yeux avant d'être annoncé. Un départ confirmé exige un motif, qui alimente la mesure de la qualité de service. Le taux de rétention (clients retenus ou ayant souscrit une offre, sur les dossiers terminés) est mesuré.
 
 ## Paramètres de la banque
 
@@ -86,6 +119,14 @@ chaines:
     kyc_anticipation_jours: 30
     recouvrement_jours_min: 1       # retard minimal pour ouvrir un dossier de prévention
     max_par_passage: 50
+    fidelisation_niveau_min: eleve  # niveau de risque de départ à partir duquel un dossier est ouvert
+  fidelisation:
+    baisse_solde: 0.3               # baisse relative du solde moyen 3 mois / 12 mois
+    baisse_activite: 0.4
+    inactivite_jours: 45
+    delais_contact_jours: {eleve: 2, moyen: 5, faible: 10}
+    offres:                          # CATALOGUE DE LA BANQUE (l'exemple livré est à remplacer)
+      - {id: pack, libelle: Pack bancaire, produits_max: 2, argument: "compte, carte et banque à distance"}
   recouvrement:
     seuils_jours: [30, 90]          # amiable précoce ≤ 30 j < amiable ≤ 90 j < précontentieux
     montant_significatif: 1000000

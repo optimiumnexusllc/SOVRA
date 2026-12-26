@@ -2,6 +2,57 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.38.0 — Fidélisation : risque de départ et opportunités commerciales
+
+Chantier suivant de la feuille de route : une cinquième chaîne de traitement pour retenir les clients qui décrochent et leur proposer les bonnes offres. Une limite de la 3.37 est aussi levée : les impayés régularisés sont désormais signalés. Documentation : [docs/chaines.md](docs/chaines.md).
+
+### Ce qui est livré
+- **Chaîne « Fidélisation »** :
+  - signalement ;
+  - risque de départ expliqué (soldes, activité, inactivité, réclamations, produits, ancienneté, domiciliation) et offres éligibles du catalogue de la banque ;
+  - plan de contact rédigé par l'IA et relu, sans pression commerciale ni promesse ;
+  - compte rendu du contact ;
+  - geste commercial à quatre yeux (`geste_fidelisation`), seulement si un geste est proposé ;
+  - clôture, et taux de rétention mesuré.
+- **Ouverture automatique des dossiers de fidélisation.** Une nouvelle capacité du modèle commun, `clients.signaux`, est fournie avec le profil générique `portefeuille_clients`, sans table supposée. SOVRA y lit en lecture seule les indicateurs d'activité par client et ouvre un dossier pour les clients au niveau de risque retenu, les plus à risque d'abord. Le plafond par passage est partagé avec les autres sources et l'ouverture ne crée jamais de doublon.
+- **Impayés régularisés signalés.** Un crédit suivi qui n'apparaît plus parmi les impayés d'une lecture complète du même connecteur est signalé sur la fiche et dans la chronologie. Une personne vérifie et clôture.
+- **Console** : bloc « Risque de départ et offres éligibles », signalement des régularisations, volumes de fidélisation et de régularisation dans la carte « Ouvertures automatiques ».
+
+### Garanties
+- **Le score aide à prioriser, il ne décide pas.** Il est explicable et tiré de l'activité du compte. Aucune caractéristique personnelle (âge, sexe, origine, situation familiale) n'y entre.
+- **Geste commercial encadré.**
+  - Il ne se propose qu'à un client intéressé.
+  - Il est validé à quatre yeux par une personne qui n'est pas intervenue sur le dossier.
+  - Une clôture « retenu » ou « offre souscrite » avec un geste non validé est refusée.
+- **Départ confirmé** : un motif est exigé, pour mesurer la qualité de service.
+- **Offres** : ce sont celles du catalogue de la banque ; le catalogue livré n'est qu'un exemple.
+
+### Relecture avant publication
+Un relecteur indépendant a confirmé que le geste commercial reste soumis aux quatre yeux, que le retour en arrière efface la décision, qu'aucune faille XSS n'existe et que la console ne régresse pas. Ses constats d'exactitude sont corrigés et testés :
+- **Faux constats de régularisation.** Une lecture jugée complète sous 200 lignes, une lecture vide (404, table en chargement) ou le changement du seuil de retard auraient signalé à tort des crédits encore impayés. Désormais il faut deux lectures complètes, non vides et réelles, au plafond effectif et au même seuil qu'à l'ouverture. Le signalement est retiré si le crédit réapparaît, et chaque constat est inscrit au journal d'audit.
+- **Bail libéré** dans tous les chemins du constat.
+- **Doublons et fractionnement des gestes** :
+  - l'identifiant client est obligatoire ;
+  - le dédoublonnage se fait aussi sur le nom normalisé ;
+  - le palier porte sur le cumul des gestes accordés au client sur 12 mois.
+- **Valeur NaN ou infinie lue d'un connecteur** : chaque ligne est validée avant d'être notée, et une ligne invalide est écartée sans interrompre le passage. Le paramètre de niveau est validé au démarrage.
+- **Réouverture perpétuelle après clôture** : délai de carence de 90 jours ; un départ confirmé n'est jamais rouvert automatiquement.
+- **Donnée absente** : jamais comptée comme zéro. Un solde devenu négatif a son propre libellé.
+- **Cohérence** :
+  - offre retenue choisie parmi les offres éligibles ;
+  - issue « retenu » ou « offre souscrite » seulement pour un client intéressé ;
+  - une ligne sans devise est écartée en ouverture automatique (jamais de XOF supposé).
+- **Lecture tronquée** signalée dans le compte rendu. Le profil `portefeuille_clients` recommande de préfiltrer et de trier côté source.
+
+### Limites connues
+- La sélection automatique ne voit que ce que la requête du connecteur renvoie, au plus son plafond de lignes : la DSI doit préfiltrer côté source (baisse d'activité, inactivité).
+- Un geste décrit uniquement en texte libre, sans montant, n'est pas détecté : seul le montant saisi déclenche la décision.
+
+### Vérifié
+- Lint, 36 tests dédiés aux chaînes, 470 tests de SOVRA Core et 196 d'outillage, console reconstruite.
+- Accessibilité sans violation (WCAG 2.2 AA).
+- Recettes réelles sur ce commit avant publication.
+
 ## 3.37.0 — Ouverture automatique des dossiers, verrouillage en base
 
 Premier chantier annoncé en 3.36 : les dossiers que personne ne doit oublier s'ouvrent seuls. La limite de concurrence qui restait est levée. Documentation : [docs/chaines.md](docs/chaines.md#ouvertures-automatiques).

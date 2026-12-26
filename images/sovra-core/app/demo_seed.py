@@ -322,3 +322,17 @@ async def seed_chaines(ch):
     d = await ch.avancer(d["did"], "cloture", {"issue": "regularise", "commentaire_cloture": "Échéance régularisée."},
                          P["fatou"])
     await _vieillir(ch, d["did"], 4)
+
+    # Fidélisation : un client retenu grâce à un geste validé à quatre yeux
+    d = await ch.creer("fidelisation", {"client": "Clarisse Amani", "client_id": "CL204518", "segment": "particulier",
+                                        "anciennete_mois": 58, "solde_moyen_12m": 2400000, "solde_moyen_3m": 700000,
+                                        "operations_mois_12m": 34, "operations_mois_3m": 6, "nb_produits": 1,
+                                        "jours_depuis_derniere_operation": 52, "reclamations_12m": 2,
+                                        "salaire_domicilie": False}, P["awa"])
+    d = await ch.avancer(d["did"], "contact", {"resultat": "offre_acceptee", "offre_retenue": "Domiciliation du salaire",
+                                               "geste_montant": 15000, "notes_contact": "Frais de tenue de compte "
+                                               "contestés ; accepte de domicilier son salaire."}, P["awa"])
+    d = await _decider(ch, d, "approuvee", "Fatou Ndiaye", "Geste proportionné, cliente fidèle.")
+    d = await ch.avancer(d["did"], "cloture", {"issue": "retenu", "commentaire_cloture": "Salaire domicilié ce mois-ci."},
+                         P["awa"])
+    await _vieillir(ch, d["did"], 8)

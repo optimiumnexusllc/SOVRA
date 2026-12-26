@@ -37,13 +37,14 @@ type Productions = {
   readonly qualification?: { libelle_categorie: string; gravite: string; source: string; echeance_reponse: string; delai_reponse_jours: number; indices?: string[]; signaux?: string[]; suspicion_fraude?: boolean; corrections?: Record<string, { propose: string; retenu: string }> }
   readonly controles?: { niveau_precedent: string; niveau_calcule: string; points: number; periodicite_mois: number; facteurs: readonly Facteur[]; anomalies: readonly string[] }
   readonly priorisation?: { segment: string; priorite: string; points: number; contact_avant: string; facteurs: readonly Facteur[] }
+  readonly diagnostic?: { niveau: string; points: number; contact_avant: string; avertissement: string; facteurs: readonly Facteur[]; offres: readonly { id: string; libelle: string; argument: string }[] }
   readonly note?: Brouillon; readonly reponse?: Brouillon; readonly synthese?: Brouillon; readonly plan?: Brouillon
 }
 type EtatEtape = { readonly id: string; readonly statut: string; readonly reprises?: number; readonly erreur?: string }
 type Fait = { readonly t: string; readonly type: string; readonly par: string; readonly contenu: Readonly<Record<string, string | undefined>> }
 type Origine = { readonly type: string; readonly libelle?: string }
 type Ouvertures = {
-  readonly dernier: { le: string; par: string; kyc: number; recouvrement: number; ignores: number; erreurs: number; inactif?: boolean } | null
+  readonly dernier: { le: string; par: string; kyc: number; recouvrement: number; fidelisation?: number; regularisations?: number; ignores: number; erreurs: number; inactif?: boolean } | null
   readonly parametres: { actif: boolean; intervalle_h: number; kyc_anticipation_jours: number; recouvrement_jours_min: number; max_par_passage: number }
   readonly peut_lancer: boolean
 }
@@ -55,6 +56,7 @@ type Resume = {
 }
 type Dossier = Resume & {
   readonly etape: number; readonly rev: number; readonly cree_par: string; readonly cree_le: string; readonly prochaine_revue?: string
+  readonly regularisation_constatee?: string
   readonly donnees: Valeurs; readonly productions: Productions; readonly etapes: readonly EtatEtape[]; readonly chronologie: readonly Fait[]
 }
 type Signature = { readonly par?: string | null }
@@ -93,7 +95,7 @@ const SOURCE: Record<string, { ton: Ton; libelle: string }> = {
 }
 const FAIT: Record<string, string> = {
   ouverture: 'Ouverture', etape: 'Étape validée', production: 'Production de SOVRA', demande: 'Demande de décision', decision: 'Décision',
-  retour: 'Retour en arrière', fin: 'Fin du dossier', commentaire: 'Commentaire', abandon: 'Abandon', erreur: 'Erreur', reprise: 'Reprise',
+  retour: 'Retour en arrière', regularisation: 'Régularisation constatée', fin: 'Fin du dossier', commentaire: 'Commentaire', abandon: 'Abandon', erreur: 'Erreur', reprise: 'Reprise',
 }
 const LIB: Record<string, string> = {
   cdi: 'CDI', cdd: 'CDD', independant: 'Indépendant', fonctionnaire: 'Fonctionnaire', retraite: 'Retraité', sans: 'Sans emploi',
@@ -107,6 +109,10 @@ const LIB: Record<string, string> = {
   fraude_tiers: "Fraude d'un tiers", tarification: 'Tarification', delai_traitement: 'Délai de traitement', aucune_anomalie: 'Aucune anomalie',
   operation_non_reconnue: 'Opération non reconnue', carte_et_gab: 'Carte et distributeur', mobile_money_et_virements: 'Virements et mobile money',
   frais_et_commissions: 'Frais et commissions', credit: 'Crédit', compte_et_documents: 'Compte et documents', accueil_et_service: 'Accueil et service',
+  interesse: 'Intéressé', offre_acceptee: 'Offre acceptée', pas_interesse: 'Pas intéressé', depart_confirme: 'Départ confirmé',
+  tarifs: 'Tarifs', qualite_service: 'Qualité de service', concurrence: 'Concurrence', demenagement: 'Déménagement', offre_digitale: 'Offre digitale',
+  retenu: 'Client retenu', offre_souscrite: 'Offre souscrite', parti: 'Client parti', sans_suite: 'Sans suite',
+  particulier: 'Particulier', professionnel: 'Professionnel', entreprise: 'Entreprise',
   preventif: 'préventif', amiable_precoce: 'amiable précoce', amiable: 'amiable', precontentieux: 'précontentieux',
 }
 const lib = (v: string): string => LIB[v] || v
@@ -198,8 +204,8 @@ function OuverturesAuto({ onDone }: { onDone: () => void }): JSX.Element | null 
   async function lancer(): Promise<void> {
     setBusy(true)
     try {
-      const x: { kyc: number; recouvrement: number; ignores: number; erreurs: number } = await api('/api/chaines/ouvertures', { method: 'POST', json: {} })
-      toast('ok', `${x.kyc} revue(s) KYC et ${x.recouvrement} dossier(s) de recouvrement ouverts · ${x.ignores} déjà suivi(s)${x.erreurs ? ` · ${x.erreurs} erreur(s)` : ''}`)
+      const x: { kyc: number; recouvrement: number; fidelisation: number; ignores: number; erreurs: number } = await api('/api/chaines/ouvertures', { method: 'POST', json: {} })
+      toast('ok', `${x.kyc} revue(s) KYC, ${x.recouvrement} recouvrement(s), ${x.fidelisation} fidélisation(s) ouverts · ${x.ignores} déjà suivi(s)${x.erreurs ? ` · ${x.erreurs} erreur(s)` : ''}`)
       reload()
       onDone()
     } catch (e) { toast('err', message(e)) } finally { setBusy(false) }
@@ -210,10 +216,10 @@ function OuverturesAuto({ onDone }: { onDone: () => void }): JSX.Element | null 
       <div className="min-w-[260px] flex-1">
         <div className="font-semibold">Ouvertures automatiques</div>
         <div className="text-xs text-muted">
-          {p.actif ? `Toutes les ${p.intervalle_h} h : revues KYC à échéance (${p.kyc_anticipation_jours} j à l'avance) et crédits en retard d'au moins ${p.recouvrement_jours_min} j lus en lecture seule dans le système de la banque. Jamais deux dossiers pour le même client ou crédit ; ${p.max_par_passage} au plus par passage.` : 'Désactivées par la banque (chaines.ouverture_auto.actif).'}
+          {p.actif ? `Toutes les ${p.intervalle_h} h : revues KYC à échéance (${p.kyc_anticipation_jours} j à l'avance), crédits en retard d'au moins ${p.recouvrement_jours_min} j et clients qui décrochent, lus en lecture seule dans le système de la banque. Jamais deux dossiers pour le même client ou crédit ; ${p.max_par_passage} au plus par passage.` : 'Désactivées par la banque (chaines.ouverture_auto.actif).'}
         </div>
       </div>
-      <div className="text-sm">{r ? <>Dernier passage {ago(r.le)} : <b>{r.kyc}</b> revue(s) KYC, <b>{r.recouvrement}</b> recouvrement(s), {r.ignores} déjà suivi(s){r.erreurs ? <span className="text-bad"> · {r.erreurs} erreur(s)</span> : ''}</> : <span className="text-muted">Aucun passage pour l'instant</span>}</div>
+      <div className="text-sm">{r ? <>Dernier passage {ago(r.le)} : <b>{r.kyc}</b> revue(s) KYC, <b>{r.recouvrement}</b> recouvrement(s), <b>{r.fidelisation ?? 0}</b> fidélisation(s), {r.regularisations ?? 0} régularisation(s) signalée(s), {r.ignores} déjà suivi(s){r.erreurs ? <span className="text-bad"> · {r.erreurs} erreur(s)</span> : ''}</> : <span className="text-muted">Aucun passage pour l'instant</span>}</div>
       {data.peut_lancer && p.actif && <button className="btn-ghost" disabled={busy} onClick={() => void lancer()}>{busy ? <Spinner /> : <RotateCcw size={14} aria-hidden />} Lancer maintenant</button>}
     </Card>
   )
@@ -535,10 +541,19 @@ function ProductionsVue({ d }: { d: Dossier }): JSX.Element {
       <div className="text-sm">Segment <b>{lib(p.priorisation.segment)}</b> · priorité <b>{PRIO[p.priorisation.priorite].libelle}</b> ({p.priorisation.points} points) · contact avant le {p.priorisation.contact_avant}</div>
       <Facteurs f={p.priorisation.facteurs} />
     </Bloc>}
+    {p.diagnostic && <Bloc titre="Risque de départ et offres éligibles" source="regles">
+      <div className="text-sm">Risque <b>{lib(p.diagnostic.niveau)}</b> ({p.diagnostic.points} points) · contact avant le {p.diagnostic.contact_avant}</div>
+      <Facteurs f={p.diagnostic.facteurs} />
+      <div className="mt-2 text-xs font-medium">Offres éligibles du catalogue de la banque</div>
+      {p.diagnostic.offres.length ? <ul className="mt-1 space-y-0.5 text-[13px]">{p.diagnostic.offres.map(o => <li key={o.id}>{o.libelle}{o.argument && <span className="text-muted"> — {o.argument}</span>}</li>)}</ul>
+        : <div className="text-xs text-muted">Aucune offre éligible : priorité à l'écoute du client.</div>}
+      <div className="mt-1 text-[11px] text-muted">{p.diagnostic.avertissement}</div>
+    </Bloc>}
+    {d.regularisation_constatee && d.statut === 'en_cours' && <div className="mt-3 rounded-lg bg-ok/10 px-3 py-2 text-sm">Depuis le {d.regularisation_constatee}, le crédit n'apparaît plus parmi les impayés du système de la banque : vérifiez la régularisation, puis clôturez le dossier.</div>}
     <BlocBrouillon b={p.note} titre="Note de crédit" />
     <BlocBrouillon b={p.reponse} titre="Projet de réponse au client" />
     <BlocBrouillon b={p.synthese} titre="Synthèse de revue KYC" />
-    <BlocBrouillon b={p.plan} titre="Plan d'action et script d'appel" />
+    <BlocBrouillon b={p.plan} titre={p.diagnostic ? 'Plan de contact' : "Plan d'action et script d'appel"} />
     {d.prochaine_revue && <div className="mt-3 text-sm">Prochaine revue KYC : <b>{d.prochaine_revue}</b></div>}
   </>
 }

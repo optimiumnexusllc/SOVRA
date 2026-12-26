@@ -339,7 +339,7 @@ def test_api_cloisonnement_par_filiale_et_par_role():
             r = c.post(f"/api/chaines/dossiers/{did}/etapes/contact", json={"donnees": {"resultat": "promesse"}})
             assert r.status_code == 422 and "Compte rendu" in r.json()["detail"]
             cat = c.get("/api/chaines").json()["chaines"]
-            assert {x["id"] for x in cat} == {"credit", "reclamation", "kyc_revue", "recouvrement"}
+            assert {x["id"] for x in cat} == {"credit", "reclamation", "kyc_revue", "recouvrement", "fidelisation"}
     finally:
         groupe.configurer(None)
         app.dependency_overrides.clear()
@@ -630,4 +630,128 @@ def test_impaye_incoherent_ecarte_sans_recopier_la_valeur():
         reg = _Registre({"p": _Conn([dict(IMPAYES[0], impaye=99999, reference_credit="PRT-SECRET", devise="ZZZ")])})
         r = await ch.ouvertures_automatiques(reg)
         assert r["recouvrement"] == 0 and r["erreurs"] and "SECRET" not in str(r) and "ZZZ" not in str(r)
+    run(go())
+
+
+# ── 3.38 : fidélisation, régularisation constatée ────────────────────────────
+DECROCHE = {"client": "Client F", "client_id": "CL1", "segment": "particulier", "devise": "EUR", "anciennete_mois": 40,
+            "solde_moyen_12m": 9000, "solde_moyen_3m": 2000, "operations_mois_12m": 40, "operations_mois_3m": 5,
+            "nb_produits": 1, "jours_depuis_derniere_operation": 60, "reclamations_12m": 2, "salaire_domicilie": False}
+
+
+class _ConnClients(_Conn):
+    def __init__(self, lignes, filiale=None):
+        super().__init__(lignes, filiale)
+        self.ops = {"signaux": {"capacite": "clients.signaux"}}
+
+
+class _RegistreMixte(_Registre):
+    async def call_meta(self, cid, op, params, user):
+        self.appels.append((cid, op, params, user.get("filiale")))
+        c = self.connectors[cid]
+        return ([li for li in c.lignes if li["jours_retard"] >= params["jours_min"]] if op == "impayes" else c.lignes), {}
+
+
+def test_fidelisation_risque_explique_offres_et_geste_a_quatre_yeux():
+    async def go():
+        st, dec, ch = moteur()
+        d = await ch.creer("fidelisation", DECROCHE, AWA)
+        g = d["productions"]["diagnostic"]
+        assert g["niveau"] == "eleve" and d["priorite"] == "elevee"
+        assert {o["id"] for o in g["offres"]} == {"domiciliation", "pack"}   # épargne : solde minimal non atteint
+        assert "pression" in d["productions"]["plan"]["texte"] and d["etapes"][d["etape"]]["id"] == "contact"
+        with pytest.raises(ChaineError, match="client intéressé"):
+            await ch.avancer(d["did"], "contact", {"resultat": "pas_interesse", "geste_montant": 50,
+                                                   "notes_contact": "Pas intéressé du tout."}, AWA)
+        with pytest.raises(ChaineError, match="motif du départ"):
+            await ch.avancer(d["did"], "contact", {"resultat": "depart_confirme", "notes_contact": "Part ailleurs."}, AWA)
+        d = await ch.avancer(d["did"], "contact", {"resultat": "offre_acceptee", "offre_retenue": "Pack bancaire",
+                                                   "geste_montant": 120, "notes_contact": "Accepte le pack."}, AWA)
+        ap = await dec.ensure(await st.get_approval(d["demande"]))
+        assert ap["kind"] == "geste_fidelisation" and ap["payload"]["montant"] == 120 and "Client F" not in ap["title"]
+        assert not dec.eligibility(ap, AWA_RESP)[0]                      # a mené le contact : ne valide pas son geste
+        d = await decider(st, dec, ch, d, FATOU)
+        d = await ch.avancer(d["did"], "cloture", {"issue": "offre_souscrite", "commentaire_cloture": "Pack souscrit."}, AWA)
+        assert d["statut"] == "termine" and d["issue"] == "offre_souscrite"
+        assert (await ch.indicateurs())["fidelisation"]["taux_retention_pct"] == 100.0
+        # sans geste : pas de décision, et une issue « retenu » est libre
+        d = await ch.creer("fidelisation", dict(DECROCHE, client_id="CL2", client="Client G"), AWA)
+        d = await ch.avancer(d["did"], "contact", {"resultat": "interesse", "notes_contact": "Rassuré après échange."}, AWA)
+        assert d["etapes"][d["etape"]]["id"] == "cloture" and d["etapes"][4]["statut"] == "sautee"
+    run(go())
+
+
+def test_fidelisation_ouverte_automatiquement_pour_les_clients_qui_decrochent_seulement():
+    async def go():
+        st, dec, ch = moteur()
+        stable = dict(DECROCHE, client_id="CL9", client="Client stable", solde_moyen_3m=9500, operations_mois_3m=42,
+                      jours_depuis_derniere_operation=1, reclamations_12m=0, nb_produits=4, salaire_domicilie=True)
+        reg = _RegistreMixte({"clients": _ConnClients([DECROCHE, stable])})
+        r = await ch.ouvertures_automatiques(reg)
+        assert r["fidelisation"] == 1
+        d = (await ch.lister(None, "fidelisation"))[0]
+        assert d["donnees"]["client_id"] == "CL1" and d["origine"]["type"] == "signaux_depart"
+        assert (await ch.ouvertures_automatiques(reg))["fidelisation"] == 0           # déjà suivi
+        with pytest.raises(ChaineError, match="déjà suivi"):
+            await ch.creer("fidelisation", DECROCHE, AWA)
+    run(go())
+
+
+def test_regularisation_constatee_signalee_jamais_cloturee_seule():
+    async def go():
+        st, dec, ch = moteur()
+        conn = _Conn([dict(IMPAYES[0])])
+        reg = _RegistreMixte({"portefeuille": conn})
+        assert (await ch.ouvertures_automatiques(reg))["recouvrement"] == 1
+        conn.lignes = [dict(IMPAYES[0], reference_credit="PRT-AUTRE")]   # PRT-A n'est plus en retard
+        assert (await ch.ouvertures_automatiques(reg))["regularisations"] == 0   # une lecture ne suffit pas
+        r = await ch.ouvertures_automatiques(reg)
+        assert r["regularisations"] == 1
+        d = (await ch.lister(None, "recouvrement"))[0]
+        assert d["statut"] == "en_cours" and d["regularisation_constatee"]
+        assert d["chronologie"][-1]["type"] == "regularisation"
+        assert (await ch.ouvertures_automatiques(reg))["regularisations"] == 0      # signalé une seule fois
+        conn.lignes = [dict(IMPAYES[0])]                                         # de nouveau en retard
+        await ch.ouvertures_automatiques(reg)
+        d = next(x for x in await ch.lister(None, "recouvrement") if x["donnees"]["reference_credit"] == "PRT-A")
+        assert "regularisation_constatee" not in d and d["bail"] is None
+        conn.lignes = []                                       # lecture vide (table en chargement, 404) : aucun constat
+        for _ in range(3):
+            assert (await ch.ouvertures_automatiques(reg))["regularisations"] == 0
+    run(go())
+
+
+def test_relecture_338_nan_carence_cle_par_nom_cumul_des_gestes_et_issue_coherente():
+    async def go():
+        st, dec, ch = moteur()
+        nan = dict(DECROCHE, client_id="CLNAN", client="Client NaN", jours_depuis_derniere_operation=float("nan"))
+        sans_devise = dict(DECROCHE, client_id="CLDEV", client="Client sans devise", devise=None)
+        reg = _RegistreMixte({"clients": _ConnClients([nan, sans_devise, DECROCHE])})
+        r = await ch.ouvertures_automatiques(reg)
+        assert r["fidelisation"] == 1 and len(r["erreurs"]) == 2          # le passage va au bout
+        d = (await ch.lister(None, "fidelisation"))[0]
+        # ouverture manuelle du même client sous un autre identifiant : déjà suivi (clé sur le nom)
+        with pytest.raises(ChaineError, match="déjà suivi"):
+            await ch.creer("fidelisation", dict(DECROCHE, client_id="CL-1-BIS"), AWA)
+        with pytest.raises(ChaineError, match="hors des offres"):
+            await ch.avancer(d["did"], "contact", {"resultat": "interesse", "offre_retenue": "Prêt immobilier offert",
+                                                   "notes_contact": "Intéressée par un autre produit."}, AWA)
+        d = await ch.avancer(d["did"], "contact", {"resultat": "injoignable", "notes_contact": "Trois appels sans réponse."}, AWA)
+        with pytest.raises(ChaineError, match="incohérente"):
+            await ch.avancer(d["did"], "cloture", {"issue": "retenu", "commentaire_cloture": "Retenu, semble-t-il."}, FATOU)
+        d = await ch.avancer(d["did"], "cloture", {"issue": "sans_suite", "commentaire_cloture": "Client injoignable."}, FATOU)
+        assert (await ch.ouvertures_automatiques(reg))["fidelisation"] == 0     # carence de 90 jours
+        # cumul : deux gestes de 4 000 EUR au même client sur 12 mois → le second est évalué à 8 000 (palier direction)
+        st, dec, ch = moteur()
+        for i in range(2):
+            d = await ch.creer("fidelisation", DECROCHE, AWA)
+            d = await ch.avancer(d["did"], "contact", {"resultat": "offre_acceptee", "offre_retenue": "pack",
+                                                       "geste_montant": 4000, "notes_contact": "Accepte le pack."}, AWA)
+            ap = await dec.ensure(await st.get_approval(d["demande"]))
+            if i == 0:
+                assert ap["payload"]["montant"] == 4000 and len(ap["signatures"]) == 1
+                d = await decider(st, dec, ch, d, FATOU)
+                await ch.avancer(d["did"], "cloture", {"issue": "offre_souscrite", "commentaire_cloture": "Pack souscrit."}, AWA)
+            else:
+                assert ap["payload"]["montant"] == 8000 and len(ap["signatures"]) == 2
     run(go())

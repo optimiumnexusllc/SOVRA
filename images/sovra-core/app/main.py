@@ -197,7 +197,7 @@ async def lifespan(app):
             STATE["chaines"].cal = await _cal()
             await STATE["chaines"].on_decision(a)
     decisions.hooks.update(octroi_credit=chaine_hook, derogation_credit=chaine_hook, reponse_reclamation=chaine_hook,
-                           revue_kyc=chaine_hook, restructuration_credit=chaine_hook)
+                           revue_kyc=chaine_hook, restructuration_credit=chaine_hook, geste_fidelisation=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2024,7 +2024,8 @@ async def chaines_ouvertures_rapport(user=Depends(auth.require(*CHAINES_ROLES)))
     if r and r.get("par") not in ("SOVRA", "Démonstration", user.get("name")):
         r = {**r, "par": "une personne habilitée"}     # jamais le nom d'une personne d'une autre filiale
     peut = bool(set(user.get("roles") or []) & set(OUVERTURES_ROLES)) and not (user.get("service") or user.get("passerelle"))
-    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "ignores", "inactif", "plafond")}
+    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "regularisations",
+                                                      "ignores", "inactif", "plafond")}
             | {"erreurs": len((r or {}).get("erreurs") or [])} if r else None,
             "parametres": ch.params["ouverture_auto"], "peut_lancer": peut}
 
@@ -2041,7 +2042,8 @@ async def chaines_ouvertures_lancer(user=Depends(auth.require(*OUVERTURES_ROLES)
     # le passage couvre toute la plateforme : seuls des volumes reviennent (aucune référence d'une autre filiale)
     if r.get("deja_en_cours"):
         raise HTTPException(409, "un passage d'ouverture automatique est déjà en cours")
-    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "ignores", "inactif", "plafond")} | \
+    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "regularisations", "ignores",
+                                  "inactif", "plafond")} | \
         {"erreurs": len(r.get("erreurs") or []), "sources": len(r.get("sources") or [])}
 
 

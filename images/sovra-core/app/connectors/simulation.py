@@ -122,6 +122,24 @@ def generate(entity, params, solution):
         return [{"document_id": f"D{i}", "titre": t, "chemin": f"/ged/{t.lower().replace(' ', '_')}.pdf",
                  "modifie_le": str(today - timedelta(days=i * 11))}
                 for i, t in enumerate(["Procédure crédit", "Politique LCB-FT", "Grille tarifaire"])]
+    if entity == "signal_client":   # clientèle fictive stable sur la journée, dont quelques clients qui décrochent
+        rj = _rnd("signaux", solution, str(today))
+        out = []
+        for i in range(8):
+            m12 = round(rj.uniform(150_000, 9_000_000), -3)
+            decroche = i % 3 == 0
+            out.append({"client_id": f"CL{rj.randint(100000, 999999)}", "client": rj.choice(NOMS),
+                        "segment": rj.choice(["particulier", "professionnel", "particulier"]),
+                        "agence": rj.choice(["Plateau", "Cocody", "Yopougon", "Treichville"]),
+                        "anciennete_mois": rj.randint(4, 180), "solde_moyen_12m": m12,
+                        "solde_moyen_3m": round(m12 * (rj.uniform(0.2, 0.6) if decroche else rj.uniform(0.85, 1.2)), -3),
+                        "operations_mois_12m": rj.randint(12, 60),
+                        "operations_mois_3m": rj.randint(2, 10) if decroche else rj.randint(12, 60),
+                        "nb_produits": rj.randint(1, 2) if decroche else rj.randint(2, 5),
+                        "jours_depuis_derniere_operation": rj.randint(30, 80) if decroche else rj.randint(0, 6),
+                        "reclamations_12m": rj.randint(1, 3) if decroche else 0, "salaire_domicilie": not decroche,
+                        "devise": "XOF", "date_arrete": str(today)})
+        return out[:int(params.get("limite", 500))]
     if entity == "impaye_credit":   # portefeuille fictif stable sur la journée : mêmes crédits d'un appel à l'autre
         rj = _rnd("impayes", solution, str(today))
         out = []
