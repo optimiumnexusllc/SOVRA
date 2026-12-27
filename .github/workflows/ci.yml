@@ -44,7 +44,7 @@ jobs:
           python -m venv /tmp/mlflow && /tmp/mlflow/bin/pip install -q "mlflow>=2.20,<3" "sqlalchemy<2.1" scikit-learn
       - name: Tests
         # PostgreSQL exigé : les tests du stockage de production échouent au lieu d'être sautés en silence
-        run: SOVRA_EXIGER_PG=1 SOVRA_TEST_MLFLOW_PY=/tmp/mlflow/bin/python PYTEST_ADDOPTS=-rs make test-core
+        run: SOVRA_EXIGER_PG=1 SOVRA_TEST_MLFLOW_PY=/tmp/mlflow/bin/python PYTEST_ADDOPTS="-rs -v" make test-core
 
   reseau-noyau:
     name: Fédération sur un réseau du noyau (espaces réseau, routeur, pare-feu)
