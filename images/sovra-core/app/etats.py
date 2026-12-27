@@ -413,7 +413,6 @@ class Etats:
                                                  0, 3600, 60)
         self.normes = normes or (lambda filiale=None: {})   # normes prudentielles des packs installés
         self._dernier = {}
-        self._verrou = asyncio.Lock()
 
     def etat(self, code):
         return next((e for e in self.etats if e["code"] == code), None)

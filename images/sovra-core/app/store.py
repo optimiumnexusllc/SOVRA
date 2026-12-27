@@ -1,6 +1,7 @@
 """SOVRA Core — persistance (PostgreSQL en production, mémoire en démonstration)."""
 import base64
 import asyncio
+import threading
 import json
 import math
 import re
@@ -341,7 +342,10 @@ class MemStore:
         self.objects = {}
         self.cases, self.case_events = {}, []
         self.approval_events = []
-        self.audit, self.seals, self._audit_lock = [], [], asyncio.Lock()
+        # verrou de FIL (pas asyncio) : la section critique ne cède jamais la main, et deux boucles d'évènements
+        # (console de test et tâche de fond, ou deux fils) peuvent écrire ; un verrou asyncio partagé entre deux boucles
+        # peut ne jamais réveiller l'attente (blocage)
+        self.audit, self.seals, self._audit_lock = [], [], threading.Lock()
 
     async def prendre_role_traitement(self):
         return True  # un seul processus (démonstration, tests)
@@ -596,7 +600,7 @@ class MemStore:
     # Journal d'audit chaîné (ajout seul)
     async def append_audit(self, build, filiale=None):
         """build(seq, hash_precedent[, fil_seq, hash_precedent_filiale]) → entrée complète. Une écriture à la fois."""
-        async with self._audit_lock:
+        with self._audit_lock:
             last = self.audit[-1] if self.audit else None
             if filiale:
                 lf = next((e for e in reversed(self.audit) if e.get("filiale") == filiale and e.get("fil_seq")), None)

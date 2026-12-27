@@ -2,6 +2,20 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.41.1 — Blocage des tests en CI corrigé (journal d'audit en mémoire)
+
+La 3.41.0 n'a pas été publiée : en CI, les tests de SOVRA Core se sont arrêtés au bout de 60 minutes, sans message. Ils passaient en local.
+
+Reproduit sous Python 3.12 avec la pile imprimée, le blocage venait d'un défaut ancien du stockage en mémoire utilisé par les tests et la démonstration. Son journal d'audit protégeait ses écritures par un verrou asyncio partagé entre deux boucles d'évènements : celle du client de test et celle d'une tâche de fond. Quand deux écritures se croisaient, l'attente n'était jamais réveillée. Les traitements plus longs de la 3.41.0 rendaient ce croisement plus probable. Le stockage PostgreSQL de production n'est pas concerné : il utilise un verrou transactionnel de la base.
+
+### Corrigé
+- **Journal d'audit en mémoire.** Il est protégé par un verrou de fil. Sa section critique ne cède jamais la main : deux boucles ou deux fils peuvent écrire sans se bloquer.
+- **CI.** Un test bloqué imprime la pile de tous les fils après 10 minutes, et le nom de chaque test est affiché.
+
+### Vérifié
+- Suite complète de SOVRA Core sous Python 3.12 dans les conditions de la CI (PostgreSQL réel exigé) : 516 tests passés, plus de blocage. Avant le correctif, elle se bloquait sur la vérification indépendante de l'export d'audit.
+- Lint, tests d'outillage, recettes réelles sur ce commit avant publication.
+
 ## 3.41.0 — Contrôles de cohérence des états réglementaires avant dépôt
 
 Ce chantier de la feuille de route contrôle chaque état réglementaire avant qu'il parte chez le régulateur. La revue va jusqu'au dépôt, approuvé à quatre yeux, et SOVRA vérifie que la version déposée est bien celle qui a été revue. Documentation : [docs/etats-reglementaires.md](docs/etats-reglementaires.md).
