@@ -336,3 +336,16 @@ async def seed_chaines(ch):
     d = await ch.avancer(d["did"], "cloture", {"issue": "retenu", "commentaire_cloture": "Salaire domicilié ce mois-ci."},
                          P["awa"])
     await _vieillir(ch, d["did"], 8)
+
+
+async def seed_etats(ch):
+    """Démonstration : la revue de l'état FPR (sans écart) est menée jusqu'à la décision de dépôt ; celle de SIT reste
+    à la justification (écart bloquant : la caisse de l'état diffère de la balance)."""
+    P = _PERS
+    for d in await ch.store.list_objects_filtre("chaine_dossier", ["en_cours"], {"chaine": "revue_etat"}):
+        if (d.get("donnees") or {}).get("code_etat") != "FPR" or d["etapes"][d["etape"]]["id"] != "justification":
+            continue
+        d = await ch.avancer(d["did"], "justification", {}, P["fatou"])
+        note = (d["productions"]["note_revue"]["texte"] + "\n\nRelu par la conformité : contrôles satisfaits, ratios "
+                "au-dessus des normes du pack ; version prête au dépôt.")
+        await ch.avancer(d["did"], "relecture", {"note_validee": note[:8000]}, P["ibrahim"])

@@ -34,6 +34,8 @@ ENTITIES = {
     "document": ["document_id", "titre", "chemin", "modifie_le", "taille", "url"],
     "reclamation": ["reclamation_id", "client_id", "date", "categorie", "statut", "canal", "description"],
     "etat_reglementaire": ["etat", "periode", "fichier", "date", "statut", "taille"],
+    "cellule_etat": ["etat", "periode", "poste", "libelle", "valeur", "devise"],
+    "solde_compte": ["compte", "libelle", "periode", "solde_debiteur", "solde_crediteur", "devise"],
     "signal_client": ["client_id", "client", "segment", "agence", "anciennete_mois", "solde_moyen_3m", "solde_moyen_12m",
                       "operations_mois_3m", "operations_mois_12m", "nb_produits", "jours_depuis_derniere_operation",
                       "reclamations_12m", "salaire_domicilie", "devise", "date_arrete"],
@@ -48,7 +50,7 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
            "encours", "impaye", "jours_retard", "nb_echeances_impayees", "anciennete_mois", "solde_moyen_3m",
            "solde_moyen_12m", "operations_mois_3m", "operations_mois_12m", "nb_produits",
            "jours_depuis_derniere_operation", "reclamations_12m", "retraits", "depots", "solde_fin_journee",
-           "capacite_max", "seuil_min", "debit", "credit"}
+           "capacite_max", "seuil_min", "debit", "credit", "valeur", "solde_debiteur", "solde_crediteur"}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -81,6 +83,8 @@ CAPABILITIES = {
     "reclamations.lister": ("reclamation", "Réclamations d'un client (client_id, statut)"),
     "documents.lister": ("document", "Documents d'une GED ou d'un partage (motif)"),
     "reporting.etats": ("etat_reglementaire", "États réglementaires produits (etat, periode)"),
+    "reporting.cellules": ("cellule_etat", "Valeurs des postes d'un état réglementaire produit (etat, periode)"),
+    "comptabilite.balance": ("solde_compte", "Balance comptable de fin de période : soldes par compte (periode)"),
     "clients.signaux": ("signal_client", "Indicateurs d'activité des clients à la date d'arrêté (limite)"),
     "comptabilite.ecritures": ("ecriture_comptable", "Écritures comptables passées sur la période (jours)"),
     "tresorerie.flux": ("flux_point", "Flux journaliers des agences et GAB : retraits, dépôts, solde de fin de journée (jours)"),

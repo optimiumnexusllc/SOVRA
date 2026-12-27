@@ -2,6 +2,76 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.41.0 — Contrôles de cohérence des états réglementaires avant dépôt
+
+Ce chantier de la feuille de route contrôle chaque état réglementaire avant qu'il parte chez le régulateur. La revue va jusqu'au dépôt, approuvé à quatre yeux, et SOVRA vérifie que la version déposée est bien celle qui a été revue. Documentation : [docs/etats-reglementaires.md](docs/etats-reglementaires.md).
+
+### Ce qui est livré
+- **Moteur de contrôles déclaratif.** La banque décrit ses états et leurs contrôles (`etats_reglementaires`). SOVRA ne suppose aucun canevas officiel. Les contrôles disponibles :
+  - totaux ;
+  - égalités dans un même état ou entre deux états ;
+  - rapprochement avec la balance comptable par racines de comptes ;
+  - postes jamais négatifs ;
+  - variations depuis la période précédente ;
+  - ratios recalculés à partir des postes, comparés au ratio déclaré et à la norme prudentielle du pack installé ;
+  - postes obligatoires.
+
+  Chaque écart cite le contrôle, les postes, les valeurs et la raison. Un ratio hors norme n'est jamais bloquant : l'état se dépose tel quel, et le non-respect est expliqué à la direction.
+- **Huitième chaîne, « Revue d'un état ».** Elle enchaîne les étapes suivantes :
+  1. contrôles de cohérence ;
+  2. justification des écarts par le service ;
+  3. nouvelle lecture de l'état : un écart bloquant non corrigé dans l'outil de reporting empêche d'avancer ;
+  4. note de revue rédigée par l'IA, relue par la conformité ;
+  5. dépôt approuvé à quatre yeux (`depot_etat`), par une personne hors de la revue puis la direction ;
+  6. attestation du dépôt avec l'accusé de réception ;
+  7. concordance par empreinte.
+- **Ouverture automatique** de la revue dès que l'état est produit pour la dernière période close. Il n'y a jamais deux revues pour un même état, une même période et une même filiale.
+- **Lien avec le calendrier des obligations.** L'obligation est attestée automatiquement quand tous ses états sont déposés. Tant que ce n'est pas le cas, son attestation manuelle est refusée.
+- **Nouvelles capacités** `reporting.cellules` et `comptabilite.balance`, avec le profil générique `etats_reglementaires`. Les secrets passent par `${env:…}` et aucune table n'est supposée.
+- **Console :**
+  - nouvelle page États réglementaires : statut de chaque état, écarts, ratios avec le repère de la norme, tableau des postes et de leurs variations ;
+  - la revue est affichée dans Opérations ;
+  - en démonstration, le jeu est **illustratif**, avec des codes fictifs.
+
+### Relecture avant publication
+Un relecteur indépendant a confirmé :
+- l'exclusion de tous les intervenants des signatures ;
+- le cloisonnement des lectures par filiale ;
+- l'exactitude des périodes (mois, trimestres, semestres, années, changement d'année) ;
+- l'absence de secret en clair.
+
+Ses constats sont corrigés et testés :
+- **Ratio sous la norme rendu bloquant par configuration.** Le message aurait alors poussé à modifier la déclaration. Un contrôle `ratio` ou `variation` ne peut plus être bloquant, et l'écart hors norme est plafonné à « à justifier ».
+- **Empreinte limitée à l'état revu.** Un état cité pouvait être corrigé après la revue, ce qui permettait de déposer deux états incohérents entre eux. L'empreinte couvre désormais les états cités et les soldes des racines rapprochées.
+- **Écart apparu à la nouvelle lecture.** Il pouvait passer sans justification, parce qu'il avait la même clé qu'une simple information. Tout écart à justifier restant exige désormais un texte.
+- **Erreurs de lecture passées en silence.** C'était le cas d'une période précédente illisible ou d'une lecture tronquée. Une erreur de lecture devient un écart, et une lecture tronquée est bloquante. Le profil trie les postes pour une lecture stable.
+- **Balance illisible.** Elle faisait d'un rapprochement bloquant un écart « à justifier » ; le contrôle garde maintenant sa gravité.
+- **Groupe multi-filiales.** L'obligation est attestée pour les filiales de la zone du pack qui ont une source d'états. Ce n'est plus toute la liste des filiales, ce qui rendait l'attestation impossible.
+- **Date de dépôt.** Elle ne peut plus être antérieure à l'approbation.
+- **Contrôles du jeu au démarrage.** Un jeu qui cite un état d'une autre périodicité, ou qui mélange les périodicités sous une même obligation, est refusé.
+- **Points mineurs :**
+  - libellé « hors norme » pour un ratio plafond ;
+  - norme « à confirmer » signalée comme telle ;
+  - l'attestation du dépôt est faite par une autre personne que la justification ;
+  - le calendrier partagé ne cite ni dossier ni personne d'une autre filiale ;
+  - les contrôles sur un poste absent sont signalés ;
+  - écarts conservés jusqu'à 250 ;
+  - pas d'écart en double ;
+  - message d'erreur dans la console ;
+  - périodes bornées ;
+  - relecture auditée ;
+  - cache borné.
+
+### Limites connues
+- Les contrôles de format de télédéclaration (schéma XML, XBRL) restent ceux de la plateforme du régulateur.
+- Quand la nouvelle lecture refuse une justification ou une attestation, rien n'est enregistré dans le dossier ; seule la piste d'audit garde la tentative.
+- Deux attestations simultanées des derniers états d'une obligation peuvent manquer l'attestation automatique ; l'attestation manuelle reste alors possible.
+
+### Vérifié
+- Lint, tests dédiés (contrôles, jeu, périodes, empreinte, chaîne complète, refus, groupe), 516 tests de SOVRA Core et 196 tests d'outillage, console reconstruite.
+- Accessibilité sans violation (WCAG 2.2 AA, 19 pages × 2 thèmes).
+- Recettes réelles sur ce commit avant publication.
+
 ## 3.40.1 — Recette tout-en-un : ports de la machine de recette libérés
 
 La recette tout-en-un de la 3.40.0 a échoué avant tout contrôle de SOVRA : sur la machine de recette partagée de GitHub, le port 443 était déjà occupé, et Traefik n'a pas pu démarrer (« address already in use »). Les cinq recettes précédentes, sur la même configuration, étaient vertes. Le code de SOVRA est inchangé par rapport à la 3.40.0.

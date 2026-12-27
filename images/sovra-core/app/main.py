@@ -194,6 +194,9 @@ async def lifespan(app):
     STATE["tresorerie"] = STATE["chaines"].tresorerie = Tresorerie(bank.get("tresorerie"))
     from .controle_comptable import ControleComptable
     STATE["controle"] = STATE["chaines"].controle = ControleComptable(bank.get("controle_comptable"))
+    from .etats import Etats
+    STATE["etats"] = STATE["chaines"].etats = Etats(bank.get("etats_reglementaires"), demo=settings.DEMO,
+                                                    normes=_normes_etats)
 
     async def chaine_hook(phase, a):
         # seules les demandes créées par le moteur des chaînes (jamais une proposition de l'IA qui imiterait le payload)
@@ -202,7 +205,8 @@ async def lifespan(app):
             await STATE["chaines"].on_decision(a)
     decisions.hooks.update(octroi_credit=chaine_hook, derogation_credit=chaine_hook, reponse_reclamation=chaine_hook,
                            revue_kyc=chaine_hook, restructuration_credit=chaine_hook, geste_fidelisation=chaine_hook,
-                           commande_fonds=chaine_hook, regularisation_comptable=chaine_hook)
+                           commande_fonds=chaine_hook, regularisation_comptable=chaine_hook,
+                           depot_etat=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -216,6 +220,8 @@ async def lifespan(app):
         await _safe(seed_chaines(STATE["chaines"]), "jeu de démonstration des chaînes")
         await _safe(STATE["chaines"].ouvertures_automatiques(tools.REGISTRY, par="Démonstration"),
                     "ouvertures automatiques (démonstration)")
+        from .demo_seed import seed_etats
+        await _safe(seed_etats(STATE["chaines"]), "revues d'états (démonstration)")
     from . import mcp_client
     if mcp_client.config():  # chaque instance tient sa propre liste d'outils tiers (actualisée toutes les 10 min)
         STATE["mcp_client"] = asyncio.create_task(mcp_client.loop())
@@ -672,6 +678,29 @@ class ObligationRule(BaseModel):
     regle: dict = Field(default_factory=dict)
 
 
+async def _normes_etats(filiale=None):
+    """Normes prudentielles applicables à la filiale : paramètres des packs INSTALLÉS de sa zone (valeurs saisies dans le
+    profil réglementaire prioritaires). Démonstration : pack de la zone du profil, ou UMOA, même non installé."""
+    from . import packs as packs_mod
+    prof = (await S["profil"].get(filiale if groupe.actif() else None)) if S.get("profil") else {}
+    zone = (groupe.zone(filiale) if groupe.actif() and filiale else None) or prof.get("zone")
+    out = {}
+    for pid in packs_mod.available():
+        p = packs_mod.load(pid)
+        if not p.get("parametres_prudentiels") or (zone and pid != zone):
+            continue
+        inst = await S["store"].get_object(packs_mod.KIND, pid) or {}
+        demo = settings.DEMO and inst.get("statut") != "installe" and pid == (zone or "umoa")
+        if inst.get("statut") != "installe" and not demo:
+            continue
+        for k, v in (packs_mod.effective(p, profil=prof).get("parametres_prudentiels") or {}).items():
+            out.setdefault(k, {"valeur": v.get("valeur"), "libelle": v.get("libelle"),
+                               "source": (p.get("nom") or f"pack {pid}") + (" (démonstration)" if demo else "")
+                               + (", norme à confirmer" if v.get("statut") == "a_confirmer" else "")
+                               + (", valeur saisie par la banque" if v.get("saisi_par_banque") else "")})
+    return out
+
+
 @app.get("/api/obligations")
 async def obligations_list(user=Depends(auth.require(*PACK_ROLES))):
     from . import obligations
@@ -681,6 +710,14 @@ async def obligations_list(user=Depends(auth.require(*PACK_ROLES))):
 @app.post("/api/obligations/{oid}/realisation")
 async def obligations_done(oid: str, body: ObligationDone, user=Depends(auth.require(*PACK_ROLES))):
     from . import obligations
+    code = oid.split(":", 1)[-1]
+    if S.get("etats") and any(e.get("obligation") == code for e in S["etats"].etats):
+        # obligation couverte par des états contrôlés : l'attestation passe par leur revue (empreinte déposée)
+        manquants, _ = await (await _chaines()).etats_non_deposes(code, body.periode, pack=oid.split(":", 1)[0])
+        if manquants:
+            raise HTTPException(409, "attestation impossible : l'obligation couvre des états contrôlés par SOVRA dont la "
+                                     f"revue n'est pas terminée pour {body.periode} ({', '.join(manquants)}) ; le dépôt "
+                                     "s'atteste dans le dossier de revue (menu Opérations)")
     try:
         await obligations.mark_done(S["store"], oid, body.periode, body.commentaire, user, await _cal())
     except ValueError as e:
@@ -2029,7 +2066,7 @@ async def chaines_ouvertures_rapport(user=Depends(auth.require(*CHAINES_ROLES)))
     if r and r.get("par") not in ("SOVRA", "Démonstration", user.get("name")):
         r = {**r, "par": "une personne habilitée"}     # jamais le nom d'une personne d'une autre filiale
     peut = bool(set(user.get("roles") or []) & set(OUVERTURES_ROLES)) and not (user.get("service") or user.get("passerelle"))
-    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles",
+    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles", "etats",
                                                       "regularisations",
                                                       "ignores", "inactif", "plafond")}
             | {"erreurs": len((r or {}).get("erreurs") or [])} if r else None,
@@ -2048,7 +2085,7 @@ async def chaines_ouvertures_lancer(user=Depends(auth.require(*OUVERTURES_ROLES)
     # le passage couvre toute la plateforme : seuls des volumes reviennent (aucune référence d'une autre filiale)
     if r.get("deja_en_cours"):
         raise HTTPException(409, "un passage d'ouverture automatique est déjà en cours")
-    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles",
+    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles", "etats",
                                   "regularisations",
                                   "ignores",
                                   "inactif", "plafond")} | \
@@ -2125,6 +2162,87 @@ async def _controle(user, force=False):
         "erreurs": len(r.get("erreurs") or []),
         "ouverture_auto": ch.params["ouverture_auto"].get("controle_gravite_min"),
         "peut_ouvrir": "conformite" in set(user.get("roles") or [])}
+
+
+ETATS_ROLES = ("responsable", "conformite", "direction")
+_ETATS_CACHE_S = 600
+_ETATS_VERROU = asyncio.Lock()     # une lecture de l'outil de reporting à la fois
+_ETATS_CACHE = {}
+
+
+async def _etat_resultat(user, code, periode=None, force=False):
+    import time as _t
+    E = S["etats"]
+    e = E.etat(code)
+    if not e:
+        raise HTTPException(404, "état absent du jeu de contrôles")
+    from .etats import derniere_periode, periode_valide
+    periode = periode or derniere_periode(e["periodicite"])
+    if not periode_valide(periode, e["periodicite"]):
+        raise HTTPException(400, f"période invalide pour un état {e['periodicite']}")
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    cle = (f or "*", code, periode)
+    async with _ETATS_VERROU:
+        r = _ETATS_CACHE.get(cle)
+        if (force and not E.trop_tot(f"{f or '*'}:{code}")) or not r or _t.time() - r["_t"] > _ETATS_CACHE_S:
+            r = await E.controler(tools.REGISTRY, f, code, periode)
+            r["_t"] = _t.time()
+            if len(_ETATS_CACHE) > 500:      # périodes consultées au fil de l'eau : le cache ne grossit pas sans fin
+                _ETATS_CACHE.clear()
+            _ETATS_CACHE[cle] = r
+    return {k: v for k, v in r.items() if k != "_t"}
+
+
+async def _dossiers_etats(user):
+    rang, out = {"en_cours": 0, "attente_validation": 0, "termine": 1, "abandonne": 2}, {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "revue_etat"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            k = (x.get("code_etat"), x.get("periode"))
+            if k not in out or rang.get(d["statut"], 3) < rang.get(out[k]["statut"], 3):
+                out[k] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue"),
+                          "etape": d["etapes"][d["etape"]]["id"] if d.get("etapes") else None}
+    return out
+
+
+@app.get("/api/etats")
+async def etats_tableau(user=Depends(auth.require(*ETATS_ROLES))):
+    ch = await _chaines()
+    dossiers = await _dossiers_etats(user)
+    lignes = []
+    for e in S["etats"].etats:
+        try:
+            r = await _etat_resultat(user, e["code"])
+        except Exception as ex:      # un état illisible n'empêche pas d'afficher les autres
+            logging.getLogger("sovra").warning("état %s : contrôle impossible : %s", e["code"], ex)
+            r = {"code": e["code"], "libelle": e["libelle"], "periodicite": e["periodicite"], "statut": "indisponible",
+                 "periode": None, "ecarts": [], "ratios": [], "postes": [], "motif": "contrôle impossible"}
+        lignes.append({k: r.get(k) for k in ("code", "libelle", "periodicite", "periode", "statut", "obligation", "le",
+                                             "motif", "empreinte")}
+                      | {"ecarts": {g: sum(1 for x in r.get("ecarts") or [] if x["gravite"] == g)
+                                    for g in ("bloquant", "a_justifier", "information")},
+                         "ratios": r.get("ratios") or [], "dossier": dossiers.get((e["code"], r.get("periode")))})
+    await audit.record("etats.consultation", user.get("name"), None, etats=len(lignes))
+    roles = set(user.get("roles") or [])
+    return {"etats": lignes, "illustratif": S["etats"].illustratif, "configure": bool(S["etats"].etats),
+            "peut_ouvrir": bool(roles & {"responsable", "conformite"}),
+            "ouverture_auto": bool(ch.params["ouverture_auto"].get("etats_actif"))}
+
+
+@app.get("/api/etats/{code}")
+async def etats_detail(code: str, periode: str | None = None, user=Depends(auth.require(*ETATS_ROLES))):
+    r = await _etat_resultat(user, code, periode)
+    await audit.record("etats.consultation", user.get("name"), None, etat=code, periode=r["periode"])
+    return r | {"dossier": (await _dossiers_etats(user)).get((code, r["periode"]))}
+
+
+@app.post("/api/etats/{code}/executer")
+async def etats_executer(code: str, periode: str | None = None, user=Depends(auth.require(*ETATS_ROLES))):
+    if user.get("service") or user.get("passerelle"):
+        raise HTTPException(403, "un compte technique ne lance pas les contrôles")
+    r = await _etat_resultat(user, code, periode, force=True)
+    await audit.record("etats.relecture", user.get("name"), None, etat=code, periode=r["periode"], statut=r["statut"])
+    return r
 
 
 @app.get("/api/controle")

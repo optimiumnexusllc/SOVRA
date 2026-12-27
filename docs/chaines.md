@@ -1,6 +1,6 @@
 # Chaînes de traitement (« Opérations »)
 
-Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte sept chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
+Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte huit chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
 
 | Chaîne | Ce qu'elle couvre | Décision à quatre yeux |
 |---|---|---|
@@ -10,6 +10,7 @@ Les chaînes de traitement industrialisent les processus de production de la ban
 | **Fidélisation** | Signalement, risque de départ expliqué et offres éligibles du catalogue de la banque, plan de contact rédigé, contact, geste commercial si nécessaire, clôture | `geste_fidelisation`, seulement si un geste est proposé |
 | **Commande de fonds** | Proposition (prévision de trésorerie ou personne), vérification par une autre personne, décision, exécution confirmée — voir [docs/tresorerie.md](tresorerie.md) | `commande_fonds`, selon le montant retenu |
 | **Contrôle comptable** | Anomalie relevée par une règle, justification du service, synthèse rédigée, revue par la conformité, régularisation ou escalade — voir [docs/controle-comptable.md](controle-comptable.md) | `regularisation_comptable`, seulement si une régularisation est décidée |
+| **Revue d'un état** | Contrôles de cohérence de l'état produit, justification des écarts, nouvelle lecture de l'état, note de revue rédigée et relue par la conformité, dépôt approuvé, attestation contrôlée par empreinte — voir [docs/etats-reglementaires.md](etats-reglementaires.md) | `depot_etat` |
 | **Recouvrement** | Signalement, priorisation expliquée, plan d'action et script d'appel rédigés, contact, rééchelonnement si nécessaire, clôture | `restructuration_credit`, seulement si un rééchelonnement est demandé |
 
 ## Principes garantis par le moteur

@@ -188,6 +188,12 @@ def generate(entity, params, solution):
                         "date_arrete": str(today), "agence": rj.choice(["Plateau", "Cocody", "Yopougon", "Treichville"])})
         jmin = int(params.get("jours_min") or 1)
         return [o for o in out if o["jours_retard"] >= jmin][:int(params.get("limite", 200))]
+    if entity == "cellule_etat":   # jeu illustratif : états fictifs cohérents, deux écarts à la dernière période close
+        from ..etats import generer_cellules
+        return generer_cellules(str(params.get("etat") or ""), str(params.get("periode") or ""))
+    if entity == "solde_compte":
+        from ..etats import generer_balance
+        return generer_balance(str(params.get("periode") or ""))
     if entity == "etat_reglementaire":
         return [{"etat": e, "periode": f"{today.year}-{today.month:02d}", "fichier": f"{e}_{today:%Y%m}.xml",
                  "statut": "transmis"} for e in ("ratios_prudentiels", "centrale_risques")]

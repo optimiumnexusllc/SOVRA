@@ -1186,8 +1186,183 @@ CONTROLE_COMPTABLE = {
     ],
 }
 
+
+# ══ Chaîne 8 : revue d'un état réglementaire avant dépôt ═════════════════════
+def _etr_resume(r):
+    """Ce que le dossier garde d'un contrôle : statut, écarts, ratios et EMPREINTE de la version contrôlée."""
+    return {"statut": r["statut"], "empreinte": r.get("empreinte"), "periode": r["periode"],
+            "ecarts": [{k: e.get(k) for k in ("controle", "libelle", "gravite", "explication", "cle")}
+                       for e in r.get("ecarts") or []][:250],
+            "ratios": r.get("ratios") or [], "postes": len(r.get("postes") or []), "sources": r.get("sources") or [],
+            "erreurs": len(r.get("erreurs") or []), "le": r.get("le"), "illustratif": r.get("illustratif", False)}
+
+
+async def _etr_lire(ch, d, moment):
+    if ch.etats is None:
+        raise ChaineError("contrôles des états non configurés (etats_reglementaires)")
+    x = d["donnees"]
+    r = await ch.etats.controler(ch.registre_effectif(), d.get("filiale"), x["code_etat"], x["periode"])
+    if r["statut"] == "indisponible":
+        raise RuntimeError(f"état illisible ({moment}) : {r.get('motif')}")
+    return r
+
+
+async def _etr_controles(ch, d):
+    r = await _etr_lire(ch, d, "contrôles")
+    d["priorite"] = "elevee" if r["statut"] == "bloquant" else "normale"
+    return _etr_resume(r)
+
+
+def _etr_apres_justification(ch, d):
+    x, c = d["donnees"], d["productions"].get("coherence") or {}
+    a_justifier = [e for e in c.get("ecarts") or [] if e["gravite"] == "a_justifier"]
+    if a_justifier and len((x.get("justification_ecarts") or "").strip()) < 30:
+        raise ChaineError(f"justification écrite obligatoire pour {len(a_justifier)} écart(s) à justifier "
+                          "(30 caractères au moins)")
+
+
+async def _etr_verification(ch, d):
+    """L'état est RELU après la justification : un écart bloquant doit avoir été corrigé dans l'outil de reporting ;
+    sinon la justification n'est pas enregistrée (rien n'avance)."""
+    try:
+        r = await _etr_lire(ch, d, "vérification")
+    except RuntimeError as e:
+        raise ChaineError(f"{e} : la justification sera enregistrée quand l'état pourra être relu")
+    bloquants = [e for e in r["ecarts"] if e["gravite"] == "bloquant"]
+    if bloquants:
+        raise ChaineError("écart(s) bloquant(s) toujours présent(s) après relecture de l'état : "
+                          + " ; ".join(e["libelle"] for e in bloquants[:5])
+                          + ". Corriger l'état dans l'outil de reporting, puis enregistrer à nouveau la justification.")
+    a_justifier = [e for e in r["ecarts"] if e["gravite"] == "a_justifier"]
+    if a_justifier and len((d["donnees"].get("justification_ecarts") or "").strip()) < 30:
+        raise ChaineError(f"{len(a_justifier)} écart(s) à justifier après relecture de l'état (« {a_justifier[0]['libelle']} ») : "
+                          "justification écrite obligatoire (30 caractères au moins)")
+    out = _etr_resume(r)
+    out["modifie_depuis_controles"] = out["empreinte"] != (d["productions"].get("coherence") or {}).get("empreinte")
+    return out
+
+
+async def _etr_note(ch, d):
+    x, v = d["donnees"], d["productions"]["verification"]
+    e = ch.etats.etat(x["code_etat"]) if ch.etats else None
+    lib = {"a_justifier": "à justifier", "information": "information", "bloquant": "bloquant"}
+    hors = [r for r in v["ratios"] if r.get("statut") == "hors_norme"]
+    gabarit = "\n".join([
+        f"## Note de revue — {e['libelle'] if e else x['code_etat']} — période {x['periode']}",
+        f"État {x['code_etat']} ; version contrôlée {str(v['empreinte'])[:16]} (empreinte) ; "
+        f"{v['postes']} poste(s) lus.",
+        "",
+        "### Contrôles de cohérence",
+        *([f"- {E['libelle']} ({lib.get(E['gravite'], E['gravite'])}) : {E['explication']}" for E in v["ecarts"]]
+          or ["- Aucun écart : tous les contrôles du jeu sont satisfaits."]),
+        "",
+        "### Ratios",
+        *([f"- {r['libelle']} : {r['valeur'] * 100:.2f} %".replace(".", ",")
+           + (f" (norme {r['norme'] * 100:.2f} %)".replace(".", ",") if r.get("norme") is not None else "")
+           + (" — hors norme : à expliquer à la direction" if r.get("statut") == "hors_norme" else "")
+           for r in v["ratios"] if r.get("valeur") is not None] or ["- Aucun ratio dans ce jeu."]),
+        "",
+        "### Justification du service",
+        x.get("justification_ecarts") or "Aucune justification nécessaire.",
+        *([f"Corrections faites dans l'outil de reporting : {x['corrections']}"] if x.get("corrections") else []),
+        "",
+        "### À décider",
+        "- Dépôt de cette version de l'état (quatre yeux), puis attestation du dépôt avec l'accusé de réception."
+        + (" Le non-respect de norme est porté à la connaissance de la direction." if hors else ""),
+    ])
+    faits = json.dumps({"etat": x["code_etat"], "periode": x["periode"], "ecarts": v["ecarts"], "ratios": v["ratios"],
+                        "justification": x.get("justification_ecarts"), "corrections": x.get("corrections")},
+                       ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note de revue d'un état réglementaire avant son "
+                                        "dépôt, pour la conformité, sans conclure à sa place.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _etr_demande(ch, d):
+    x, v = d["donnees"], d["productions"]["verification"]
+    hors = [r["libelle"] for r in v["ratios"] if r.get("statut") == "hors_norme"]
+    return {"kind": "depot_etat", "risk": "eleve" if hors else "modere",
+            "title": f"Dépôt de l'état {x['code_etat']} — période {x['periode']} — {d['reference']}",
+            "summary": f"Version contrôlée {str(v['empreinte'])[:16]} ; {len(v['ecarts'])} écart(s) restant(s), "
+                       f"justifié(s) par le service" + (f" ; ratio(s) hors norme : {', '.join(hors)}" if hors else "")
+                       + ". Une fois approuvé, le dépôt est fait par une personne sur la plateforme du régulateur, "
+                         "puis attesté dans le dossier." + DETAIL}
+
+
+def _etr_apres_depot(ch, d):
+    x = d["donnees"]
+    if str(x["date_depot"]) > _aujourdhui().isoformat():
+        raise ChaineError("date de dépôt dans le futur")
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if str(x["date_depot"]) < str(dec.get("fin") or "")[:10]:
+        raise ChaineError(f"date de dépôt antérieure à l'approbation du dépôt ({str(dec.get('fin'))[:10]}) : un dépôt "
+                          "fait avant approbation ne s'atteste pas comme conforme")
+    x["issue"] = "depose"
+
+
+async def _etr_concordance(ch, d):
+    """L'état déposé doit être CELUI qui a été revu et approuvé : son empreinte est recalculée sur une nouvelle lecture.
+    Puis l'obligation du calendrier est attestée quand tous les états qu'elle couvre sont déposés pour la période."""
+    x = d["donnees"]
+    try:
+        r = await _etr_lire(ch, d, "concordance")
+    except RuntimeError as e:
+        raise ChaineError(f"{e} : l'attestation du dépôt sera possible quand l'état pourra être relu")
+    attendue = (d["productions"].get("verification") or {}).get("empreinte")
+    if r["empreinte"] != attendue:
+        raise ChaineError("l'état a changé depuis sa revue : la version déposée ne serait pas celle qui a été "
+                          "approuvée. Abandonner ce dossier et ouvrir une nouvelle revue de l'état.")
+    out = {"concordante": True, "empreinte": r["empreinte"], "obligation": None}
+    e = ch.etats.etat(x["code_etat"])
+    if e and e.get("obligation"):
+        out["obligation"] = await ch.attester_obligation(e["obligation"], x["periode"], d)
+    return out
+
+
+REVUE_ETAT = {
+    "id": "revue_etat", "nom": "Revue d'un état", "titre": "Revue d'un état réglementaire avant dépôt",
+    "prefixe": "ETR",
+    "description": "Contrôles de cohérence de l'état produit, justification des écarts par le service, note de revue "
+                   "rédigée et relue par la conformité, dépôt approuvé à quatre yeux, attestation contrôlée par "
+                   "empreinte.",
+    "createurs": ["responsable", "conformite"], "sla_total_jours": 10,
+    "issues": {"depose": "Déposé"},
+    "etapes": [
+        {"id": "ouverture", "titre": "Ouverture", "type": "saisie", "roles": ["responsable", "conformite"],
+         "sla_jours": 1, "champs": [
+             {"id": "code_etat", "libelle": "Code de l'état", "obligatoire": True, "min_car": 1, "max_car": 24},
+             {"id": "periode", "libelle": "Période (2026-11, 2026-T4, 2026-S2 ou 2026)", "obligatoire": True,
+              "min_car": 4, "max_car": 7},
+             {"id": "titre_dossier", "libelle": "Intitulé", "max_car": 200}]},
+        {"id": "coherence", "titre": "Contrôles de cohérence", "type": "auto", "fn": _etr_controles},
+        {"id": "justification", "titre": "Justification des écarts", "type": "saisie", "roles": ["responsable"],
+         "sla_jours": 3, "apres": _etr_apres_justification, "champs": [
+             {"id": "justification_ecarts", "libelle": "Justification des écarts", "max_car": 6000},
+             {"id": "corrections", "libelle": "Corrections faites dans l'outil de reporting", "max_car": 2000}]},
+        {"id": "verification", "titre": "Vérification (nouvelle lecture de l'état)", "type": "auto",
+         "fn": _etr_verification},
+        {"id": "note_revue", "titre": "Note de revue (brouillon IA)", "type": "ia", "fn": _etr_note},
+        {"id": "relecture", "titre": "Revue par la conformité", "type": "saisie", "roles": ["conformite"],
+         "sla_jours": 2, "relit": "note_revue", "autre_que": ["justification"], "champs": [
+             {"id": "note_validee", "libelle": "Note de revue relue", "obligatoire": True, "min_car": 60,
+              "max_car": 8000},
+             {"id": "reserves", "libelle": "Réserves", "max_car": 2000}]},
+        {"id": "decision", "titre": "Dépôt (quatre yeux)", "type": "validation", "sla_jours": 2,
+         "demande": _etr_demande, "si_refus": {"retour": "justification"}},
+        {"id": "depot", "titre": "Attestation du dépôt", "type": "saisie", "roles": ["responsable"], "sla_jours": 2,
+         "apres": _etr_apres_depot, "autre_que": ["justification"], "champs": [
+             {"id": "reference_accuse", "libelle": "Référence de l'accusé de réception", "obligatoire": True,
+              "min_car": 3, "max_car": 80},
+             {"id": "date_depot", "libelle": "Date du dépôt", "type": "date", "obligatoire": True},
+             {"id": "canal", "libelle": "Canal de dépôt", "max_car": 120},
+             {"id": "commentaire_depot", "libelle": "Commentaire", "max_car": 1000}]},
+        {"id": "concordance", "titre": "Concordance de la version déposée", "type": "auto", "fn": _etr_concordance,
+         "termine": "depose"},
+    ],
+}
+
 DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT,
-                                    CONTROLE_COMPTABLE)}
+                                    CONTROLE_COMPTABLE, REVUE_ETAT)}
 
 # Paramètres de la banque : VALEURS D'EXEMPLE, à fixer selon sa politique et la réglementation applicable
 PARAMETRES = {
@@ -1214,7 +1389,7 @@ PARAMETRES = {
     # ouverture automatique : revues KYC arrivées à échéance, crédits en retard lus dans le système de la banque
     "ouverture_auto": {"actif": True, "intervalle_h": 6, "kyc_anticipation_jours": 30, "recouvrement_jours_min": 1,
                        "max_par_passage": 50, "fidelisation_niveau_min": "eleve", "fidelisation_carence_jours": 90,
-                       "controle_gravite_min": "elevee"},
+                       "controle_gravite_min": "elevee", "etats_actif": True},
 }
 SYSTEME_NOM, SYSTEME_ID = "SOVRA (ouverture automatique)", "systeme:chaines"
 
@@ -1252,6 +1427,8 @@ class Chaines:
         self.store, self.llm, self.demo, self.decisions = store, llm, demo, decisions
         self.tresorerie = None   # prévision de trésorerie (app/tresorerie.py), branchée par main
         self.controle = None     # contrôle permanent des écritures (app/controle_comptable.py), branché par main
+        self.etats = None        # contrôles de cohérence des états réglementaires (app/etats.py), branchés par main
+        self.registre = None     # registre des connecteurs (lecture des états) ; par défaut celui des outils
         self.params = copy.deepcopy(PARAMETRES)
         for cid, over in ((cfg or {}).items() if isinstance(cfg, dict) else []):
             if cid in self.params and isinstance(over, dict):
@@ -1268,6 +1445,66 @@ class Chaines:
         err = verifier_definitions()
         if err:
             raise ValueError("définitions de chaînes invalides : " + " ; ".join(err))
+
+    def registre_effectif(self):
+        if self.registre is not None:
+            return self.registre
+        from . import tools
+        return tools.REGISTRY
+
+    async def etats_non_deposes(self, code_obligation, periode, courant=None, pack=None):
+        """États couverts par l'obligation dont la revue n'est pas terminée pour la période ; l'obligation du calendrier
+        est commune à l'établissement : dans un groupe, CHAQUE filiale du périmètre doit avoir déposé chaque état."""
+        from . import groupe
+        lies = [e["code"] for e in self.etats.etats if e.get("obligation") == code_obligation] if self.etats else []
+        filiales = [None]
+        if groupe.actif():   # filiales de la zone du pack, dotées d'une source d'états : celles qui doivent déposer
+            reg = self.registre_effectif()
+            avec_source = {self._filiale_effective(reg.filiale_de(c) if hasattr(reg, "filiale_de") else None)
+                           for _, c, _ in self._sources(reg, "reporting.cellules")}
+            filiales = [f for f in groupe.perimetre({"service": True})
+                        if (not pack or groupe.zone(f) == pack) and self._filiale_effective(f) in avec_source]
+        faits = {}
+        if courant is not None:
+            faits[(self._filiale_effective(courant.get("filiale")), courant["donnees"]["code_etat"])] = courant["reference"]
+        for o in await self.store.list_objects_filtre(KIND, ["termine"], {"chaine": "revue_etat"}):
+            x = o.get("donnees") or {}
+            if o.get("did") and not o.get("illisible") and x.get("periode") == periode:
+                faits.setdefault((self._filiale_effective(o.get("filiale")), x.get("code_etat")), o.get("reference"))
+        manquants = [f"{c}{f' ({f})' if f else ''}" for f in filiales for c in lies
+                     if (self._filiale_effective(f), c) not in faits]
+        return manquants, {f"{c}{f' ({f})' if f else ''}": faits[(self._filiale_effective(f), c)]
+                           for f in filiales for c in lies if (self._filiale_effective(f), c) in faits}
+
+    async def attester_obligation(self, code_obligation, periode, d):
+        """Attestation de l'obligation du calendrier quand TOUS les états qu'elle couvre sont déposés (revue terminée,
+        empreinte concordante) pour la période. Faite au nom de la personne qui a attesté le dépôt."""
+        from . import obligations
+        from . import groupe
+        zone = groupe.zone(self._filiale_effective(d.get("filiale"))) if groupe.actif() else None
+        cibles = [o for o in await self.store.list_objects(obligations.KIND, 500)
+                  if o.get("code") == code_obligation and o.get("actif", True) and (not zone or o.get("pack") == zone)]
+        if not cibles:
+            return {"statut": "absente", "note": "obligation absente du calendrier (pack non installé)"}
+        res, attente = [], []
+        for o in cibles:
+            manquants, faits = await self.etats_non_deposes(code_obligation, periode, d, o.get("pack"))
+            if manquants:
+                attente += manquants
+                continue
+            # texte sans référence ni nom d'une autre filiale : le calendrier est visible de tout le périmètre
+            texte = (f"Dépôt attesté dans SOVRA ({len(faits)} état(s) revu(s), version déposée contrôlée par empreinte)"
+                     f" ; dernier accusé de réception {d['donnees'].get('reference_accuse')} du "
+                     f"{d['donnees'].get('date_depot')}")
+            try:
+                await obligations.mark_done(self.store, o["id"], periode, texte,
+                                            {"name": "SOVRA, au vu des dépôts attestés"}, self.cal)
+                res.append(o["id"])
+            except ValueError as e:
+                return {"statut": "a_attester", "note": f"{e} : attestation à faire par une personne"}
+        if attente and not res:
+            return {"statut": "en_attente", "manquants": sorted(set(attente))}
+        return {"statut": "attestee", "obligations": res}
 
     def cfg(self, chaine, cle=None):
         p = self.params[chaine]
@@ -1419,7 +1656,7 @@ class Chaines:
         (lancement manuel) ; sinon toute la plateforme (instance de traitement). Plafonné ; compte rendu en volumes."""
         cfg = self.params["ouverture_auto"]
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
-                   "controles": 0,
+                   "controles": 0, "etats": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -1533,12 +1770,13 @@ class Chaines:
                     rapport["erreurs"].append(f"ligne d'impayé écartée ({type(e).__name__}) : {self._sans_valeur(e)}")
         await self._constater_regularisations(presents_par_source, rapport, dans)
         reste = await self._ouvrir_controles(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_etats(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
         if rapport["erreurs"]:
             log.warning("ouvertures automatiques : %d erreur(s) : %s", len(rapport["erreurs"]), rapport["erreurs"][:10])
         await audit.record("chaine.ouvertures_auto", par, None, kyc=rapport["kyc"], recouvrement=rapport["recouvrement"],
                            fidelisation=rapport["fidelisation"], regularisations=rapport["regularisations"],
-                           commandes=rapport["commandes"], controles=rapport["controles"],
+                           commandes=rapport["commandes"], controles=rapport["controles"], etats=rapport["etats"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -1746,6 +1984,45 @@ class Chaines:
                 rapport["erreurs"].append(f"anomalie non ouverte ({type(e).__name__}) : {self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_etats(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Revue de chaque état du jeu dès qu'il est produit pour la dernière période close (le plus tôt possible avant
+        l'échéance). Jamais deux revues pour un même état, une même période et une même filiale ; une revue abandonnée
+        n'est pas rouverte automatiquement (décision humaine respectée : réouverture manuelle)."""
+        if self.etats is None or not self.etats.etats or not cfg.get("etats_actif", True) or reste <= 0:
+            return reste
+        from . import groupe
+        from .etats import derniere_periode
+        deja = set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "revue_etat"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+        filiales = [f for f in groupe.perimetre({"service": True})] if groupe.actif() else [None]
+        for f in filiales:
+            if not dans(f):
+                continue
+            for e in self.etats.etats:
+                if reste <= 0:
+                    return reste
+                donnees = {"code_etat": e["code"], "periode": derniere_periode(e["periodicite"])}
+                k = self._cle(None, "revue_etat", f, donnees)
+                if k in deja:
+                    rapport["ignores"] += 1
+                    continue
+                try:
+                    r = await self.etats.controler(registre if registre is not None else self.registre_effectif(),
+                                                   f, e["code"], donnees["periode"])
+                    if r["statut"] == "indisponible":
+                        continue                 # pas encore produit : la revue s'ouvrira au passage suivant
+                    await self.creer_systeme("revue_etat", donnees, f, {
+                        "type": "etat_produit", "libelle": f"état {e['code']} produit pour {donnees['periode']}"}, k)
+                    deja.add(k)
+                    rapport["etats"] += 1
+                    reste -= 1
+                    await renouveler()
+                except Exception as ex:
+                    rapport["erreurs"].append(f"revue d'état non ouverte ({type(ex).__name__}) : {self._sans_valeur(ex)}")
+        return reste
+
     async def entrees_tresorerie(self, jours=15):
         """Commandes de fonds EXÉCUTÉES récemment, par point : la prévision les intègre si la source ne les reflète pas
         encore (jamais de seconde commande pour une livraison déjà faite)."""
@@ -1782,7 +2059,8 @@ class Chaines:
         f = self._filiale_effective(filiale if d is None else d.get("filiale"))
         valeur = {"recouvrement": x.get("reference_credit"), "approvisionnement": x.get("point_id"),
                   "controle_comptable": x.get("reference_anomalie") or x.get("titre_dossier"),
-                  "fidelisation": x.get("client_id") or x.get("client")}.get(chaine, x.get("client"))
+                  "fidelisation": x.get("client_id") or x.get("client"),
+                  "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}"}.get(chaine, x.get("client"))
         valeur = " ".join(_plain(valeur).split())
         from .coffre import COFFRE, cle_index
         from . import settings
@@ -1791,7 +2069,8 @@ class Chaines:
         return "h:" + _h.new(k, f"{chaine}:{f or ''}:{valeur}".encode(), hashlib.sha256).hexdigest()[:40]
 
     async def _deja_suivi(self, chaine, filiale, donnees):
-        if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable"):
+        if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
+                          "revue_etat"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -1804,10 +2083,17 @@ class Chaines:
                 return d
         return None
 
-    @staticmethod
-    def _coherence(chaine, saisie):
+    def _coherence(self, chaine, saisie):
         if chaine == "recouvrement" and float(saisie["impaye"]) > float(saisie["encours"]):
             raise ChaineError("montant impayé supérieur à l'encours : données incohérentes")
+        if chaine == "revue_etat":
+            from .etats import periode_valide
+            e = self.etats.etat(saisie["code_etat"]) if self.etats else None
+            if not e:
+                raise ChaineError(f"état « {saisie['code_etat']} » absent du jeu de contrôles de la banque")
+            if not periode_valide(saisie["periode"], e["periodicite"]):
+                raise ChaineError(f"période « {saisie['periode']} » invalide pour un état {e['periodicite']}")
+            saisie["titre_dossier"] = f"{e['libelle']} — {saisie['periode']}"[:200]
 
     @staticmethod
     def _sources(registre, capacite):
@@ -2073,7 +2359,7 @@ class Chaines:
 
     async def _terminer(self, d, issue, par, statut="termine"):
         c = DEFINITIONS[d["chaine"]]
-        if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable") and statut == "termine":
+        if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat") and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))
         self._fait(d, "fin", par, None, {"issue": issue, "libelle": c["issues"].get(issue, issue)})
@@ -2111,7 +2397,7 @@ class Chaines:
             # une anomalie ne disparaît pas sur la décision du service contrôlé : seule la conformité l'abandonne
             ok = "conformite" in roles and (not intervenu or self.demo) and not self._mis_en_cause(d, user)
             refus = "abandon d'un contrôle réservé à la conformité, non intervenue et non mise en cause"
-        elif d["chaine"] in ("reclamation", "kyc_revue"):
+        elif d["chaine"] in ("reclamation", "kyc_revue", "revue_etat"):
             # une réclamation ou une revue KYC ne disparaît pas sur la seule décision de qui la traite
             ok = bool(roles & {"responsable", "direction"}) and (not intervenu or self.demo)
             refus = "abandon réservé à un responsable qui n'est pas intervenu sur le dossier"

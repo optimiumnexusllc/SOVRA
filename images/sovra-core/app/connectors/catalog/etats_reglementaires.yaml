@@ -1,0 +1,53 @@
+# ═══ Profil NEXUS : états réglementaires et balance (contrôles de cohérence avant dépôt) ═══
+# Source : outil de reporting réglementaire de la banque (valeurs des postes des états produits) et comptabilité
+# générale (balance de fin de période).
+# HONNÊTETÉ : aucune table ni aucun canevas n'est supposé ; la DSI renseigne la requête (ou l'API) qui restitue, pour un
+# état et une période, une ligne par poste (code d'état, période, code de poste, valeur), et la balance de la période ;
+# les codes d'états et de postes sont ceux du jeu de contrôles décrit par la banque (etats_reglementaires).
+# La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
+# Lecture seule : SOVRA ne modifie ni ne dépose aucun état ; le dépôt reste fait par une personne, après approbation.
+nom: États réglementaires
+editeur: Outil de reporting de la banque
+ressource: reporting
+description: "Valeurs des postes des états réglementaires produits et balance comptable : contrôles de cohérence avant dépôt."
+mode_conseille: sql
+roles: [responsable, conformite, direction]
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:REPORTING_TOKEN}"}
+    operations:
+      cellules:
+        capacite: reporting.cellules
+        parametres: [{nom: etat}, {nom: periode}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {etat: A_RENSEIGNER, periode: A_RENSEIGNER, poste: A_RENSEIGNER, valeur: A_RENSEIGNER}
+      balance:
+        capacite: comptabilite.balance
+        parametres: [{nom: periode}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {compte: A_RENSEIGNER, periode: A_RENSEIGNER, solde_debiteur: A_RENSEIGNER,
+                         solde_crediteur: A_RENSEIGNER}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:REPORTING_DB_USER}", mot_de_passe: "${env:REPORTING_DB_PASSWORD}"}
+    operations:
+      cellules:
+        capacite: reporting.cellules
+        parametres: [{nom: etat}, {nom: periode}]
+        max_lignes: 20000
+        requete: >-
+          SELECT A_RENSEIGNER AS etat, A_RENSEIGNER AS periode, A_RENSEIGNER AS poste, A_RENSEIGNER AS valeur
+          FROM A_RENSEIGNER WHERE A_RENSEIGNER = :etat AND A_RENSEIGNER = :periode ORDER BY A_RENSEIGNER
+        # une ligne par poste, triée par poste (lecture stable d'une fois à l'autre) ; la période au format du calendrier des obligations (2026-11, 2026-T4, 2026-S2, 2026)
+      balance:
+        capacite: comptabilite.balance
+        parametres: [{nom: periode}]
+        max_lignes: 200000
+        requete: >-
+          SELECT A_RENSEIGNER AS compte, A_RENSEIGNER AS periode, A_RENSEIGNER AS solde_debiteur,
+          A_RENSEIGNER AS solde_crediteur FROM A_RENSEIGNER WHERE A_RENSEIGNER = :periode
+        # balance de clôture de la période (après écritures d'inventaire), une ligne par compte

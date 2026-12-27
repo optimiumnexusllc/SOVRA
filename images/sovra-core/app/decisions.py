@@ -72,6 +72,8 @@ DEFAUT = {
         "commande_fonds": [
             {"jusqua": 100000, "signatures": [["responsable", "direction"]]},
             {"signatures": [["responsable"], ["direction"]]}],
+        # dépôt d'un état réglementaire : pas de montant ; une personne hors de la revue, puis la direction
+        "depot_etat": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "regularisation_comptable": [
             {"jusqua": 10000, "signatures": [["conformite", "direction"]]},
             {"signatures": [["conformite"], ["direction"]]}],
@@ -94,6 +96,7 @@ LIBELLES_TYPES = {
     "octroi_credit": "Octroi de crédit", "reponse_reclamation": "Réponse à réclamation", "revue_kyc": "Revue KYC",
     "restructuration_credit": "Rééchelonnement de crédit", "geste_fidelisation": "Geste de fidélisation",
     "commande_fonds": "Commande de fonds", "regularisation_comptable": "Régularisation comptable",
+    "depot_etat": "Dépôt d'un état réglementaire",
     "autre": "Action", "*": "Autres demandes"}
 
 

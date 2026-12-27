@@ -39,12 +39,19 @@ type Productions = {
   readonly priorisation?: { segment: string; priorite: string; points: number; contact_avant: string; facteurs: readonly Facteur[] }
   readonly diagnostic?: { niveau: string; points: number; contact_avant: string; avertissement: string; facteurs: readonly Facteur[]; offres: readonly { id: string; libelle: string; argument: string }[] }
   readonly note?: Brouillon; readonly reponse?: Brouillon; readonly synthese?: Brouillon; readonly plan?: Brouillon
+  readonly coherence?: Coherence; readonly verification?: Coherence & { readonly modifie_depuis_controles?: boolean }
+  readonly concordance?: { readonly concordante: boolean; readonly empreinte: string; readonly obligation: { readonly statut: string; readonly manquants?: readonly string[]; readonly note?: string } | null }
+  readonly note_revue?: Brouillon
 }
+// revue d'un état réglementaire : contrôles de cohérence (écarts, ratios) et empreinte de la version contrôlée
+type EcartEtat = { readonly controle: string; readonly libelle: string; readonly gravite: string; readonly explication: string; readonly cle: string }
+type RatioEtat = { readonly controle: string; readonly libelle: string; readonly valeur: number | null; readonly norme: number | null; readonly statut: string }
+type Coherence = { readonly statut: string; readonly empreinte: string | null; readonly periode: string; readonly ecarts: readonly EcartEtat[]; readonly ratios: readonly RatioEtat[]; readonly postes: number; readonly illustratif?: boolean }
 type EtatEtape = { readonly id: string; readonly statut: string; readonly reprises?: number; readonly erreur?: string }
 type Fait = { readonly t: string; readonly type: string; readonly par: string; readonly contenu: Readonly<Record<string, string | undefined>> }
 type Origine = { readonly type: string; readonly libelle?: string }
 type Ouvertures = {
-  readonly dernier: { le: string; par: string; kyc: number; recouvrement: number; fidelisation?: number; commandes?: number; controles?: number; regularisations?: number; ignores: number; erreurs: number; inactif?: boolean } | null
+  readonly dernier: { le: string; par: string; kyc: number; recouvrement: number; fidelisation?: number; commandes?: number; controles?: number; etats?: number; regularisations?: number; ignores: number; erreurs: number; inactif?: boolean } | null
   readonly parametres: { actif: boolean; intervalle_h: number; kyc_anticipation_jours: number; recouvrement_jours_min: number; max_par_passage: number }
   readonly peut_lancer: boolean
 }
@@ -55,6 +62,7 @@ type Resume = {
   readonly etape_courante: { readonly id: string; readonly titre: string; readonly echeance?: string }
 }
 type Dossier = Resume & {
+  readonly chaine?: string
   readonly etape: number; readonly rev: number; readonly cree_par: string; readonly cree_le: string; readonly prochaine_revue?: string
   readonly regularisation_constatee?: string
   readonly donnees: Valeurs; readonly productions: Productions; readonly etapes: readonly EtatEtape[]; readonly chronologie: readonly Fait[]
@@ -118,6 +126,8 @@ const LIB: Record<string, string> = {
   equilibre: 'Pièce déséquilibrée', separation: 'Séparation des tâches', hors_heures: 'Hors heures ouvrées', antidatage: 'Antidatage',
   doublon: 'Doublon', montant_rond: 'Montant rond', atypique: 'Montant atypique', compte_sensible: 'Compte sensible', benford: 'Loi de Benford',
   approvisionnement: 'Approvisionnement', remontee: 'Remontée de fonds', execute: 'Exécutée',
+  depose: 'Déposé', bloquant: 'Bloquant', a_justifier: 'À justifier', information: 'Information', pret: 'Prêt au dépôt',
+  hors_norme: 'Hors norme', incoherent: 'Incohérent', ok: 'Conforme', non_evaluable: 'Non évaluable',
   preventif: 'préventif', amiable_precoce: 'amiable précoce', amiable: 'amiable', precontentieux: 'précontentieux',
 }
 const lib = (v: string): string => LIB[v] || v
@@ -209,8 +219,8 @@ function OuverturesAuto({ onDone }: { onDone: () => void }): JSX.Element | null 
   async function lancer(): Promise<void> {
     setBusy(true)
     try {
-      const x: { kyc: number; recouvrement: number; fidelisation: number; commandes: number; controles: number; ignores: number; erreurs: number } = await api('/api/chaines/ouvertures', { method: 'POST', json: {} })
-      toast('ok', `${x.kyc} revue(s) KYC, ${x.recouvrement} recouvrement(s), ${x.fidelisation} fidélisation(s), ${x.commandes} commande(s) de fonds, ${x.controles} contrôle(s) ouverts · ${x.ignores} déjà suivi(s)${x.erreurs ? ` · ${x.erreurs} erreur(s)` : ''}`)
+      const x: { kyc: number; recouvrement: number; fidelisation: number; commandes: number; controles: number; etats?: number; ignores: number; erreurs: number } = await api('/api/chaines/ouvertures', { method: 'POST', json: {} })
+      toast('ok', `${x.kyc} revue(s) KYC, ${x.recouvrement} recouvrement(s), ${x.fidelisation} fidélisation(s), ${x.commandes} commande(s) de fonds, ${x.controles} contrôle(s), ${x.etats ?? 0} revue(s) d'état ouverts · ${x.ignores} déjà suivi(s)${x.erreurs ? ` · ${x.erreurs} erreur(s)` : ''}`)
       reload()
       onDone()
     } catch (e) { toast('err', message(e)) } finally { setBusy(false) }
@@ -224,7 +234,7 @@ function OuverturesAuto({ onDone }: { onDone: () => void }): JSX.Element | null 
           {p.actif ? `Toutes les ${p.intervalle_h} h : revues KYC à échéance (${p.kyc_anticipation_jours} j à l'avance), crédits en retard d'au moins ${p.recouvrement_jours_min} j, clients qui décrochent, ruptures de trésorerie prévues et anomalies comptables, lus en lecture seule dans le système de la banque. Jamais deux dossiers pour le même client ou crédit ; ${p.max_par_passage} au plus par passage.` : 'Désactivées par la banque (chaines.ouverture_auto.actif).'}
         </div>
       </div>
-      <div className="text-sm">{r ? <>Dernier passage {ago(r.le)} : <b>{r.kyc}</b> revue(s) KYC, <b>{r.recouvrement}</b> recouvrement(s), <b>{r.fidelisation ?? 0}</b> fidélisation(s), <b>{r.commandes ?? 0}</b> commande(s) de fonds, <b>{r.controles ?? 0}</b> contrôle(s) comptable(s), {r.regularisations ?? 0} régularisation(s) signalée(s), {r.ignores} déjà suivi(s){r.erreurs ? <span className="text-bad"> · {r.erreurs} erreur(s)</span> : ''}</> : <span className="text-muted">Aucun passage pour l'instant</span>}</div>
+      <div className="text-sm">{r ? <>Dernier passage {ago(r.le)} : <b>{r.kyc}</b> revue(s) KYC, <b>{r.recouvrement}</b> recouvrement(s), <b>{r.fidelisation ?? 0}</b> fidélisation(s), <b>{r.commandes ?? 0}</b> commande(s) de fonds, <b>{r.controles ?? 0}</b> contrôle(s) comptable(s), <b>{r.etats ?? 0}</b> revue(s) d'état, {r.regularisations ?? 0} régularisation(s) signalée(s), {r.ignores} déjà suivi(s){r.erreurs ? <span className="text-bad"> · {r.erreurs} erreur(s)</span> : ''}</> : <span className="text-muted">Aucun passage pour l'instant</span>}</div>
       {data.peut_lancer && p.actif && <button className="btn-ghost" disabled={busy} onClick={() => void lancer()}>{busy ? <Spinner /> : <RotateCcw size={14} aria-hidden />} Lancer maintenant</button>}
     </Card>
   )
@@ -517,6 +527,25 @@ function BlocBrouillon({ b, titre }: { b?: Brouillon; titre: string }): JSX.Elem
     <div className="max-h-72 overflow-auto text-[13px]"><Markdown text={b.texte} /></div></Bloc>
 }
 
+const EMPREINTE_COURTE = 16
+const CENT = 100
+const DECIMALES_RATIO = 2
+const TON_GRAVITE: Record<string, Ton> = { bloquant: 'bad', a_justifier: 'warn', information: 'neutral', pret: 'ok' }
+const OBLIGATION: Record<string, string> = {
+  attestee: 'attestée automatiquement', en_attente: 'en attente des autres états', absente: 'absente du calendrier', a_attester: 'à attester par une personne',
+}
+
+function BlocCoherence({ c, titre, note }: { c: Coherence; titre: string; note?: string }): JSX.Element {
+  return <Bloc titre={titre} source="regles">
+    <div className="flex flex-wrap items-center gap-2 text-sm"><Badge tone={TON_GRAVITE[c.statut] ?? 'neutral'}>{lib(c.statut)}</Badge>
+      <span className="text-xs text-muted">Période {c.periode} · {c.postes} poste(s) lus · version <span className="font-mono">{(c.empreinte ?? '').slice(0, EMPREINTE_COURTE)}</span>{c.illustratif ? ' · jeu illustratif' : ''}</span></div>
+    {note && <div className="mt-1 text-xs text-muted">{note}</div>}
+    {c.ecarts.length ? <ul className="mt-2 space-y-1 text-[13px]">{c.ecarts.map(e => <li key={e.cle}><Badge tone={TON_GRAVITE[e.gravite] ?? 'neutral'}>{lib(e.gravite)}</Badge> <b>{e.libelle}</b> — {e.explication}</li>)}</ul>
+      : <div className="mt-2 text-xs text-ok">✓ Aucun écart : tous les contrôles du jeu sont satisfaits.</div>}
+    {c.ratios.filter(r => r.valeur != null).map(r => <div key={r.controle} className="mt-1 text-xs">{r.libelle} : <b className="tabular-nums">{pct((r.valeur ?? 0) * CENT, DECIMALES_RATIO)}</b>{r.norme != null && <span className="text-muted"> (norme {pct(r.norme * CENT, DECIMALES_RATIO)})</span>} · {lib(r.statut)}</div>)}
+  </Bloc>
+}
+
 function ProductionsVue({ d }: { d: Dossier }): JSX.Element {
   const p = d.productions
   const dev = typeof d.donnees.devise === 'string' ? d.donnees.devise : ''
@@ -554,10 +583,17 @@ function ProductionsVue({ d }: { d: Dossier }): JSX.Element {
         : <div className="text-xs text-muted">Aucune offre éligible : priorité à l'écoute du client.</div>}
       <div className="mt-1 text-[11px] text-muted">{p.diagnostic.avertissement}</div>
     </Bloc>}
+    {p.coherence && <BlocCoherence c={p.coherence} titre="Contrôles de cohérence de l'état" />}
+    {p.verification && <BlocCoherence c={p.verification} titre="Vérification : nouvelle lecture de l'état" note={p.verification.modifie_depuis_controles ? "L'état a été corrigé dans l'outil de reporting depuis les premiers contrôles." : undefined} />}
+    {p.concordance && <Bloc titre="Concordance de la version déposée" source="regles">
+      <div className="text-sm text-ok">✓ La version déposée est celle qui a été revue et approuvée (empreinte <span className="font-mono">{p.concordance.empreinte.slice(0, EMPREINTE_COURTE)}</span>).</div>
+      {p.concordance.obligation && <div className="mt-1 text-xs text-muted">Obligation du calendrier : {OBLIGATION[p.concordance.obligation.statut] ?? p.concordance.obligation.statut}{p.concordance.obligation.manquants?.length ? ` (états restant à déposer : ${p.concordance.obligation.manquants.join(', ')})` : ''}{p.concordance.obligation.note ? ` — ${p.concordance.obligation.note}` : ''}</div>}
+    </Bloc>}
     {d.regularisation_constatee && d.statut === 'en_cours' && <div className="mt-3 rounded-lg bg-ok/10 px-3 py-2 text-sm">Depuis le {d.regularisation_constatee}, le crédit n'apparaît plus parmi les impayés du système de la banque : vérifiez la régularisation, puis clôturez le dossier.</div>}
     <BlocBrouillon b={p.note} titre="Note de crédit" />
     <BlocBrouillon b={p.reponse} titre="Projet de réponse au client" />
-    <BlocBrouillon b={p.synthese} titre="Synthèse de revue KYC" />
+    <BlocBrouillon b={p.synthese} titre={d.chaine === 'controle_comptable' ? 'Synthèse de contrôle comptable' : 'Synthèse de revue KYC'} />
+    <BlocBrouillon b={p.note_revue} titre="Note de revue de l'état" />
     <BlocBrouillon b={p.plan} titre={p.diagnostic ? 'Plan de contact' : "Plan d'action et script d'appel"} />
     {d.prochaine_revue && <div className="mt-3 text-sm">Prochaine revue KYC : <b>{d.prochaine_revue}</b></div>}
   </>
