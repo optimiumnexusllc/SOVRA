@@ -40,6 +40,10 @@ modes:
           A_RENSEIGNER AS devise, A_RENSEIGNER AS saisi_par, A_RENSEIGNER AS valide_par, A_RENSEIGNER AS date_saisie
           FROM A_RENSEIGNER WHERE A_RENSEIGNER >= A_RENSEIGNER OR A_RENSEIGNER >= A_RENSEIGNER
           ORDER BY A_RENSEIGNER
+        # Gros journal : décommentez tranches_jours et remplacez le filtre par « … BETWEEN :du AND :au » sur la date de
+        # SAISIE OU la date comptable, et déclarez {nom: du} et {nom: au} dans parametres : SOVRA lit alors la fenêtre
+        # tranche par tranche (plafond par tranche).
+        # tranches_jours: 1
         # filtre de période à écrire dans le dialecte de la base : date de SAISIE ≥ jour − :jours OU date comptable
         # ≥ jour − :jours (sinon une écriture saisie aujourd'hui avec une date comptable ancienne échappe au contrôle) ;
         # tri par pièce ; toutes les lignes d'une pièce lue doivent être restituées (pièce incomplète = non jugée)

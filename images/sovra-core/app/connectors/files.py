@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 from .core import ConnectorError, Driver, dig, resolve_env
 from .rest import xml_records
-from .swift import parse_mt, parse_mx
+from .swift import parse_mt, parse_mx, releves_mt, releves_mx
 
 
 class FichierAbsent(ConnectorError):
@@ -104,6 +104,17 @@ def parse(raw: bytes, fmt: dict, name: str):
         return data if isinstance(data, list) else [data]
     if kind == "xml":
         return xml_records(text, fmt["balise_enregistrement"], fmt.get("champs"))
+    if kind in ("swift_mt", "iso20022") and fmt.get("releves"):
+        # relevés : un fichier illisible ne bloque pas les autres, mais il est signalé (rien n'est jamais ignoré en silence)
+        try:
+            recs = releves_mt(text) if kind == "swift_mt" else releves_mx(text)
+        except Exception as e:
+            return [{"nature": "illisible", "releve": os.path.basename(name), "motif": type(e).__name__}]
+        # fichier qui se présente comme un relevé (camt.053, ou corps MT sans enveloppe) sans aucun relevé lisible ;
+        # les autres messages du répertoire (pacs, MT103…) sont ignorés normalement
+        if not recs and ("BkToCstmrStmt" in text if kind == "iso20022" else "{2:" not in text):
+            return [{"nature": "illisible", "releve": os.path.basename(name), "motif": "aucun relevé reconnu"}]
+        return recs
     if kind == "swift_mt":
         return parse_mt(text)
     if kind == "iso20022":
@@ -220,6 +231,8 @@ class FilesDriver(Driver):
                 recs = parse(raw, fmt, path)
             for r in recs:
                 r.setdefault("fichier", os.path.basename(path))
+                if r.get("nature") == "illisible":   # daté du dépôt : jamais écarté par un filtre de période
+                    r.setdefault("date", datetime.fromtimestamp(mtime, timezone.utc).date().isoformat())
                 if matches(r, op.get("filtres"), params):
                     out.append(r)
                     if len(out) >= limit:

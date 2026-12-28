@@ -19,12 +19,25 @@ type Benford = {
   readonly saisi_par: string; readonly ecritures: number; readonly ecart_absolu_moyen: number; readonly niveau: string; readonly suffisant: boolean
   readonly observes: Readonly<Record<string, number>>; readonly attendus: Readonly<Record<string, number>>
 }
+type Suspens = { readonly nombre: number; readonly montant: number }
+type Preuve = {
+  readonly faite: boolean; readonly raison?: string; readonly date?: string; readonly solde_releve?: number; readonly solde_livre?: number
+  readonly suspens_releve?: number; readonly suspens_livre?: number; readonly ecart_non_explique?: number
+}
+type Nostro = {
+  readonly correspondant: string; readonly compte: string; readonly compte_releve: string; readonly devise: string | null
+  readonly mouvements: number; readonly rapproches: number; readonly par_reference: number; readonly par_montant_date: number
+  readonly ecarts_montant: number; readonly doublons: number; readonly taux_rapprochement: number
+  readonly suspens_releve: Suspens; readonly suspens_livre: Suspens; readonly preuve: Preuve
+  readonly dernier_solde: { readonly date: string; readonly montant: number } | null; readonly lecture_complete: boolean
+  readonly filiale?: string | null
+}
 type Etat = {
   readonly ecritures: number; readonly ecartees: number; readonly taux_anomalies_pct: number | null; readonly anomalies: readonly Anomalie[]
   readonly regles: Readonly<Record<string, Regle>>; readonly benford: readonly Benford[]; readonly le: string; readonly erreurs: number
   readonly peut_ouvrir: boolean; readonly parametres: { readonly jours: number; readonly benford_min_ecritures: number }
   readonly tronque?: boolean; readonly total_anomalies?: number; readonly pieces_non_jugees?: number
-  readonly sans_horodatage?: number; readonly ouverture_auto?: string | null
+  readonly sans_horodatage?: number; readonly ouverture_auto?: string | null; readonly nostro?: readonly Nostro[]
 }
 
 function titreVide(data: Etat | null, error: string | null): string {
@@ -60,6 +73,7 @@ const ECRITURES_TITRE = 2
 const ECRITURES_AFFICHEES = 4
 const TIERS = 3
 const DOUBLE = 2
+const TOLERANCE_SOLDE = 1              // même tolérance que le serveur (nostro.TOLERANCE_SOLDE)
 const TON_NIVEAU: Record<string, Ton> = { 'non-conformité': 'bad', 'conformité marginale': 'warn', 'conformité acceptable': 'ok', 'conformité étroite': 'ok' }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
@@ -103,7 +117,10 @@ export default function Controle(): JSX.Element {
           {anomalies.length ? anomalies.map(a => <LigneAnomalie key={a.cle} a={a} peutOuvrir={!!data?.peut_ouvrir} onDone={reload} />)
             : <Empty icon={FileSearch} title={titreVide(data, error)}>{data ? 'Aucune règle ne relève d’anomalie sur la période.' : (error ?? '')}</Empty>}
         </Card>
-        <div className="xl:col-span-2">{data && <BlocBenford b={data.benford} min={data.parametres.benford_min_ecritures} />}</div>
+        <div className="space-y-4 xl:col-span-2">
+          {data?.nostro?.length ? <BlocNostro comptes={data.nostro} /> : null}
+          {data && <BlocBenford b={data.benford} min={data.parametres.benford_min_ecritures} />}
+        </div>
       </div>
     </div>
   )
@@ -186,6 +203,51 @@ function BlocBenford({ b, min }: { b: readonly Benford[]; min: number }): JSX.El
             <td className="text-right tabular-nums">{num((x.observes[c] ?? 0) * PCT, 1)} %</td><td className="text-right tabular-nums">{num((x.attendus[c] ?? 0) * PCT, 1)} %</td></tr>)}</tbody>
         </table>
       </details>
+    </Card>
+  )
+}
+
+
+// ── Rapprochement des comptes correspondants (nostro) ─────────────────────────────────────────
+function tonPreuve(p: Preuve): Ton {
+  if (!p.faite) return 'neutral'
+  return Math.abs(p.ecart_non_explique ?? 0) > TOLERANCE_SOLDE ? 'bad' : 'ok'
+}
+
+function libellePreuve(p: Preuve, devise: string): string {
+  if (!p.faite) return `preuve de solde non faite : ${p.raison ?? 'données manquantes'}`
+  const reste = p.ecart_non_explique ?? 0
+  if (Math.abs(reste) > TOLERANCE_SOLDE) return `fin ${p.date} : écart non expliqué ${num(reste)} ${devise}`
+  return `fin ${p.date} : solde rapproché, écart expliqué par les suspens`
+}
+
+function BlocNostro({ comptes }: { comptes: readonly Nostro[] }): JSX.Element {
+  return (
+    <Card className="p-5">
+      <div className="label">Comptes correspondants (nostro)</div>
+      <p className="mt-1 text-xs text-muted">Relevés du correspondant (MT940, camt.053) rapprochés avec le compte miroir : par référence, puis par montant et date quand un seul candidat existe de part et d’autre. Preuve de solde à la fin du mois.</p>
+      {comptes.map(c => {
+        const dev = c.devise ?? ''
+        return (
+          <div key={`${c.filiale ?? ''}:${c.compte_releve}`} className="mt-3 rounded-lg border border-line p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex-1 text-sm font-medium">{c.correspondant} <span className="font-mono text-xs text-muted">· compte {c.compte}{c.filiale ? ` · filiale ${c.filiale}` : ''}</span></span>
+              <Badge tone={tonPreuve(c.preuve)}>{c.preuve.faite ? 'preuve de solde' : 'preuve non faite'}</Badge>
+            </div>
+            <table className="mt-2 w-full text-left text-[13px]">
+              <caption className="sr-only">Rapprochement du compte {c.compte} avec les relevés de {c.correspondant}</caption>
+              <tbody>
+                <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Rapprochés</th><td className="text-right tabular-nums">{c.rapproches} / {c.mouvements} ({num(c.taux_rapprochement * PCT, 1)} %)</td></tr>
+                <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Suspens du relevé</th><td className="text-right tabular-nums">{c.suspens_releve.nombre} · {num(c.suspens_releve.montant)} {dev}</td></tr>
+                <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Suspens du compte miroir</th><td className="text-right tabular-nums">{c.suspens_livre.nombre} · {num(c.suspens_livre.montant)} {dev}</td></tr>
+                <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Écarts de montant · doublons</th><td className="text-right tabular-nums">{c.ecarts_montant} · {c.doublons}</td></tr>
+                {c.dernier_solde && <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Dernier relevé</th><td className="text-right tabular-nums">{c.dernier_solde.date} · {num(c.dernier_solde.montant)} {dev}</td></tr>}
+              </tbody>
+            </table>
+            <p className="mt-2 text-xs text-muted">{libellePreuve(c.preuve, dev)}{c.lecture_complete ? '' : ' · lecture incomplète : aucun dossier ouvert automatiquement'}</p>
+          </div>
+        )
+      })}
     </Card>
   )
 }

@@ -36,6 +36,10 @@ Garde-fous de lecture :
 - si la devise manque sur une partie des comptes seulement, l'équilibre n'est pas jugé et c'est signalé ;
 - une balance tronquée au plafond de lignes ne produit pas de déséquilibre et n'ouvre aucun dossier.
 
+### Comptes correspondants (nostro)
+
+Les relevés des banques correspondantes (MT940, camt.053) sont rapprochés avec le compte miroir : suspens vieillis, écarts de montant, doublons, cohérence des relevés et preuve de solde à la fin du mois. Six règles, décrites dans [Rapprochement des comptes correspondants](rapprochement-nostro.md).
+
 Chaque règle travaille par pièce : les lignes d'une même pièce forment une seule anomalie. Le montant d'une ligne est |débit − crédit| : un débit négatif (contre-passation) est lu comme un crédit. Les lignes illisibles (date invalide, montant non numérique ou infini, identifiant absent) sont écartées et comptées.
 
 Chaque anomalie porte la liste des **personnes mises en cause** (saisie ou validation des écritures). Elles ne peuvent ni instruire, ni revoir, ni signer, ni clôturer, ni abandonner leur propre anomalie : SOVRA compare ces identifiants du journal aux identifiants de connexion (identifiant, nom d'utilisateur, partie locale de l'adresse), après normalisation. La correspondance suppose que la banque utilise les mêmes identifiants dans le journal et dans l'annuaire, ce que la recette vérifie.
@@ -67,6 +71,7 @@ Le profil générique `journal_comptable` décrit ce que la DSI doit fournir : l
 - Aucune table n'est supposée.
 - La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
 - Une lecture tronquée au plafond de lignes est signalée.
+- **Gros journal** : avec `tranches_jours` dans l'opération du connecteur (et les paramètres `du` et `au` dans la requête), SOVRA lit la fenêtre tranche par tranche. Le plafond s'applique alors à chaque tranche ; une ligne lue dans deux tranches (date de saisie dans l'une, date comptable dans l'autre) n'est gardée qu'une fois, mais deux lignes réellement identiques d'une même tranche restent deux ; une ligne à date illisible est gardée une fois, puis écartée et comptée par le contrôle ; une tranche qui atteint elle-même le plafond rend la lecture tronquée. Les lignes sont réduites aux seuls champs utiles dès la lecture.
 
 ## Paramètres
 
@@ -94,6 +99,8 @@ controle_comptable:
   comptes_attente: []            # racines (entre guillemets) des comptes d'attente et de suspens : aucune fournie
   balance_delai_jours: 10        # la balance de M-1 n'est lue qu'après ce délai de clôture
   attente_seuil: 0.5             # solde au-delà duquel un compte d'attente est à apurer
+  responsables_comptes: {}       # "racine" → identifiants du journal de qui tient le compte : exclus de la revue
+  nostro: []                     # comptes correspondants à rapprocher : voir rapprochement-nostro.md
 ```
 
 En démonstration, des natures et un compte d'attente du **plan de comptes fictif** de la démonstration sont utilisés : la balance de démonstration loge l'écart de caisse dans un compte d'attente et porte une caisse d'agence créditrice.
@@ -109,9 +116,9 @@ Chaque valeur est bornée : une valeur hors bornes (par exemple une tolérance q
 
 ## Limites connues
 
-- Les règles portent sur une fenêtre glissante (31 jours par défaut). Les rapprochements portent sur la balance de fin de mois : le rapprochement d'un compte avec un relevé externe (banque correspondante, compensation) n'est pas fait.
-- Le calcul se fait en mémoire, source par source, sur des lignes réduites aux seuls champs utiles. Pour un très gros journal, réduire la fenêtre ou découper la source par journal : la lecture en flux pièce par pièce n'est pas faite.
+- Les règles portent sur une fenêtre glissante (31 jours par défaut). Les comptes correspondants sont rapprochés avec leurs relevés ; la compensation et la monétique ne le sont pas par ce module.
+- La lecture par tranches évite la troncature d'un gros journal, mais le calcul se fait encore en mémoire, source par source, sur des lignes réduites aux seuls champs utiles : la mémoire croît avec le volume de la fenêtre.
 - La correspondance entre identifiants du journal et identifiants de connexion est textuelle ; une banque dont les deux référentiels diffèrent doit fournir la correspondance dans la requête.
 - La règle « doublon » peut encore relever deux ou trois opérations récurrentes légitimes : la justification le précise, et la conformité conclut. Un doublon saisi le lendemain ou avec un libellé différent n'est pas vu.
-- Les anomalies de balance n'ont pas de personne mise en cause : la séparation des tâches entre qui tient un compte d'attente et qui le justifie repose sur l'organisation de la banque.
+- Les anomalies de balance et de comptes correspondants n'ont de personne mise en cause que si la banque déclare qui tient chaque compte (`responsables_comptes`, `responsables`).
 - Les seuils sont des valeurs d'exemple : la banque les ajuste à son activité et à sa politique de contrôle interne.

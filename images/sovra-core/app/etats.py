@@ -686,6 +686,10 @@ def generer_balance(periode, auj=None):
     ecart_caisse = 2_350_000 if derniere else 0
     caisse = s["A10"] - ecart_caisse
     agence = 500_000 if derniere else 0
+    from .nostro import solde_livre_demo
+    fin = date.fromisoformat(periode + "-01")
+    fin = (fin.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    nostro = round(solde_livre_demo(fin, auj or datetime.now(timezone.utc).date()))   # cohérent avec ses relevés
 
     def l(compte, libelle, debit=0, credit=0):
         return {"compte": compte, "libelle": libelle, "periode": periode, "solde_debiteur": debit,
@@ -693,7 +697,8 @@ def generer_balance(periode, auj=None):
     lignes = [
         l("1010", "Caisse", debit=round(caisse * 0.31) + agence),
         l("1020", "Banque centrale", debit=caisse - round(caisse * 0.31)),
-        l("1110", "Créances interbancaires", debit=s["A20"]),
+        l("1110", "Créances interbancaires", debit=s["A20"] - nostro),
+        l("1120", "Correspondant Démo — compte ordinaire", debit=nostro),
         l("2010", "Crédits à court terme", debit=round(s["A30"] * 0.4)),
         l("2020", "Crédits à moyen et long terme", debit=s["A30"] - round(s["A30"] * 0.4)),
         l("2510", "Comptes à vue de la clientèle", credit=round(s["P20"] * 0.62)),

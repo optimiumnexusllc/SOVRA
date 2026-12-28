@@ -1072,7 +1072,9 @@ APPROVISIONNEMENT = {
 
 # ══ Chaîne 7 : contrôle permanent des écritures comptables ══════════════════
 REGLES_CONTROLE = ["equilibre", "separation", "hors_heures", "antidatage", "doublon", "montant_rond", "atypique",
-                   "compte_sensible", "benford", "balance_equilibre", "sens_anormal", "attente_a_apurer", "autre"]
+                   "compte_sensible", "benford", "balance_equilibre", "sens_anormal", "attente_a_apurer",
+                   "nostro_suspens_releve", "nostro_suspens_livre", "nostro_ecart_montant", "nostro_doublon",
+                   "nostro_ecart_solde", "nostro_releve_incomplet", "autre"]
 
 
 async def _ctl_synthese(ch, d):

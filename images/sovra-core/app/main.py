@@ -2165,7 +2165,8 @@ async def _controle(user, force=False):
     visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
     await audit.record("controle.consultation", user.get("name"), None, ecritures=r["ecritures"],
                        anomalies=len(visibles))
-    return {k: v for k, v in r.items() if k not in ("_t", "anomalies")} | {
+    return {k: v for k, v in r.items() if k not in ("_t", "anomalies", "nostro")} | {
+        "nostro": [x for x in r.get("nostro") or [] if groupe.dans_filiale_active(user, x.get("filiale"))],
         "anomalies": [{k: v for k, v in a.items() if k != "mis_en_cause"} | {"dossier": dossiers.get(a["cle"])}
                       for a in visibles],
         "parametres": S["controle"].parametres_publics(),

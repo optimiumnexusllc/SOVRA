@@ -197,6 +197,9 @@ def generate(entity, params, solution):
     if entity == "cellule_etat":   # jeu illustratif : états fictifs cohérents, deux écarts à la dernière période close
         from ..etats import generer_cellules
         return generer_cellules(str(params.get("etat") or ""), str(params.get("periode") or ""))
+    if entity == "mouvement_releve":   # relevés fictifs du compte correspondant de démonstration
+        from ..nostro import generer_releves_demo
+        return generer_releves_demo(today)
     if entity == "solde_compte":
         from ..etats import generer_balance
         return generer_balance(str(params.get("periode") or ""))

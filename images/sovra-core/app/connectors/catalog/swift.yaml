@@ -3,6 +3,8 @@
 # ou bureau de service) dans un répertoire d'échange ou via SFTP. Aucun accès à SWIFTNet, aucune émission.
 # Formats reconnus nativement : MT (103, 202, 900/910, 940/950) et MX / ISO 20022 (pacs.008, pacs.009,
 # camt.053, camt.054). Le reste est configurable.
+# Relevés des comptes correspondants (tresorerie.releves) : lus par le contrôle permanent pour le rapprochement nostro
+# (comptes déclarés dans controle_comptable.nostro).
 nom: SWIFT
 editeur: SWIFT (interface de la banque)
 ressource: interbancaire
@@ -31,6 +33,28 @@ modes:
           reference: reference
           compte: {parametre: compte, operateur: contient}
           type: type
+          date: {parametre: depuis, operateur: depuis}
+      releves_mt:
+        capacite: tresorerie.releves
+        description: Relevés MT940 / MT950 des comptes correspondants (mouvements et soldes) — rapprochement nostro
+        motif: "*.fin"                # adaptez : relevés seuls si l'interface les dépose à part (ex. MT940_*.fin)
+        format: {type: swift_mt, encodage: latin-1, releves: true}
+        fichiers_max: 400
+        max_lignes: 20000
+        parametres: [{nom: depuis}, {nom: compte}]
+        filtres:
+          compte: {parametre: compte, operateur: contient}
+          date: {parametre: depuis, operateur: depuis}
+      releves_mx:
+        capacite: tresorerie.releves
+        description: Relevés camt.053 des comptes correspondants (mouvements comptabilisés et soldes)
+        motif: "*.xml"
+        format: {type: iso20022, releves: true}
+        fichiers_max: 400
+        max_lignes: 20000
+        parametres: [{nom: depuis}, {nom: compte}]
+        filtres:
+          compte: {parametre: compte, operateur: contient}
           date: {parametre: depuis, operateur: depuis}
       messages_mx:
         capacite: swift.messages

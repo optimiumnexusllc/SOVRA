@@ -48,10 +48,17 @@ REGLES = {
     "balance_equilibre": ("Balance déséquilibrée", "critique"),
     "sens_anormal": ("Solde de sens anormal", "elevee"),
     "attente_a_apurer": ("Compte d'attente à apurer", "normale"),
+    "nostro_suspens_releve": ("Mouvement du correspondant non comptabilisé", "elevee"),
+    "nostro_suspens_livre": ("Écriture au compte correspondant absente des relevés", "normale"),
+    "nostro_ecart_montant": ("Écart de montant avec le relevé du correspondant", "elevee"),
+    "nostro_doublon": ("Mouvement du correspondant comptabilisé deux fois", "elevee"),
+    "nostro_ecart_solde": ("Écart de solde non expliqué avec le correspondant", "critique"),
+    "nostro_releve_incomplet": ("Relevés du correspondant incohérents ou manquants", "elevee"),
 }
 REGLES_BALANCE = {"balance_equilibre", "sens_anormal", "attente_a_apurer"}
+REGLES_NOSTRO = {r for r in REGLES if r.startswith("nostro_")}
 # règles dont le verdict dépend d'une lecture COMPLÈTE : rien n'est ouvert automatiquement si la lecture est tronquée
-REGLES_LECTURE_COMPLETE = {"equilibre", "doublon", "atypique", "benford"} | REGLES_BALANCE
+REGLES_LECTURE_COMPLETE = {"equilibre", "doublon", "atypique", "benford"} | REGLES_BALANCE | REGLES_NOSTRO
 GRAVITES = ["normale", "elevee", "critique"]
 # Seuils de l'écart absolu moyen (MAD) pour le test du premier chiffre — Nigrini, « Benford's Law » (2012)
 NIGRINI_PREMIER_CHIFFRE = [(0.006, "conformité étroite"), (0.012, "conformité acceptable"),
@@ -67,9 +74,11 @@ PARAMETRES = {"jours": 31, "heure_debut": 7, "heure_fin": 20, "antidatage_jours"
               "comptes_sensibles": [], "benford_min_ecritures": 300, "tolerance_equilibre": 0.5,
               "max_anomalies": 500, "fuseau": "UTC", "intervalle_min_s": 60,
               "natures": {}, "comptes_attente": [], "attente_seuil": 0.5, "montant_rond_min_par_devise": {},
-              "pas_rond_par_devise": {}, "balance_delai_jours": 10}
+              "pas_rond_par_devise": {}, "balance_delai_jours": 10, "responsables_comptes": {}, "nostro": []}
 # Démonstration : natures et comptes d'attente du PLAN FICTIF de la démonstration (aucun plan comptable officiel)
-CONFIG_DEMO = {"natures": {"10": "debiteur", "25": "crediteur"}, "comptes_attente": ["47"], "balance_delai_jours": 0}
+CONFIG_DEMO = {"natures": {"10": "debiteur", "25": "crediteur"}, "comptes_attente": ["47"], "balance_delai_jours": 0,
+               "nostro": [{"compte_releve": "CI000DEMO0000000184750", "compte": "1120", "devise": "XOF",
+                           "correspondant": "Banque correspondante Démo"}]}
 BORNES = {"jours": (7, 400), "heure_debut": (0, 23), "heure_fin": (1, 24), "antidatage_jours": (1, 60),
           "pas_rond": (1, 1e12), "montant_rond_min": (1, 1e13), "atypique_seuil": (2.0, 10.0),
           "atypique_min_ecritures": (5, 10000), "benford_min_ecritures": (100, 1_000_000),
@@ -94,6 +103,23 @@ def _virgule(x, dec=1):
 
 def empreinte(*parts):
     return hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:16]
+
+
+CHAMPS_UTILES = ("ecriture_id", "piece", "date", "journal", "compte", "libelle", "debit", "credit", "devise",
+                 "saisi_par", "valide_par", "date_saisie", "agence", "reference")
+
+
+def _iso(v):
+    try:
+        date.fromisoformat(v)
+        return True
+    except ValueError:
+        return False
+
+
+def _compacte(x):
+    """Ligne réduite aux champs que les règles lisent (mémoire : un gros journal garde le strict nécessaire)."""
+    return {k: x[k] for k in CHAMPS_UTILES if k in x} if isinstance(x, dict) else x
 
 
 def _valides(lignes, fuseau):
@@ -311,12 +337,39 @@ def controler(lignes, p, cal=None, debut=None, source="", periode=""):
             "taux_anomalies_pct": round(100 * len(concernees) / total, 2) if total else None}
 
 
-def _stats(p, balance_lue=False):
+def _stats(p, balance_lue=False, nostro=False):
     actives = {"compte_sensible": bool(p["comptes_sensibles"]), "balance_equilibre": balance_lue,
                "sens_anormal": balance_lue and bool(p.get("natures")),
-               "attente_a_apurer": balance_lue and bool(p.get("comptes_attente"))}
+               "attente_a_apurer": balance_lue and bool(p.get("comptes_attente")),
+               **{r: nostro for r in REGLES_NOSTRO}}
     return {r: {"libelle": REGLES[r][0], "gravite": REGLES[r][1], "anomalies": 0, "active": actives.get(r, True)}
             for r in REGLES}
+
+
+def responsables(p, compte):
+    """Qui tient le compte (racine la plus longue de `responsables_comptes`) : exclu de la justification et de la revue."""
+    resp = p.get("responsables_comptes") or {}
+    racine = max((r for r in resp if str(compte).startswith(r)), key=len, default=None)
+    return list(resp[racine]) if racine else []
+
+
+def controler_nostro(releves, journal, p, auj, debut, balance=None, fin_mois=None, source="", tronque=False,
+                     comptes=None):
+    """Rapprochement des comptes correspondants (voir nostro.py) → résultat au format du contrôle."""
+    from .nostro import rapprocher
+    anomalies, syntheses = [], []
+    stats = _stats(p, nostro=bool(p.get("nostro")))
+    for cfg in (p.get("nostro") or []) if comptes is None else comptes:
+        cfg = {**cfg, "responsables": sorted(set(cfg.get("responsables") or []) | set(responsables(p, cfg["compte"])))}
+        r = rapprocher(releves, journal, cfg, auj, debut, balance, fin_mois, source)
+        syntheses.append({**r["synthese"], "lecture_complete": not tronque})
+        for a in r["anomalies"]:
+            lib, grav = REGLES[a["regle"]]
+            a.update(libelle=lib, gravite=grav, explication=a.pop("texte"))
+            anomalies.append(a)
+            stats[a["regle"]]["anomalies"] += 1
+    return {"ecritures": 0, "ecartees": 0, "pieces_non_jugees": 0, "sans_horodatage": 0, "anomalies": anomalies,
+            "regles": stats, "benford": [], "taux_anomalies_pct": None, "nostro": syntheses}
 
 
 def periode_mois(v):
@@ -355,7 +408,7 @@ def controler_balance(balance, p, source="", periode="", tronque=False):
         anomalies.append({"regle": regle, "libelle": lib, "gravite": grav, "ecritures": [f"compte:{compte}"],
                           "explication": texte, "montant": round(montant, 2), "compte": compte, "devise": devise,
                           "piece": f"compte {compte}" if compte != "*" else f"balance {periode}", "source": source,
-                          "mis_en_cause": [],
+                          "mis_en_cause": responsables(p, compte),
                           "cle": f"{regle}:{compte}:{devise or '-'}:" + empreinte(source, periode, round(montant, 2))})
     for dev in (sorted({d or "?" for *_, d in lus}) if equilibre else []):
         sous = [x for x in lus if (x[4] or "?") == dev]
@@ -401,6 +454,7 @@ def _fusion(resultats, p):
             "total_anomalies": len(anomalies), "regles": regles,
             "benford": [b for r in resultats for b in r["benford"]],
             "comptes_balance": sum(r.get("comptes", 0) for r in resultats),
+            "nostro": [x for r in resultats for x in r.get("nostro") or []],
             "taux_anomalies_pct": round(100 * concern / tot, 2) if tot else None}
 
 
@@ -430,6 +484,17 @@ class ControleComptable:
                                                       for d, x in v.items()):
                     raise ValueError("controle_comptable.pas_rond_par_devise : devise (XOF, EUR…) → pas")
                 p[k] = dict(v)
+            elif k == "nostro":
+                from .nostro import valider_comptes
+                p[k] = valider_comptes(v)
+            elif k == "responsables_comptes":
+                # qui tient un compte (identifiants du journal) : il ne justifie ni ne revoit l'anomalie de ce compte
+                if not isinstance(v, dict) or not all(
+                        isinstance(r, str) and re.fullmatch(r"[0-9A-Za-z]{1,20}", r) and isinstance(u, list)
+                        and u and all(isinstance(x, str) and 0 < len(x) <= 80 for x in u) for r, u in v.items()):
+                    raise ValueError("controle_comptable.responsables_comptes : \"racine\" (entre guillemets) → liste "
+                                     "d'identifiants du journal")
+                p[k] = {r: list(u)[:20] for r, u in v.items()}
             elif k == "montant_rond_min_par_devise":
                 if not isinstance(v, dict) or not all(re.fullmatch(r"[A-Z]{3}", str(d)) and isinstance(x, (int, float))
                                                       and not isinstance(x, bool) and 1 <= x <= 1e13
@@ -463,6 +528,47 @@ class ControleComptable:
         t = self._derniere_execution.get(filiale or "*")
         return t is not None and time.monotonic() - t < self.p["intervalle_min_s"]
 
+    async def _lire_journal(self, registre, cid, op, spec, user, debut, auj, simulation):
+        """Journal de la fenêtre. Avec `tranches_jours` dans l'opération du connecteur, lecture tranche par tranche
+        (paramètres du / au) : un gros journal n'est plus coupé au plafond de lignes d'un seul appel. Une écriture
+        lue dans deux tranches (date de saisie dans l'une, date comptable dans l'autre) n'est gardée qu'une fois ; une
+        tranche qui atteint elle-même le plafond rend la lecture tronquée. Lignes réduites aux champs utiles."""
+        plafond = int(spec.get("max_lignes") or 200)
+        n = spec.get("tranches_jours")
+        if not n:
+            ls, _ = await registre.call_meta(cid, op, {"jours": int(self.p["jours"])}, user)
+            return [_compacte(x) for x in ls], (not simulation and len(ls) >= plafond)
+        from collections import Counter
+        n = max(1, min(int(n), 31))
+        gardes, out, tronque, d, premiere = Counter(), [], False, debut, True
+        while d <= auj:
+            f = min(d + timedelta(days=n - 1), auj)
+            ls, _ = await registre.call_meta(cid, op, {"jours": int(self.p["jours"]), "du": str(d), "au": str(f)}, user)
+            tronque = tronque or (not simulation and len(ls) >= plafond)
+            dans_tranche = Counter()
+            for x in ls:
+                if not isinstance(x, dict):
+                    if premiere:          # illisible : gardée une fois, le contrôle la compte « écartée »
+                        out.append(x)
+                    continue
+                dc, ds = str(x.get("date") or "")[:10], str(x.get("date_saisie") or "")[:10]
+                iso = [v for v in (dc, ds) if _iso(v)]
+                if iso and not any(str(d) <= v <= str(f) for v in iso):
+                    # dans une autre tranche (connecteur qui ignore du / au) ; hors de toute la fenêtre : 1re tranche
+                    if not (premiere and all(v < str(debut) or v > str(auj) for v in iso)):
+                        continue
+                elif not iso and not premiere:
+                    continue          # date illisible : gardée une fois (1re tranche), le contrôle l'écarte et la compte
+                # une même ligne lue dans deux tranches n'est gardée qu'une fois ; deux lignes réellement identiques
+                # d'une même tranche restent deux (identifiant d'écriture par pièce, et non par ligne, compris)
+                k = tuple(str(x.get(c)) for c in CHAMPS_UTILES)
+                dans_tranche[k] += 1
+                if dans_tranche[k] > gardes[k]:
+                    gardes[k] += 1
+                    out.append(_compacte(x))
+            d, premiere = f + timedelta(days=1), False
+        return out, tronque
+
     async def executer(self, registre, filiale=None, cal=None):
         """Lecture des journaux (capacité comptabilite.ecritures) et contrôle SOURCE PAR SOURCE."""
         import asyncio
@@ -486,12 +592,12 @@ class ControleComptable:
                 user = {"sub": "sovra-controle", "name": "Contrôle permanent SOVRA", "roles": ["sovra-admin"],
                         **({"filiale": f_c, "filiales": [f_c]} if f_c else {})}
                 try:
-                    ls, _ = await registre.call_meta(cid, op, {"jours": int(self.p["jours"])}, user)
+                    ls, tronque = await self._lire_journal(registre, cid, op, spec, user, debut, auj,
+                                                           c.cfg.get("mode") == "simulation")
                 except Exception as e:
                     erreurs.append(f"lecture d'un journal comptable ({type(e).__name__})")
                     log.warning("contrôle comptable : lecture de %s impossible : %s", cid, e)
                     continue
-                tronque = c.cfg.get("mode") != "simulation" and len(ls) >= int(spec.get("max_lignes") or 200)
                 if tronque:
                     erreurs.append("lecture tronquée au plafond de lignes : règles d'ensemble non ouvertes en dossier")
                 lectures.append((f"{cid}:{op}", f_c, ls, tronque))
@@ -531,8 +637,66 @@ class ControleComptable:
                     erreurs.append(f"balance {per_balance} vide : rapprochements non faits")
                 balances.append((f"{cid}:{op}", f_c, gardees, tronque))
 
+        releves = []          # relevés des comptes correspondants (tresorerie.releves), par source et filiale
+        if self.p.get("nostro"):
+            for cid, c in sorted((getattr(registre, "connectors", None) or {}).items()):
+                if not c.cfg.get("actif"):
+                    continue
+                f_c = registre.filiale_de(c) if hasattr(registre, "filiale_de") else None
+                if groupe.actif():
+                    f_c = f_c or groupe.siege()
+                if filiale and f_c != filiale:
+                    continue
+                for op, spec in (c.ops or {}).items():
+                    if spec.get("capacite") != "tresorerie.releves":
+                        continue
+                    user = {"sub": "sovra-controle", "name": "Contrôle permanent SOVRA", "roles": ["sovra-admin"],
+                            **({"filiale": f_c, "filiales": [f_c]} if f_c else {})}
+                    try:
+                        ls, _ = await registre.call_meta(cid, op, {"depuis": str(debut)}, user)
+                    except Exception as e:
+                        erreurs.append(f"lecture des relevés d'un correspondant ({type(e).__name__})")
+                        log.warning("contrôle comptable : relevés de %s illisibles : %s", cid, e)
+                        continue
+                    tronque = c.cfg.get("mode") != "simulation" and len(ls) >= int(spec.get("max_lignes") or 200)
+                    if tronque:
+                        erreurs.append("relevés tronqués au plafond de lignes : rapprochements non ouverts en dossier")
+                    releves.append((f"{cid}:{op}", f_c, ls, tronque))
+        fin_mois = date.fromisoformat(per_balance + "-01")
+        fin_mois = (fin_mois.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
         def calcul():
             resultats = []
+            from .nostro import compte_present
+            # chaque compte est rapproché dans SA filiale : celle déclarée, sinon celle(s) dont les relevés le portent,
+            # sinon le siège (où « aucun relevé » est signalé une seule fois)
+            par_filiale = {}
+            for cfg in self.p.get("nostro") or []:
+                if cfg.get("filiale"):
+                    cibles = [cfg["filiale"]]
+                else:
+                    cibles = sorted({f for _, f, ls, _ in releves if compte_present(ls, cfg)}, key=str) or \
+                        [groupe.siege() if groupe.actif() else None]
+                for f_c in cibles:
+                    par_filiale.setdefault(f_c, []).append(cfg)
+            for f_c, comptes in sorted(par_filiale.items(), key=lambda x: str(x[0])):
+                if filiale and f_c != filiale:
+                    continue
+                rel = [{**x, "_source": src} if isinstance(x, dict) else x
+                       for src, f, ls, _ in releves if f == f_c for x in ls]
+                jr = [x for src, f, ls, _ in lectures if f == f_c for x in ls]
+                bal = [x for src, f, ls, _ in balances if f == f_c for x in ls]
+                incomplet = any(t for _, f, _, t in releves + lectures if f == f_c) or \
+                    any(t for _, f, _, t in balances if f == f_c)
+                r = controler_nostro(rel, jr, self.p, auj, debut, bal if any(f == f_c for _, f, _, _ in balances)
+                                     else None, fin_mois, ", ".join(src for src, f, _, _ in releves if f == f_c), incomplet,
+                                     comptes)
+                for a in r["anomalies"]:
+                    a["filiale"] = f_c
+                    a["lecture_complete"] = not incomplet
+                for x in r["nostro"]:
+                    x["filiale"] = f_c
+                resultats.append(r)
             for source, f_c, ls, tronque in lectures:
                 r = controler(ls, self.p, cal, debut, source, periode)
                 for a in r["anomalies"]:
@@ -548,7 +712,9 @@ class ControleComptable:
                 resultats.append(r)
             return _fusion(resultats, self.p)
         r = await asyncio.to_thread(calcul)
-        r.update(sources=len(lectures) + len(balances), erreurs=erreurs, le=datetime.now(timezone.utc).isoformat(),
+        if self.p.get("nostro") and not releves:
+            erreurs.append("comptes correspondants déclarés, mais aucun relevé lisible (capacité tresorerie.releves)")
+        r.update(sources=len(lectures) + len(balances) + len(releves), erreurs=erreurs, le=datetime.now(timezone.utc).isoformat(),
                  periode_balance=per_balance if balances else None)
         self.dernier[filiale or "*"] = r
         return r
@@ -600,4 +766,6 @@ def generer_demo(today, rnd):
         ligne(piece, d, "251100", 0, 3_150_000, "Facture fournisseur 2291", "m.traore", "k.yao")
     ligne("PX-007", d, "251200", 95_000_000, 0, "Virement interne", "k.yao", "f.ndiaye")
     ligne("PX-007", d, "571000", 0, 95_000_000, "Virement interne", "k.yao", "f.ndiaye")
+    from .nostro import ecritures_demo
+    ecritures_demo(today, ligne)          # compte correspondant fictif 1120, rapproché avec ses relevés fictifs
     return out

@@ -37,6 +37,9 @@ ENTITIES = {
     "courriel": ["message_id", "boite", "de", "de_nom", "reply_to", "a", "objet", "recu_le", "texte",
                  "authentification", "pieces_jointes", "in_reply_to", "liens", "date_expediteur", "enveloppe_de"],
     "cellule_etat": ["etat", "periode", "poste", "libelle", "valeur", "devise"],
+    "mouvement_releve": ["nature", "releve", "sequence", "compte", "date", "date_valeur", "montant", "devise", "sens",
+                         "contrepassation", "reference", "reference_banque", "motif", "type", "numero", "page", "lot",
+                         "rang", "intermediaire", "annulation", "fichier"],
     "solde_compte": ["compte", "libelle", "periode", "solde_debiteur", "solde_crediteur", "devise"],
     "signal_client": ["client_id", "client", "segment", "agence", "anciennete_mois", "solde_moyen_3m", "solde_moyen_12m",
                       "operations_mois_3m", "operations_mois_12m", "nb_produits", "jours_depuis_derniere_operation",
@@ -88,6 +91,8 @@ CAPABILITIES = {
     "reporting.etats": ("etat_reglementaire", "États réglementaires produits (etat, periode)"),
     "messagerie.courriels": ("courriel", "Courriels reçus dans les boîtes partagées de la banque (depuis)"),
     "reporting.cellules": ("cellule_etat", "Valeurs des postes d'un état réglementaire produit (etat, periode)"),
+    "tresorerie.releves": ("mouvement_releve", "Relevés des comptes correspondants (nostro) : mouvements et soldes "
+                                               "(depuis)"),
     "comptabilite.balance": ("solde_compte", "Balance comptable de fin de période : soldes par compte (periode)"),
     "clients.signaux": ("signal_client", "Indicateurs d'activité des clients à la date d'arrêté (limite)"),
     "comptabilite.ecritures": ("ecriture_comptable", "Écritures comptables passées sur la période (jours)"),

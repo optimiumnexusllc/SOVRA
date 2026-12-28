@@ -2,6 +2,70 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.44.0 — Rapprochement des comptes correspondants (nostro), lecture du journal par tranches
+
+Ce tour lève deux limites laissées par la 3.43 : le rapprochement avec un relevé externe, et la troncature des gros journaux. Documentation : [docs/rapprochement-nostro.md](docs/rapprochement-nostro.md), [docs/controle-comptable.md](docs/controle-comptable.md).
+
+### Ce qui est livré
+- **Rapprochement nostro**. Chaque compte correspondant déclaré par la banque (`controle_comptable.nostro`) est rapproché avec ses relevés :
+  - relevés lus par la nouvelle capacité `tresorerie.releves`, au format MT940 / MT950 ou camt.053 (profil `swift`, opérations `releves_mt` et `releves_mx`) ;
+  - écritures du compte miroir prises dans le journal déjà lu par le contrôle permanent.
+- **Appariement déterministe et expliqué** : par référence d'abord, puis par montant et date quand un seul candidat existe de part et d'autre. Rien n'est apparié au hasard.
+- **Six nouvelles règles**, qui ouvrent des dossiers de la chaîne « Contrôle comptable » (justification, revue par la conformité, régularisation à quatre yeux) :
+  - mouvement du correspondant non comptabilisé ;
+  - écriture absente des relevés ;
+  - écart de montant ;
+  - doublon ;
+  - écart de solde non expliqué ;
+  - relevés incohérents ou manquants.
+- **Preuve de solde à la fin du mois** : solde du compte miroir = solde du relevé − suspens du relevé + suspens du compte miroir.
+- **Responsables des comptes** (`responsables_comptes`, et `responsables` par compte nostro) : la personne qui tient un compte ne justifie ni ne revoit l'anomalie de ce compte. Cela vaut aussi pour les anomalies de balance, qui n'avaient jusqu'ici aucune personne mise en cause.
+- **Lecture du journal par tranches** (`tranches_jours`, paramètres `du` et `au`) : un gros journal n'est plus coupé au plafond de lignes d'un seul appel. Les lignes sont réduites aux champs utiles dès la lecture.
+- **Console** :
+  - bloc « Comptes correspondants » sur la page Contrôle comptable : taux de rapprochement, suspens, écarts, dernier relevé, état de la preuve ;
+  - liste des clients d'un courriel « ambigu ».
+- **Démonstration** : un compte correspondant fictif, dont les relevés, le journal et la balance sont cohérents entre eux. Elle montre des frais non passés, un débit inconnu, un crédit attendu jamais reçu, un écart de montant et un doublon, avec une preuve de solde entièrement expliquée.
+
+### Corrections issues de la relecture indépendante
+- **camt.053** : une annulation (`RvslInd`) était inversée à tort. `CdtDbtInd` donne déjà le sens réel ; seuls `RD` et `RC` du MT940 inversent.
+- **Références trop permissives** : une date ou un mot partagé (« Loyer 122026 ») créait de faux doublons et de faux écarts. Une référence ne sert plus que si elle est discriminante ; les dates sont ignorées ; l'égalité exacte passe en premier ; les doublons ne sont déclarés qu'à la fin.
+- **Dédoublonnage des relevés** : deux frais identiques d'un même relevé étaient fusionnés, alors qu'un relevé livré en MT940 et en camt.053 était compté deux fois. Le dédoublonnage se fait désormais relevé par relevé, d'après son contenu.
+- **MT940** :
+  - le mouvement est daté à sa date d'entrée, et non plus de valeur ;
+  - les pages sont triées numériquement ;
+  - seules les clôtures finales comptent ;
+  - les exports sans enveloppe SWIFT sont lus.
+- **Fichier illisible** : son signalement était effacé par le filtre de période ; il est maintenant daté du dépôt. Un fichier XML avec DTD ou entité est refusé.
+- **Lecture par tranches** : une ligne à date illisible, ou un identifiant d'écriture partagé par toute une pièce, faisait disparaître des lignes. Plus aucune ligne n'est perdue.
+- **Filiales** : un compte est rapproché dans sa seule filiale (déclarée, ou celle dont les relevés le portent).
+- **Clé stable** : « aucun relevé » rouvrait un dossier chaque jour ; la clé ne change plus.
+- **Preuve de solde** :
+  - chaque côté a sa propre coupure ;
+  - un compte en contre-valeur n'est pas jugé ;
+  - un suspens proche du début de la fenêtre est compté comme incertain, et seul l'écart qui le dépasse ouvre un dossier.
+- **Comptes comparés strictement** : « 1120 » ne capte plus « 112099 », et un compte du relevé n'en capte plus un autre qui le contient.
+- **Performance** : appariement indexé (8 000 mouvements en moins d'une seconde).
+- **Démonstration** : elle couvrait 30 jours et ratait la fin de mois certains jours ; elle en couvre 42, vérifiés sur 100 jours consécutifs.
+- **Champs des relevés** : le modèle pivot ne gardait pas les champs propres aux relevés (fichier, rang, page, clôture intermédiaire). En production, leur dédoublonnage et le tri des pages auraient été faussés. Un test fait désormais passer les relevés par le modèle pivot.
+
+### Vérifié
+- Suite SOVRA Core : 679 tests passés, 10 ignorés, et 13 tests PostgreSQL non exécutables dans l’environnement de développement (ils tournent en intégration continue). Tests d’outillage : 186 passés, 1 ignoré.
+- Nouveaux tests (`tests/test_nostro.py`, 127) :
+  - lecture MT940 et camt.053 ;
+  - appariement, ambiguïtés, écarts, doublons ;
+  - preuve de solde (coupures, contre-valeur, bord de fenêtre) ;
+  - relevés incohérents, manquants, en retard, illisibles ;
+  - lecture par tranches ;
+  - filiales ;
+  - démonstration sur 100 jours.
+- Console compilée, contrastes vérifiés ; garde d'accessibilité : 0 violation WCAG 2.2 AA sur 20 pages × 2 thèmes.
+
+### Ce qui reste à faire
+- **Appariement un pour un** : un mouvement passé en plusieurs écritures (ou l'inverse) reste en suspens, à apparier par une personne.
+- **Calcul en mémoire** : la lecture par tranches évite la troncature, mais la mémoire croît avec le volume de la fenêtre. La lecture en flux à mémoire constante n'est pas faite.
+- **Délais en jours calendaires** : après un long week-end férié, des relevés peuvent être signalés en retard.
+- **Données réelles** : la DSI renseigne les motifs de fichiers des relevés et la banque déclare ses comptes correspondants, avec leurs responsables. La recette vérifie le résultat avant activation.
+
 ## 3.43.0 — Limites connues levées : balance, identification du client, enveloppes de journalisation
 
 Ce tour lève les limites que les versions 3.40 à 3.42 avaient déclarées. Documentation : [docs/controle-comptable.md](docs/controle-comptable.md), [docs/courriels-entrants.md](docs/courriels-entrants.md).

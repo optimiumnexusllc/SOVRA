@@ -42,7 +42,7 @@ type Productions = {
   readonly coherence?: Coherence; readonly verification?: Coherence & { readonly modifie_depuis_controles?: boolean }
   readonly concordance?: { readonly concordante: boolean; readonly empreinte: string; readonly obligation: { readonly statut: string; readonly manquants?: readonly string[]; readonly note?: string } | null }
   readonly note_revue?: Brouillon
-  readonly identification?: { readonly statut: string; readonly explication: string; readonly client_id?: string; readonly nom?: string; readonly segment?: string; readonly agence?: string }
+  readonly identification?: { readonly statut: string; readonly explication: string; readonly client_id?: string; readonly nom?: string; readonly segment?: string; readonly agence?: string; readonly clients?: readonly string[] }
   readonly tri?: TriCourriel; readonly synthese_courriel?: Brouillon; readonly lien?: { readonly reference: string; readonly id: string }
 }
 // courrier entrant : tri expliqué et signaux de fraude ; pièces jointes jamais ouvertes (nom, type, taille)
@@ -134,6 +134,7 @@ const LIB: Record<string, string> = {
   regularisation: 'Régularisation', escalade: 'Escalade', corrigee: 'Corrigée', escaladee: 'Escaladée (enquête)',
   equilibre: 'Pièce déséquilibrée', separation: 'Séparation des tâches', hors_heures: 'Hors heures ouvrées', antidatage: 'Antidatage',
   doublon: 'Doublon', montant_rond: 'Montant rond', atypique: 'Montant atypique', compte_sensible: 'Compte sensible', benford: 'Loi de Benford', balance_equilibre: 'Balance déséquilibrée', sens_anormal: 'Solde de sens anormal', attente_a_apurer: 'Compte d’attente à apurer',
+  nostro_suspens_releve: 'Mouvement du correspondant non comptabilisé', nostro_suspens_livre: 'Écriture absente des relevés', nostro_ecart_montant: 'Écart de montant avec le correspondant', nostro_doublon: 'Mouvement comptabilisé deux fois', nostro_ecart_solde: 'Écart de solde non expliqué', nostro_releve_incomplet: 'Relevés incohérents ou manquants',
   approvisionnement: 'Approvisionnement', remontee: 'Remontée de fonds', execute: 'Exécutée',
   repondre: 'Répondre', ouvrir_reclamation: 'Ouvrir une réclamation', transmettre: 'Transmettre', classer: 'Classer',
   signaler_fraude: 'Signaler à la conformité', repondu: 'Répondu', reclamation_ouverte: 'Réclamation ouverte', transmis: 'Transmis',
@@ -629,6 +630,7 @@ function ProductionsVue({ d }: { d: Dossier }): JSX.Element {
       <div className="flex flex-wrap items-center gap-2 text-sm"><Badge tone={TON_IDENT[p.identification.statut] ?? 'neutral'}>{LIB_IDENT[p.identification.statut] ?? p.identification.statut}</Badge>
         {p.identification.client_id && <span><b>{p.identification.nom}</b> <span className="font-mono text-xs text-muted">{p.identification.client_id}</span>{p.identification.agence ? <span className="text-xs text-muted"> · agence {p.identification.agence}</span> : null}</span>}</div>
       <div className="mt-1 text-xs text-muted">{p.identification.explication}</div>
+      {p.identification.clients?.length ? <div className="mt-1 text-xs">Clients qui partagent l’adresse : <span className="font-mono">{p.identification.clients.join(', ')}</span></div> : null}
     </Bloc>}
     <BlocBrouillon b={p.synthese_courriel} titre="Résumé et brouillon de réponse" />
     {p.lien && <Bloc titre="Réclamation ouverte" source="regles"><div className="text-sm">Réclamation <b>{p.lien.reference}</b> ouverte à partir de ce courriel (canal : courriel), pré-remplie pour son instruction.</div></Bloc>}
