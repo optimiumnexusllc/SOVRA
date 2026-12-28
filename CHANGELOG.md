@@ -2,6 +2,22 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.46.1 — Installation bornée dans le temps
+
+Republication de la 3.46.0, à contenu fonctionnel identique.
+
+- **Pourquoi** : la recette tout-en-un de la 3.46.0 est restée bloquée deux heures à l'étape « Dépendances » de la machine de recette (mise à jour des paquets système), jusqu'à son délai maximal. La publication de la 3.46.0 n'a donc pas eu lieu. CI et recette Kubernetes étaient vertes, et le cœur démarre normalement hors démonstration.
+- **Correction** : les commandes du gestionnaire de paquets sont bornées dans le temps, dans `install.sh` et `bootstrap.sh` :
+  - verrou apt attendu 5 minutes au plus ;
+  - délais réseau et nouvelles tentatives ;
+  - 20 minutes au plus par commande (réglable par `SOVRA_PKG_DELAI`).
+
+  Un miroir muet ou un verrou tenu par les mises à jour automatiques fait désormais échouer l'installation avec un message clair, au lieu de la bloquer sans fin.
+- **Vérifié** :
+  - syntaxe des scripts ;
+  - tests d'outillage ;
+  - suite SOVRA Core inchangée depuis la 3.46.0 (785 tests passés).
+
 ## 3.46.0 — Créances en souffrance : classement réglementaire et dépréciations minimales (UMOA, CEMAC)
 
 Nouveau chantier. Documentation : [docs/creances-en-souffrance.md](docs/creances-en-souffrance.md). Contenu réglementaire paraphrasé, pas un avis juridique : la banque vérifie chaque paramètre contre le texte officiel à la recette.

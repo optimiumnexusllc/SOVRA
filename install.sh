@@ -104,18 +104,29 @@ esac
 ok "$PRETTY_NAME ($(uname -m))"
 [[ "$(uname -m)" =~ ^(x86_64|aarch64)$ ]] || die "Architecture non prise en charge : $(uname -m)"
 
+# Gestionnaire de paquets BORNÉ dans le temps : un miroir muet ou un verrou tenu (mises à jour automatiques) fait
+# échouer l'installation avec un message clair au lieu de la bloquer sans fin.
+APT_OPTS=(-o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60)
+PKG_DELAI="${SOVRA_PKG_DELAI:-1200}"   # secondes, par commande
+
+apt_update() {
+  timeout "$PKG_DELAI" apt-get "${APT_OPTS[@]}" update -qq >/dev/null \
+    || die "Mise à jour des dépôts de paquets impossible ou trop longue (${PKG_DELAI} s) : vérifier le miroir et le verrou apt (mises à jour automatiques en cours ?)."
+}
+
 pkg_install() {
   if [[ "$OS_FAMILY" == "debian" ]]; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
+    DEBIAN_FRONTEND=noninteractive timeout "$PKG_DELAI" apt-get "${APT_OPTS[@]}" install -y -qq "$@" >/dev/null \
+      || die "Installation des paquets impossible ou trop longue (${PKG_DELAI} s) : $*"
   else
-    dnf install -y -q "$@" >/dev/null
+    timeout "$PKG_DELAI" dnf install -y -q "$@" >/dev/null || die "Installation des paquets impossible ou trop longue : $*"
   fi
 }
 
 # ── 2. Dépendances ──────────────────────────────────────────────────────────
 step "2/8 · Dépendances"
 if [[ -z "$BUNDLE" ]]; then
-  [[ "$OS_FAMILY" == "debian" ]] && apt-get update -qq >/dev/null
+  [[ "$OS_FAMILY" == "debian" ]] && apt_update
   pkg_install curl openssl ca-certificates tar gzip
   if [[ "$OS_FAMILY" == "debian" ]]; then pkg_install python3 python3-yaml python3-cryptography iproute2
   else pkg_install python3 python3-pyyaml python3-cryptography iproute; fi
@@ -133,7 +144,7 @@ if ! have docker || ! docker compose version >/dev/null 2>&1; then
     chmod a+r /etc/apt/keyrings/docker.asc
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${ID} ${VERSION_CODENAME} stable" \
       > /etc/apt/sources.list.d/docker.list
-    apt-get update -qq >/dev/null
+    apt_update
   else
     dnf install -y -q dnf-plugins-core >/dev/null
     dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo >/dev/null
@@ -166,7 +177,7 @@ if [[ "$GPU_VENDOR" == "nvidia" && "$NV_RT" == "False" && "$ACCEL" != "cpu" && "
       curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
         | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
         > /etc/apt/sources.list.d/nvidia-container-toolkit.list
-      apt-get update -qq >/dev/null
+      apt_update
     else
       curl -fsSL https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo \
         > /etc/yum.repos.d/nvidia-container-toolkit.repo

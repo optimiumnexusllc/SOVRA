@@ -206,7 +206,10 @@ outils() {  # outils requis selon la source ; installés depuis les dépôts du 
   local paquets=("${manquants[@]/sha256sum/coreutils}")
   info "Installation des outils absents : ${paquets[*]}"
   if command -v apt-get >/dev/null; then
-    apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${paquets[@]}" ca-certificates >/dev/null
+    local o=(-o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60)
+    timeout 1200 apt-get "${o[@]}" update -qq >/dev/null \
+      && DEBIAN_FRONTEND=noninteractive timeout 1200 apt-get "${o[@]}" install -y -qq "${paquets[@]}" ca-certificates >/dev/null \
+      || meurt "Installation des outils impossible ou trop longue (miroir apt muet ou verrou tenu)."
   elif command -v dnf >/dev/null; then
     dnf install -y -q "${paquets[@]}" ca-certificates >/dev/null
   fi
