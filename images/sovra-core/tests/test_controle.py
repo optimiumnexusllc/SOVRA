@@ -415,9 +415,13 @@ def test_balance_periode_normalisee_ecarts_signales_et_delai_de_cloture():
     # balance vide (format de période inattendu) : jamais « rien à signaler » en silence
     r = run(ControleComptable({"balance_delai_jours": 0}).executer(Reg([dict(x, periode="1999-01") for x in bal])))
     assert any("vide" in e for e in r["erreurs"]) and not r["regles"]["balance_equilibre"]["active"]
-    # délai de clôture : avant J+n, c'est le mois précédent qui est lu
-    run(ControleComptable({"balance_delai_jours": 28}).executer(Reg(bal)))
-    assert vu["periode"] == derniere_periode("mensuelle", date.today() - timedelta(days=28))
+    # délai de clôture en jours ouvrés depuis le début du mois : avant J+n ouvrés, c'est M-2 qui est lu
+    from app.feries import jours_ouvres_entre
+    run(ControleComptable({"balance_delai_jours": 20}).executer(Reg(bal)))
+    debut_mois = date.today().replace(day=1)
+    attendu = derniere_periode("mensuelle", debut_mois - timedelta(days=1)) \
+        if jours_ouvres_entre(debut_mois - timedelta(days=1), date.today()) < 20 else derniere_periode("mensuelle")
+    assert vu["periode"] == attendu
 
 
 def test_pas_rond_par_devise_et_racines_entre_guillemets():

@@ -350,7 +350,7 @@ def test_responsable_du_compte_mis_en_cause_sur_la_balance():
         ControleComptable({"responsables_comptes": {47: ["x"]}})
 
 
-@pytest.mark.parametrize("auj", [date(2026, 12, 28) + timedelta(days=k) for k in range(0, 100)])
+@pytest.mark.parametrize("auj", [date(2026, 12, 28) + timedelta(days=k) for k in range(0, 160)])
 def test_demonstration_coherente_tous_les_jours(auj):
     """Fin et début de mois, week-ends : preuve de solde faite et expliquée, mêmes anomalies voulues."""
     from app.etats import generer_balance
@@ -360,9 +360,11 @@ def test_demonstration_coherente_tous_les_jours(auj):
     fin = auj.replace(day=1) - timedelta(days=1)
     bal = generer_balance(fin.strftime("%Y-%m"), auj)
     assert abs(sum(b["solde_debiteur"] - b["solde_crediteur"] for b in bal)) < 1       # balance toujours équilibrée
-    r = N.rapprocher(rel, jr, cfg, auj, auj - timedelta(days=31), bal, fin)
+    from app.feries import Calendrier
+    r = N.rapprocher(rel, jr, cfg, auj, auj - timedelta(days=31), bal, fin, cal=Calendrier("CI"))
     p = r["synthese"]["preuve"]
     assert p["faite"] and p["ecart_non_explique"] == 0, p
+    assert r["synthese"]["par_lot"] == 1 and r["synthese"]["ecritures_en_lot"] == 3
     assert sorted(a["regle"] for a in r["anomalies"]) == [
         "nostro_doublon", "nostro_ecart_montant", "nostro_suspens_livre", "nostro_suspens_releve", "nostro_suspens_releve"]
 
@@ -426,3 +428,117 @@ def test_champs_des_releves_conserves_par_le_modele_pivot_et_deux_sources_identi
     rel = [dict(x, _source="sw:releves_mt") for x in pivot] + [dict(x, _source="sw:releves_mx") for x in pivot]
     r = N.rapprocher(rel, jr, CFG, date(2026, 12, 12), DEBUT)
     assert r["synthese"]["mouvements"] == 3 and r["synthese"]["rapproches"] == 1
+
+
+def test_jours_ouvres_feries_et_ponts():
+    from app.feries import Calendrier, jours_ouvres_entre
+    cal = Calendrier("CI")
+    # vendredi 24/12/2026 → lundi 28/12/2026 : 25 décembre férié, week-end : 1 seul jour ouvré (le 28)
+    assert jours_ouvres_entre(date(2026, 12, 24), date(2026, 12, 28), cal) == 1
+    assert jours_ouvres_entre(date(2026, 12, 24), date(2026, 12, 28)) == 2        # sans calendrier : lundi à vendredi
+    vieux = _solde("solde_cloture", date(2026, 12, 24), 10, "R")
+    r = N.rapprocher([vieux], [], CFG, date(2026, 12, 28), DEBUT, cal=cal)
+    assert not any("retard" in a["texte"] for a in r["anomalies"])                 # pas de faux retard après Noël
+    m = mvt(date(2026, 12, 23), 100, "debit", banque="Q")
+    assert not N.rapprocher([m, vieux], [], CFG, date(2026, 12, 28), DEBUT, cal=cal)["anomalies"]   # 2 ouvrés : pas encore
+    assert [a["regle"] for a in N.rapprocher([m, vieux], [], CFG, date(2026, 12, 29), DEBUT, cal=cal)["anomalies"]] == \
+        ["nostro_suspens_releve"]                                                   # 3 jours ouvrés : signalé
+    zero = N.valider_comptes([{**CFG, "suspens_jours": 0}])[0]
+    assert N.rapprocher([mvt(AUJ, 5, "debit", banque="Z0")], [], zero, AUJ, DEBUT)["anomalies"][0]["regle"] == \
+        "nostro_suspens_releve"                                                     # 0 : signalé le jour même
+    # bornes de la 3.44 toujours admises (une configuration existante démarre)
+    N.valider_comptes([{**CFG, "suspens_jours": 60, "retard_releve_jours": 30}])
+    ControleComptable({"balance_delai_jours": 28})
+
+
+def test_lots_reference_piece_et_virement_eclate():
+    j = AUJ - timedelta(days=12)
+    rel = [mvt(j, 3_000_000, "credit", "REM2026771"),                              # remise : 3 écritures
+           mvt(j, 400_000, "debit", "SPLIT88123"), mvt(j, 600_000, "debit", "SPLIT88123"),   # virement éclaté
+           mvt(j, 1_750_000, "debit", banque="PX")]                                 # pièce de 2 lignes, sans référence
+    jr = [ec("A1", j, debit=1_000_000, lib="REM2026771 lot 1"), ec("A2", j, debit=1_500_000, lib="REM2026771 lot 2"),
+          ec("A3", j + timedelta(days=1), debit=500_000, lib="REM2026771 lot 3"),
+          ec("B1", j, credit=1_000_000, lib="Virement SPLIT88123"),
+          dict(ec("C1", j, credit=1_000_000), piece="PIECE-77"), dict(ec("C2", j, credit=750_000), piece="PIECE-77")]
+    r = N.rapprocher(rel, jr, CFG, AUJ, DEBUT)
+    s = r["synthese"]
+    assert s["par_lot"] == 3 and s["rapproches"] == 4 and s["ecritures_en_lot"] == 6 and s["mouvements_en_lot"] == 4
+    assert not [a for a in r["anomalies"] if a["regle"] != "nostro_releve_incomplet"]
+    # somme différente : pas de lot, rien n'est forcé
+    r = N.rapprocher(rel[:1], jr[:2], CFG, AUJ, DEBUT)
+    assert r["synthese"]["par_lot"] == 0 and r["synthese"]["suspens_releve"]["nombre"] == 1
+    # une partie seulement des écritures du lot est proche : pas de lot partiel
+    loin = [jr[0], jr[1], dict(jr[2], date=str(j + timedelta(days=9)))]
+    assert N.rapprocher(rel[:1], loin, CFG, AUJ, DEBUT)["synthese"]["par_lot"] == 0
+
+
+def test_preuve_de_solde_avec_un_lot_a_cheval_sur_la_fin_de_mois():
+    fin = date(2026, 11, 30)
+    rel = [_solde("solde_ouverture", fin, 0, "R30"), mvt(fin, 3_000, "credit", "REM5550012", releve="R30"),
+           _solde("solde_cloture", fin, 3_000, "R30")]
+    jr = [ec("A", fin, debit=2_000, lib="REM5550012"), ec("B", fin + timedelta(days=1), debit=1_000, lib="REM5550012")]
+    bal = [{"compte": "1120", "solde_debiteur": 2_000, "solde_crediteur": 0}]
+    p = N.rapprocher(rel, jr, CFG, AUJ, date(2026, 11, 10), bal, fin)["synthese"]["preuve"]
+    # le lot n'est complet que le 1er décembre : à fin novembre, le mouvement et l'écriture A sont en suspens
+    assert p["faite"] and p["ecart_non_explique"] == 0 and p["suspens_releve"] == 3_000 and p["suspens_livre"] == 2_000
+
+
+def test_lot_par_piece_ne_casse_pas_les_appariements_un_pour_un():
+    j = AUJ - timedelta(days=12)
+    # 1. pièce de saisie groupée 400 000 + 600 000, et trois mouvements 400 000, 600 000 et 1 000 000
+    rel = [mvt(j, 400_000, "debit", banque="A"), mvt(j, 600_000, "debit", banque="B"), mvt(j, 1_000_000, "debit", banque="C")]
+    jr = [dict(ec("L1", j, credit=400_000), piece="BATCH-1"), dict(ec("L2", j, credit=600_000), piece="BATCH-1")]
+    s = N.rapprocher(rel, jr, CFG, AUJ, DEBUT)["synthese"]
+    assert s["par_montant_date"] == 2 and s["par_lot"] == 0 and s["suspens_releve"]["nombre"] == 1
+    # 2. une écriture isolée de même montant que la pièce : concurrente, pas de lot ; l'isolée est rapprochée 1:1
+    rel = [mvt(j, 1_000_000, "debit", banque="D")]
+    jr = [dict(ec("P1", j, credit=600_000), piece="P1"), dict(ec("P2", j, credit=400_000), piece="P1"), ec("E", j, credit=1_000_000)]
+    s = N.rapprocher(rel, jr, CFG, AUJ, DEBUT)["synthese"]
+    assert s["par_lot"] == 0 and s["par_montant_date"] == 1 and s["suspens_livre"]["nombre"] == 2
+
+
+def test_lot_par_piece_jamais_partiel_ni_de_net_nul():
+    j = AUJ - timedelta(days=12)
+    rel = [mvt(j, 500_000, "debit", "VIR5550123"), mvt(j, 500_000, "debit", banque="X")]
+    jr = [dict(ec("L1", j, credit=500_000, lib="VIR5550123"), piece="PZ"), dict(ec("L2", j, credit=300_000), piece="PZ"),
+          dict(ec("L3", j, credit=200_000), piece="PZ")]
+    s = N.rapprocher(rel, jr, CFG, AUJ, DEBUT)["synthese"]
+    assert s["par_reference"] == 1 and s["par_lot"] == 0                         # L1 prise : la pièce n'est plus entière
+    rel = [mvt(j, 1_000_000, "debit", banque="Y")]
+    jr = [dict(ec("C1", j, credit=600_000), piece="P2"), dict(ec("C2", j, credit=400_000), piece="P2"),
+          dict(ec("C3", j, debit=1_000_000), piece="P2")]                       # contrepassation dans la pièce
+    assert N.rapprocher(rel, jr, CFG, AUJ, DEBUT)["synthese"]["par_lot"] == 0
+
+
+def test_lot_reference_avec_frais_de_sens_oppose():
+    j = AUJ - timedelta(days=12)
+    rel = [mvt(j, 3_000_000, "credit", "REM2026771"), mvt(j, 5_000, "debit", "REM2026771")]
+    jr = [ec("A1", j, debit=2_000_000, lib="REM2026771"), ec("A2", j, debit=1_000_000, lib="REM2026771"),
+          ec("F1", j, credit=5_000, lib="Frais REM2026771")]
+    r = N.rapprocher(rel, jr, CFG, AUJ, DEBUT)
+    s = r["synthese"]
+    assert s["par_lot"] == 1 and s["rapproches"] == 2 and s["suspens_releve"]["nombre"] == 0 and s["suspens_livre"]["nombre"] == 0
+
+
+def test_balance_m1_toujours_lue_avant_la_fin_du_mois():
+    from app.feries import Calendrier, jours_ouvres_entre
+    cal = Calendrier("CI")
+    from app.controle_comptable import periode_balance
+    # mai 2026 : 17 jours ouvrés en Côte d'Ivoire ; avec un délai de 20, avril est lu le dernier jour ouvré (29 mai)
+    assert jours_ouvres_entre(date(2026, 4, 30), date(2026, 5, 31), cal) < 20
+    assert periode_balance(date(2026, 5, 28), 20, cal) == "2026-03"
+    assert periode_balance(date(2026, 5, 29), 20, cal) == "2026-04"
+    # délai de 7 jours ouvrés : 2 janvier 2027 → novembre ; 12 janvier 2027 → décembre
+    assert periode_balance(date(2027, 1, 4), 7, cal) == "2026-11" and periode_balance(date(2027, 1, 12), 7, cal) == "2026-12"
+    assert periode_balance(date(2027, 1, 1), 0, cal) == "2026-12"
+
+
+def test_lots_par_piece_rapides_sur_gros_volumes():
+    import time
+    j0 = AUJ - timedelta(days=20)
+    n = 6000
+    rel = [mvt(j0 + timedelta(days=k % 15), 2000 + 2 * k, "debit", banque=f"B{k}") for k in range(n)]
+    jr = [dict(ec(f"E{k}{h}", j0 + timedelta(days=k % 15), credit=1000 + k), piece=f"P{k}") for k in range(n) for h in "ab"]
+    t = time.perf_counter()
+    s = N.rapprocher(rel, jr, CFG, AUJ, DEBUT)["synthese"]
+    assert s["par_lot"] == n and time.perf_counter() - t < 10

@@ -28,6 +28,7 @@ type Nostro = {
   readonly correspondant: string; readonly compte: string; readonly compte_releve: string; readonly devise: string | null
   readonly mouvements: number; readonly rapproches: number; readonly par_reference: number; readonly par_montant_date: number
   readonly ecarts_montant: number; readonly doublons: number; readonly taux_rapprochement: number
+  readonly par_lot?: number; readonly ecritures_en_lot?: number; readonly mouvements_en_lot?: number
   readonly suspens_releve: Suspens; readonly suspens_livre: Suspens; readonly preuve: Preuve
   readonly dernier_solde: { readonly date: string; readonly montant: number } | null; readonly lecture_complete: boolean
   readonly filiale?: string | null
@@ -225,7 +226,7 @@ function BlocNostro({ comptes }: { comptes: readonly Nostro[] }): JSX.Element {
   return (
     <Card className="p-5">
       <div className="label">Comptes correspondants (nostro)</div>
-      <p className="mt-1 text-xs text-muted">Relevés du correspondant (MT940, camt.053) rapprochés avec le compte miroir : par référence, puis par montant et date quand un seul candidat existe de part et d’autre. Preuve de solde à la fin du mois.</p>
+      <p className="mt-1 text-xs text-muted">Relevés du correspondant (MT940, camt.053) rapprochés avec le compte miroir : par référence, par lot (remise, virement éclaté, pièce de plusieurs lignes), puis par montant et date quand un seul candidat existe de part et d’autre. Délais en jours ouvrés. Preuve de solde à la fin du mois.</p>
       {comptes.map(c => {
         const dev = c.devise ?? ''
         return (
@@ -238,6 +239,7 @@ function BlocNostro({ comptes }: { comptes: readonly Nostro[] }): JSX.Element {
               <caption className="sr-only">Rapprochement du compte {c.compte} avec les relevés de {c.correspondant}</caption>
               <tbody>
                 <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Rapprochés</th><td className="text-right tabular-nums">{c.rapproches} / {c.mouvements} ({num(c.taux_rapprochement * PCT, 1)} %)</td></tr>
+                {c.par_lot ? <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Dont en lot</th><td className="text-right tabular-nums">{c.par_lot} lot(s) · {c.mouvements_en_lot ?? 0} mouvement(s) ↔ {c.ecritures_en_lot ?? 0} écriture(s)</td></tr> : null}
                 <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Suspens du relevé</th><td className="text-right tabular-nums">{c.suspens_releve.nombre} · {num(c.suspens_releve.montant)} {dev}</td></tr>
                 <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Suspens du compte miroir</th><td className="text-right tabular-nums">{c.suspens_livre.nombre} · {num(c.suspens_livre.montant)} {dev}</td></tr>
                 <tr className="border-t border-line"><th scope="row" className="py-1 font-normal text-muted">Écarts de montant · doublons</th><td className="text-right tabular-nums">{c.ecarts_montant} · {c.doublons}</td></tr>

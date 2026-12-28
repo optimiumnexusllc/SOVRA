@@ -68,3 +68,19 @@ class Calendrier:
         """Fériés estimés que la banque n'a pas encore confirmés (ajout explicite à la même date)."""
         confirmes = {a["date"] for a in self.ajouts}
         return [{"date": k, **v} for k, v in self.feries(annee).items() if v["estime"] and k not in confirmes]
+
+
+def ouvre(d, cal=None):
+    return cal.ouvre(d) if cal is not None else d.weekday() < 5
+
+
+def jours_ouvres_entre(a, b, cal=None):
+    """Jours ouvrés écoulés de a (exclu) à b (inclus) ; négatif si b précède a. Sans calendrier : lundi à vendredi."""
+    from datetime import timedelta
+    if b < a:
+        return -jours_ouvres_entre(b, a, cal)
+    n, d = 0, a
+    while d < b:
+        d += timedelta(days=1)
+        n += ouvre(d, cal)
+    return n

@@ -88,16 +88,7 @@ def ajouter_jours_ouvres(debut, n, cal=None):
     return d
 
 
-def jours_ouvres_entre(a, b, cal=None):
-    """Jours ouvrés écoulés de a (exclu) à b (inclus) ; négatif si b précède a."""
-    if b < a:
-        return -jours_ouvres_entre(b, a, cal)
-    n, d = 0, a
-    while d < b:
-        d += timedelta(days=1)
-        if (cal.ouvre(d) if cal is not None else d.weekday() < 5):
-            n += 1
-    return n
+from .feries import jours_ouvres_entre  # noqa: E402,F401 — une seule définition (feries), réexportée ici
 
 
 def _date(v):

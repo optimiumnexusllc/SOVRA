@@ -36,9 +36,16 @@ Un crédit au relevé (le correspondant crédite la banque) correspond à un **d
    - même montant : rapproché ;
    - montant différent : écart de montant ;
    - deux écritures pour un même mouvement : doublon. Les doublons ne sont déclarés qu'à la fin, quand aucun autre mouvement ne réclame l'écriture.
-2. **Par montant et date** : même sens, même montant, dates proches, et **un seul candidat de part et d'autre**. Quand plusieurs candidats existent, rien n'est apparié au hasard : le mouvement reste en suspens avec la mention « plusieurs candidats ».
+2. **Par lot désigné par une référence**, en somme exacte, même sens, dates proches. Il n'y a aucune recherche de combinaison au hasard, et un groupe n'est rapproché que s'il est repris en entier :
+   - un mouvement ↔ toutes les écritures de même sens qui portent sa référence (une remise passée ligne à ligne). Une écriture de frais de sens opposé qui reprend la référence ne défait pas le lot ;
+   - une écriture ↔ tous les mouvements de même sens qui portent sa référence (un virement éclaté par le correspondant).
+3. **Par montant et date** : même sens, même montant, dates proches, et **un seul candidat de part et d'autre**. Quand plusieurs candidats existent, rien n'est apparié au hasard : le mouvement reste en suspens avec la mention « plusieurs candidats ».
 
-Ce qui reste non apparié est un **suspens**, daté et vieilli. Un suspens n'est signalé qu'après `suspens_jours` jours (5 par défaut), le temps normal de comptabilisation. Un mouvement proche du début de la fenêtre de lecture n'est pas signalé, car sa contrepartie peut se trouver juste avant la fenêtre.
+4. **Par pièce**, en dernier, car c'est la preuve la plus faible. Une pièce de plusieurs lignes au compte miroir est rapprochée d'un mouvement de même total aux conditions suivantes :
+   - toutes ses lignes sont libres et de même sens (une pièce partiellement rapprochée, ou qui porte une contrepassation, ne l'est jamais) ;
+   - le mouvement est le seul candidat, et aucune autre pièce ni écriture de même montant n'est proche de lui.
+
+Ce qui reste non apparié est un **suspens**, daté et vieilli. Un suspens est signalé à partir de `suspens_jours` **jours ouvrés** (3 par défaut, 0 = le jour même), le temps normal de comptabilisation. Les jours ouvrés sont ceux du siège : week-ends et jours fériés du profil réglementaire, y compris les fêtes estimées que la banque confirme ou corrige. Un pont ou une fête ne fait donc pas signaler de faux suspens ni de faux retard. La tolérance d'appariement (`tolerance_jours`) reste en jours calendaires, car elle mesure l'écart entre deux dates. Un mouvement proche du début de la fenêtre de lecture n'est pas signalé, car sa contrepartie peut se trouver juste avant la fenêtre.
 
 ## Preuve de solde
 
@@ -51,6 +58,7 @@ Ce qui reste non apparié est un **suspens**, daté et vieilli. Un suspens n'est
 - Un compte miroir tenu en contre-valeur dans la balance (autre devise que le compte) : la preuve n'est pas faite, et la raison est affichée.
 - Un suspens proche du début de la fenêtre peut avoir sa contrepartie juste avant : son montant est compté comme **incertain**, et seul l'écart qui le dépasse ouvre un dossier.
 - Un écart de montant compte des deux côtés.
+- Un lot n'est rapproché à la fin du mois que s'il est complet des deux côtés ; sinon chacun de ses éléments déjà passé est un suspens.
 - Ce qui reste est un **écart non expliqué** (règle critique).
 - La preuve n'est pas faite, et la raison est affichée, si la balance n'est pas lue, si le compte miroir n'y figure pas, ou si aucun relevé n'est clôturé près de la fin du mois.
 
@@ -81,9 +89,9 @@ controle_comptable:
       filiale: CI                                 # facultatif : filiale qui tient le compte (mode groupe)
       devise: EUR
       correspondant: Banque correspondante
-      tolerance_jours: 3          # écart de dates admis pour apparier (0 à 10)
-      suspens_jours: 5            # délai avant de signaler un suspens (0 à 60)
-      retard_releve_jours: 4      # relevés en retard au-delà (1 à 30)
+      tolerance_jours: 3          # écart de dates admis pour apparier, en jours calendaires (0 à 10)
+      suspens_jours: 3            # délai avant de signaler un suspens, en jours ouvrés (0 à 40)
+      retard_releve_jours: 2      # relevés en retard au-delà, en jours ouvrés (1 à 20)
       responsables: [t.kone]      # identifiants du journal de qui tient le compte
   responsables_comptes:           # facultatif : responsables par racine de compte (balance et nostro)
     "47": [k.yao]
@@ -109,6 +117,7 @@ Les anomalies apparaissent avec les autres règles et ouvrent les mêmes dossier
 ## Démonstration
 
 La démonstration utilise un compte correspondant **fictif** (« Banque correspondante Démo », compte miroir 1120), avec des relevés journaliers fictifs cohérents avec le journal et la balance de démonstration. Elle montre :
+- une remise reçue en un mouvement et passée en trois écritures, rapprochée en lot ;
 - des frais du correspondant non passés ;
 - un débit inconnu ;
 - un crédit attendu jamais reçu ;
@@ -118,10 +127,10 @@ La démonstration utilise un compte correspondant **fictif** (« Banque correspo
 
 ## Limites connues
 
-- L'appariement « un pour un » ne regroupe pas plusieurs écritures pour un mouvement (ou l'inverse), par exemple un virement groupé passé en plusieurs écritures : ces cas restent en suspens, à apparier par une personne.
+- Un lot comptabilisé deux fois (une remise passée en double, ligne à ligne) n'est pas reconnu comme doublon : ses écritures restent en suspens, ce qui le signale quand même.
+- Un lot sans référence commune ni pièce commune (plusieurs écritures sans rapport dont la somme égale un mouvement) n'est jamais deviné : il reste en suspens, à apparier par une personne.
 - Les mouvements plus anciens que la fenêtre de lecture (31 jours par défaut) ne sont pas vus. Un suspens antérieur peut expliquer une partie d'un écart de solde : l'explication le mentionne.
 - Deux mouvements du relevé strictement identiques (même date, montant, sens et références) sont comptés une seule fois : un relevé qui ne porte pas de référence de la banque par mouvement doit être vérifié à la recette.
-- Les délais (`suspens_jours`, `retard_releve_jours`) sont comptés en jours calendaires : un long week-end férié peut faire signaler des relevés en retard.
 - Le nombre de fichiers lus par appel est plafonné (`fichiers_max` du connecteur) : un répertoire de relevés qui le dépasse doit être purgé ou découpé, ce que la recette vérifie.
 - Pour un écart de solde, sans responsables déclarés, aucune personne n'est mise en cause.
 - La compensation (chambre de compensation, monétique) et le mobile money suivent leur propre rapprochement ; ce module couvre les comptes correspondants.

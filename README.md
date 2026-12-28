@@ -11,7 +11,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 [![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.44.0-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.45.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
@@ -36,7 +36,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 | | |
 |---|---|
 | **Souveraine** | Modèles de langage, index, secrets et journaux restent dans l'infrastructure de la banque. Aucune télémétrie ; les adresses externes sont refusées sauf surcharge validée. Fonctionne en site isolé (air-gap). |
-| **Productive** | Chaînes de traitement de bout en bout — crédit, réclamations, revue KYC, recouvrement, fidélisation, commande de fonds, contrôle comptable, revue des états réglementaires, courrier entrant : l'IA calcule, qualifie et rédige les brouillons, les équipes relisent et décident ; délais en jours ouvrés, files, retards et part d'automatisation mesurés ; revues KYC à échéance, impayés et clients qui décrochent ouverts automatiquement, jamais en double ; trésorerie des agences et GAB prévue jour par jour (précision mesurée), commandes de fonds à quatre yeux ; contrôle permanent des écritures comptables par des règles expliquées, régularisations à quatre yeux ; comptes correspondants (nostro) rapprochés chaque jour avec les relevés MT940 / camt.053, preuve de solde à la fin du mois ; états réglementaires contrôlés avant dépôt (cohérence interne, rapprochement avec la balance, ratios recalculés et comparés aux normes du pack), dépôt approuvé à quatre yeux et version déposée vérifiée par empreinte ; courriels des boîtes partagées triés (catégorie, service, échéance) avec signaux de fraude expliqués, sans aucun envoi par l'IA. |
+| **Productive** | Chaînes de traitement de bout en bout — crédit, réclamations, revue KYC, recouvrement, fidélisation, commande de fonds, contrôle comptable, revue des états réglementaires, courrier entrant : l'IA calcule, qualifie et rédige les brouillons, les équipes relisent et décident ; délais en jours ouvrés, files, retards et part d'automatisation mesurés ; revues KYC à échéance, impayés et clients qui décrochent ouverts automatiquement, jamais en double ; trésorerie des agences et GAB prévue jour par jour (précision mesurée), commandes de fonds à quatre yeux ; contrôle permanent des écritures comptables par des règles expliquées, régularisations à quatre yeux ; comptes correspondants (nostro) rapprochés chaque jour avec les relevés MT940 / camt.053, y compris par lots, délais en jours ouvrés, preuve de solde à la fin du mois ; états réglementaires contrôlés avant dépôt (cohérence interne, rapprochement avec la balance, ratios recalculés et comparés aux normes du pack), dépôt approuvé à quatre yeux et version déposée vérifiée par empreinte ; courriels des boîtes partagées triés (catégorie, service, échéance) avec signaux de fraude expliqués, sans aucun envoi par l'IA. |
 | **Sous contrôle humain** | L'IA propose, les personnes habilitées décident : toute action engageante passe par une validation « quatre yeux » avec matrice de délégation, délais et escalade. Jamais d'approbation automatique. |
 | **Traçable** | Chaque échange IA est tracé ; le journal d'audit est chaîné et scellé, exportable pour l'inspection ; documentation de conformité IA (AI Act) générée. |
 | **Adaptée au terrain** | Packs réglementaires UMOA et CEMAC, connecteurs en lecture seule aux core banking du marché (Amplitude, Carthago, Finacle…), mobile money, SWIFT, bureaux de crédit. |
@@ -161,7 +161,7 @@ sudo sovra rollback                                  # retour à la version d'av
 
 </details>
 
-> Captures de la console réalisées en mode démonstration (version 3.44.0, données fictives). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
+> Captures de la console réalisées en mode démonstration (version 3.45.0, données fictives). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
 
 ## Marque blanche
 

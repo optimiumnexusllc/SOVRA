@@ -74,7 +74,7 @@ PARAMETRES = {"jours": 31, "heure_debut": 7, "heure_fin": 20, "antidatage_jours"
               "comptes_sensibles": [], "benford_min_ecritures": 300, "tolerance_equilibre": 0.5,
               "max_anomalies": 500, "fuseau": "UTC", "intervalle_min_s": 60,
               "natures": {}, "comptes_attente": [], "attente_seuil": 0.5, "montant_rond_min_par_devise": {},
-              "pas_rond_par_devise": {}, "balance_delai_jours": 10, "responsables_comptes": {}, "nostro": []}
+              "pas_rond_par_devise": {}, "balance_delai_jours": 7, "responsables_comptes": {}, "nostro": []}
 # Démonstration : natures et comptes d'attente du PLAN FICTIF de la démonstration (aucun plan comptable officiel)
 CONFIG_DEMO = {"natures": {"10": "debiteur", "25": "crediteur"}, "comptes_attente": ["47"], "balance_delai_jours": 0,
                "nostro": [{"compte_releve": "CI000DEMO0000000184750", "compte": "1120", "devise": "XOF",
@@ -354,14 +354,14 @@ def responsables(p, compte):
 
 
 def controler_nostro(releves, journal, p, auj, debut, balance=None, fin_mois=None, source="", tronque=False,
-                     comptes=None):
+                     comptes=None, cal=None):
     """Rapprochement des comptes correspondants (voir nostro.py) → résultat au format du contrôle."""
     from .nostro import rapprocher
     anomalies, syntheses = [], []
     stats = _stats(p, nostro=bool(p.get("nostro")))
     for cfg in (p.get("nostro") or []) if comptes is None else comptes:
         cfg = {**cfg, "responsables": sorted(set(cfg.get("responsables") or []) | set(responsables(p, cfg["compte"])))}
-        r = rapprocher(releves, journal, cfg, auj, debut, balance, fin_mois, source)
+        r = rapprocher(releves, journal, cfg, auj, debut, balance, fin_mois, source, cal)
         syntheses.append({**r["synthese"], "lecture_complete": not tronque})
         for a in r["anomalies"]:
             lib, grav = REGLES[a["regle"]]
@@ -370,6 +370,20 @@ def controler_nostro(releves, journal, p, auj, debut, balance=None, fin_mois=Non
             stats[a["regle"]]["anomalies"] += 1
     return {"ecritures": 0, "ecartees": 0, "pieces_non_jugees": 0, "sans_horodatage": 0, "anomalies": anomalies,
             "regles": stats, "benford": [], "taux_anomalies_pct": None, "nostro": syntheses}
+
+
+def periode_balance(auj, delai, cal=None):
+    """Mois de balance à lire. M-1 n'est lu qu'après `delai` jours OUVRÉS du mois en cours (clôture de la banque),
+    et au plus tard le dernier jour ouvré du mois : une balance n'échappe jamais au contrôle. Avant : M-2."""
+    from .etats import derniere_periode
+    from .feries import jours_ouvres_entre, ouvre
+    debut_mois = auj.replace(day=1)
+    dernier_ouvre = (debut_mois.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    while dernier_ouvre > debut_mois and not ouvre(dernier_ouvre, cal):
+        dernier_ouvre -= timedelta(days=1)
+    if auj < dernier_ouvre and jours_ouvres_entre(debut_mois - timedelta(days=1), auj, cal) < delai:
+        return derniere_periode("mensuelle", debut_mois - timedelta(days=1))
+    return derniere_periode("mensuelle", auj)
 
 
 def periode_mois(v):
@@ -602,9 +616,7 @@ class ControleComptable:
                     erreurs.append("lecture tronquée au plafond de lignes : règles d'ensemble non ouvertes en dossier")
                 lectures.append((f"{cid}:{op}", f_c, ls, tronque))
         periode = auj.strftime("%Y-%m")
-        from .etats import derniere_periode
-        # la balance du mois M-1 n'est lue qu'après le délai de clôture de la banque (sinon : soldes provisoires)
-        per_balance = derniere_periode("mensuelle", auj - timedelta(days=int(self.p["balance_delai_jours"])))
+        per_balance = periode_balance(auj, int(self.p["balance_delai_jours"]), cal)
         balances = []
         for cid, c in sorted((getattr(registre, "connectors", None) or {}).items()):
             if not c.cfg.get("actif"):
@@ -690,7 +702,7 @@ class ControleComptable:
                     any(t for _, f, _, t in balances if f == f_c)
                 r = controler_nostro(rel, jr, self.p, auj, debut, bal if any(f == f_c for _, f, _, _ in balances)
                                      else None, fin_mois, ", ".join(src for src, f, _, _ in releves if f == f_c), incomplet,
-                                     comptes)
+                                     comptes, cal)
                 for a in r["anomalies"]:
                     a["filiale"] = f_c
                     a["lecture_complete"] = not incomplet

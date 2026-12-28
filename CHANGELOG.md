@@ -2,6 +2,60 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.45.0 — Rapprochement nostro : lots et jours ouvrés
+
+Ce tour lève deux limites laissées par la 3.44 : l'appariement « un pour un » et les délais en jours calendaires. Documentation : [docs/rapprochement-nostro.md](docs/rapprochement-nostro.md).
+
+### Ce qui est livré
+- **Appariement par lots**, toujours en somme exacte, repris en entier, sans recherche de combinaison au hasard :
+  - un mouvement ↔ plusieurs écritures portant sa référence (remise passée ligne à ligne) ;
+  - une écriture ↔ plusieurs mouvements portant sa référence (virement éclaté par le correspondant) ;
+  - une pièce de plusieurs lignes ↔ un mouvement de même total, sans concurrence.
+
+  La preuve de solde tient compte des lots : un lot n'est rapproché à la fin du mois que s'il est complet des deux côtés.
+- **Jours ouvrés du siège** (week-ends et fériés du profil réglementaire) :
+  - pour le délai de suspens, le retard des relevés et la preuve de solde ;
+  - pour le délai de clôture de la balance (`balance_delai_jours`, 7 jours ouvrés par défaut). La balance de M-1 est lue au plus tard le dernier jour ouvré du mois.
+
+  Un pont ou une fête ne fait plus signaler de faux suspens ni de faux retard.
+- **Console** : nombre de lots, de mouvements et d'écritures rapprochés en lot.
+- **Démonstration** : une remise reçue en un mouvement et passée en trois écritures. Elle est vérifiée sur 160 jours consécutifs avec le calendrier de la Côte d'Ivoire.
+
+### À noter pour une mise à jour
+- `suspens_jours`, `retard_releve_jours` et `balance_delai_jours` se comptent désormais en **jours ouvrés**. Les nouvelles valeurs par défaut (3, 2 et 7) gardent à peu près les délais de la 3.44 (5, 4 et 10 jours calendaires).
+- Une valeur déjà écrite dans la configuration garde son nombre, mais en jours ouvrés : 5 jours ouvrés font environ 7 jours calendaires. Les bornes de la 3.44 restent admises, donc une configuration existante démarre.
+- Un suspens est signalé **à partir** de `suspens_jours` jours ouvrés (0 = le jour même).
+- Dans `/api/controle`, l'âge d'un suspens devient `age_jours_ouvres` (au lieu de `age_jours`).
+
+### Corrections issues de la relecture indépendante
+- Le lot par pièce passait avant l'appariement un pour un et le cassait (pièce de saisie groupée, écriture isolée de même montant). Il passe maintenant en dernier, et seulement sans concurrence.
+- Une pièce déjà en partie rapprochée, ou qui porte une contrepassation, pouvait former un lot. Ce n'est plus possible.
+- Une écriture de frais qui reprenait la référence d'une remise défaisait le lot. Seules les écritures de même sens comptent désormais.
+- Les bornes resserrées auraient refusé des configurations valides au démarrage : les bornes de la 3.44 sont rétablies.
+- Avec un délai long, la balance d'un mois court n'était jamais lue. Elle l'est au plus tard le dernier jour ouvré.
+- Le lot par pièce était lent sur de gros volumes ; il est maintenant indexé (6 000 lots en moins d'une seconde). L'âge des suspens est mémorisé par date.
+- Le calcul des jours ouvrés n'a plus qu'une seule définition.
+
+### Vérifié
+- Suite SOVRA Core : 747 tests passés, 10 ignorés, et 13 tests PostgreSQL non exécutables dans l'environnement de développement (ils tournent en intégration continue). Tests d'outillage : 186 passés, 1 ignoré.
+- Nouveaux tests :
+  - lots par référence, par pièce et par virement éclaté ;
+  - concurrence avec l'appariement un pour un ;
+  - pièce partielle ou de net nul ;
+  - frais de sens opposé ;
+  - preuve de solde avec un lot à cheval sur la fin de mois ;
+  - pont de Noël ;
+  - délai de balance sur un mois court ;
+  - gros volumes ;
+  - démonstration sur 160 jours.
+- Console compilée ; garde d'accessibilité : 0 violation WCAG 2.2 AA sur 20 pages × 2 thèmes.
+
+### Ce qui reste à faire
+- **Lots non désignés** : un lot sans référence ni pièce commune n'est jamais deviné ; il reste en suspens, à apparier par une personne.
+- **Lot comptabilisé deux fois** : il n'est pas reconnu comme doublon. Ses écritures restent en suspens, ce qui le signale quand même.
+- **Calcul en mémoire** : la lecture à mémoire constante n'est pas faite.
+- **Fêtes musulmanes** : leurs dates sont estimées ; la banque les confirme dans son profil réglementaire.
+
 ## 3.44.0 — Rapprochement des comptes correspondants (nostro), lecture du journal par tranches
 
 Ce tour lève deux limites laissées par la 3.43 : le rapprochement avec un relevé externe, et la troncature des gros journaux. Documentation : [docs/rapprochement-nostro.md](docs/rapprochement-nostro.md), [docs/controle-comptable.md](docs/controle-comptable.md).
