@@ -48,6 +48,11 @@ ENTITIES = {
                            "saisi_par", "valide_par", "date_saisie", "agence"],
     "flux_point": ["point_id", "libelle", "type", "date", "retraits", "depots", "solde_fin_journee", "capacite_max",
                    "seuil_min", "devise", "agence"],
+    "credit_portefeuille": ["credit_id", "client_id", "groupe_id", "segment", "type_credit", "devise", "encours",
+                            "interets_impayes", "jours_retard", "jours_depassement", "jours_sans_credit", "jours_decheance",
+                            "contentieux", "restructure", "sensible", "partie_liee", "date_restructuration",
+                            "date_premiere_echeance_restructuree", "classe_banque", "date_declassement", "garantie_type",
+                            "garantie_montant", "depreciation", "gestionnaire", "agence"],
     "impaye_credit": ["reference_credit", "client_id", "client", "encours", "impaye", "devise", "jours_retard",
                       "nb_echeances_impayees", "date_arrete", "agence"],
 }
@@ -55,7 +60,9 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
            "encours", "impaye", "jours_retard", "nb_echeances_impayees", "anciennete_mois", "solde_moyen_3m",
            "solde_moyen_12m", "operations_mois_3m", "operations_mois_12m", "nb_produits",
            "jours_depuis_derniere_operation", "reclamations_12m", "retraits", "depots", "solde_fin_journee",
-           "capacite_max", "seuil_min", "debit", "credit", "valeur", "solde_debiteur", "solde_crediteur"}
+           "capacite_max", "seuil_min", "debit", "credit", "valeur", "solde_debiteur", "solde_crediteur",
+           "interets_impayes", "jours_depassement", "jours_sans_credit", "jours_decheance", "garantie_montant",
+           "depreciation"}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -97,6 +104,8 @@ CAPABILITIES = {
     "clients.signaux": ("signal_client", "Indicateurs d'activité des clients à la date d'arrêté (limite)"),
     "comptabilite.ecritures": ("ecriture_comptable", "Écritures comptables passées sur la période (jours)"),
     "tresorerie.flux": ("flux_point", "Flux journaliers des agences et GAB : retraits, dépôts, solde de fin de journée (jours)"),
+    "credit.portefeuille": ("credit_portefeuille", "Portefeuille de crédits à la date d'arrêté : encours, retards, "
+                                                   "classement et dépréciation tenus par la banque (date_arrete, limite)"),
     "credit.impayes": ("impaye_credit", "Crédits en retard de paiement à la date d'arrêté (jours_min, limite)"),
 }
 

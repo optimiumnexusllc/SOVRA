@@ -2,6 +2,93 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.46.0 — Créances en souffrance : classement réglementaire et dépréciations minimales (UMOA, CEMAC)
+
+Nouveau chantier. Documentation : [docs/creances-en-souffrance.md](docs/creances-en-souffrance.md). Contenu réglementaire paraphrasé, pas un avis juridique : la banque vérifie chaque paramètre contre le texte officiel à la recette.
+
+### Ce qui est livré
+- **Contrôle du portefeuille de crédits**, en lecture seule (nouvelle capacité `credit.portefeuille`, opération `portefeuille` du profil `portefeuille_credit`). Pour chaque crédit, SOVRA recalcule le classement réglementaire et la dépréciation minimale, puis les compare à ceux tenus par la banque.
+- **Deux régimes, selon la zone de chaque filiale** :
+  - UMOA, Instruction BCEAO n°026-11-2016 :
+    - douteuse au-delà de 90 jours d'impayé, découvert au-delà de la limite notifiée, contentieux ;
+    - contagion, sauf escompte commercial et clientèle de détail ;
+    - dépréciation de la part non couverte : 20 %, puis 50 % trois mois après, puis 100 % neuf mois après ;
+    - part couverte : facultative deux ans, puis 50 %, puis 100 % ;
+    - intérêts impayés à 100 % ;
+    - passage en pertes au terme du 5e exercice ;
+    - observation d'un an pour une restructurée.
+  - CEMAC, Règlement COBAC R-2018/01 :
+    - impayées et douteuses à 90 jours (180 jours pour l'immobilier) ;
+    - contagion au groupe ;
+    - provisions par arrêté annuel : 50/100 % pour la part non couverte, 25/75/100 % pour la part couverte ;
+    - provisions générales affichées pour information ;
+    - passage en pertes d'une douteuse entièrement provisionnée depuis 5 ans ;
+    - période probatoire de 180 jours.
+- **Seuils réglementaires = minima** : la banque peut les rendre plus stricts, jamais plus souples. Une valeur plus souple bloque le démarrage, avec un message qui cite le texte.
+- **Six règles** : créance à déclasser, contagion non appliquée, dépréciation insuffisante, retour en sain prématuré, créance à passer en pertes, donnée manquante.
+- **Nouvelle chaîne « Créances en souffrance »** :
+  - analyse par le service crédit, sans le gestionnaire mis en cause ;
+  - note rédigée par l'IA ;
+  - revue des risques, qui fixe le montant ;
+  - déclassement, dotation, passage en pertes ou maintien décidé à quatre yeux, toujours avec deux signatures dont la direction ;
+  - clôture avec la référence de l'opération passée par la banque.
+
+  SOVRA ne déclasse rien et ne passe aucune écriture.
+- **Console** : page « Créances en souffrance » avec la répartition par classement, les taux de souffrance et de couverture, l'insuffisance de dépréciation, les écarts et leurs dossiers.
+- **Démonstration** : un portefeuille fictif de 55 crédits, avec un cas de chaque situation.
+- **Pack UMOA** : l'Instruction n°026-11-2016 est ajoutée à la veille réglementaire.
+
+### Corrections issues de la relecture indépendante
+- **Classement retenu** : un classement de la banque plus sévère que celui de SOVRA échappait aux contrôles. Le classement retenu est maintenant le plus sévère des deux.
+- **Garantie de l'État** : une garantie de 1 FCFA annulait toute la dépréciation. En CEMAC, seule la part garantie compte. En UMOA, seule la créance sur l'État est visée par la source.
+- **Clé de dossier** : un dossier s'ouvrait à chaque passage, car la clé changeait chaque mois ou au moindre mouvement d'intérêts. Elle repose maintenant sur le palier, jamais sur le montant.
+- **Maintien sans quatre yeux** : maintenir un classement moins sévère que le minimum se faisait sans seconde signature. Ce cas exige désormais une décision à quatre yeux, et la clôture est faite par une autre personne que la revue.
+- **Contournement des minima** : des paliers non monotones, une tolérance sans plafond ou `gravite_min: critique` neutralisaient le contrôle. Ces valeurs sont refusées.
+- **Robustesse de la lecture** :
+  - une valeur infinie faisait tomber tout le contrôle ;
+  - la troncature n'était pas vue quand `max_credits` était inférieur au plafond du connecteur ;
+  - les champs illisibles étaient remplacés en silence.
+
+  Ces trois cas sont corrigés ; un champ illisible est désormais signalé.
+- **Passage en pertes CEMAC** : l'article 11 est appliqué (entièrement provisionnée depuis 5 ans), et non la règle UMOA.
+- **Retour en sain** : il n'est plus admis quand un impayé est né pendant la période d'observation.
+- **Date de déclassement future** : elle est signalée.
+- **Ouverture depuis la console** : elle envoie seulement la clé ; le serveur reprend l'écart qu'il a calculé, gestionnaire mis en cause compris. Avant, le gestionnaire pouvait analyser son propre crédit.
+- **Indicateurs de tête** : ils portent sur la devise du plus gros encours.
+- **Petits points** :
+  - contagion de la clientèle de détail jugée au niveau de la contrepartie ;
+  - mois révolus en fin de mois ;
+  - lien direct vers le dossier ;
+  - données de détail retirées de l'API ;
+  - rôle analyste risques ajouté ;
+  - zone inconnue écrite dans le journal.
+
+### Vérifié
+- Suite SOVRA Core : 785 tests passés, 10 ignorés, et 13 tests PostgreSQL non exécutables dans l'environnement de développement (ils tournent en intégration continue). Tests d'outillage : 186 passés, 1 ignoré.
+- Nouveaux tests (`tests/test_creances.py`, 38) :
+  - seuils exacts aux frontières ;
+  - paliers des deux régimes ;
+  - contagion et exceptions ;
+  - garanties ;
+  - clés stables ;
+  - contournements refusés ;
+  - données illisibles ;
+  - pertes CEMAC ;
+  - retour en sain ;
+  - chaîne complète à quatre yeux ;
+  - ouverture automatique sans doublon.
+- Console compilée ; garde d'accessibilité : 0 violation WCAG 2.2 AA sur 21 pages × 2 thèmes ; 26 captures et 3 captures de marque régénérées.
+
+### Ce qui reste à faire
+- **Délai immobilier UMOA** : le délai de 90 jours est appliqué à tous les types de crédit. Un délai propre à l'immobilier n'est pas retenu sans vérification sur l'article 8 de l'instruction.
+- **Reclassement d'une douteuse en sain** : non contrôlé, faute d'historique des paiements.
+- **Créances immobilisées sur l'État (CEMAC)** : non classées par SOVRA ; le classement de la banque est repris.
+- **Garanties** : valorisation reprise de la banque.
+- **Engagements par signature** : la conversion en équivalent risque n'est pas faite.
+- **Provisions générales CEMAC** : affichées pour information, sans jugement de l'obligation.
+- **Démonstration** : portefeuille UMOA, même pour une filiale CEMAC.
+- **Données réelles** : la DSI renseigne l'opération `portefeuille`. La recette vérifie les classements, les garanties et les dépréciations avant activation.
+
 ## 3.45.0 — Rapprochement nostro : lots et jours ouvrés
 
 Ce tour lève deux limites laissées par la 3.44 : l'appariement « un pour un » et les délais en jours calendaires. Documentation : [docs/rapprochement-nostro.md](docs/rapprochement-nostro.md).

@@ -6,7 +6,9 @@
 nom: Portefeuille crédit (impayés)
 editeur: Système de la banque
 ressource: core_banking
-description: "Crédits en retard de paiement : ouverture automatique des dossiers de prévention et de recouvrement."
+description: >-
+  Crédits en retard de paiement (prévention et recouvrement) et portefeuille complet à la date d'arrêté
+  (classement des créances en souffrance et dépréciations minimales).
 mode_conseille: sql
 roles: [conseiller, analyste-risque, responsable]
 modes:
@@ -23,6 +25,26 @@ modes:
         correspondance: {reference_credit: A_RENSEIGNER, client_id: A_RENSEIGNER, client: A_RENSEIGNER,
                          encours: A_RENSEIGNER, impaye: A_RENSEIGNER, devise: A_RENSEIGNER,
                          jours_retard: A_RENSEIGNER, nb_echeances_impayees: A_RENSEIGNER, date_arrete: A_RENSEIGNER}
+      portefeuille:
+        capacite: credit.portefeuille
+        description: "Tous les crédits à la date d'arrêté, avec le classement et la dépréciation tenus par la banque"
+        parametres: [{nom: date_arrete}, {nom: limite}]
+        max_lignes: 20000
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        # types de crédit : ordinaire, immobilier, credit_bail_mobilier, credit_bail_immobilier, decouvert, escompte,
+        # titre, engagement_signature ; classes : sain, sensible, restructuree, impayee, immobilisee, douteuse,
+        # irrecouvrable ; garanties : aucune, especes, titres_etat, garantie_prudentielle, hypotheque_1, hypotheque,
+        # caution_bancaire, garantie_multilaterale, etat ; segment : entreprise, detail, etat
+        correspondance: {credit_id: A_RENSEIGNER, client_id: A_RENSEIGNER, groupe_id: A_RENSEIGNER, segment: A_RENSEIGNER,
+                         type_credit: A_RENSEIGNER, devise: A_RENSEIGNER, encours: A_RENSEIGNER,
+                         interets_impayes: A_RENSEIGNER, jours_retard: A_RENSEIGNER, jours_depassement: A_RENSEIGNER,
+                         jours_sans_credit: A_RENSEIGNER, jours_decheance: A_RENSEIGNER, contentieux: A_RENSEIGNER,
+                         restructure: A_RENSEIGNER, sensible: A_RENSEIGNER, partie_liee: A_RENSEIGNER,
+                         date_restructuration: A_RENSEIGNER, date_premiere_echeance_restructuree: A_RENSEIGNER,
+                         classe_banque: A_RENSEIGNER, date_declassement: A_RENSEIGNER, garantie_type: A_RENSEIGNER,
+                         garantie_montant: A_RENSEIGNER, depreciation: A_RENSEIGNER, gestionnaire: A_RENSEIGNER,
+                         agence: A_RENSEIGNER}
   sql:
     connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
                 utilisateur: "${env:PORTEFEUILLE_DB_USER}", mot_de_passe: "${env:PORTEFEUILLE_DB_PASSWORD}"}
@@ -37,3 +59,18 @@ modes:
           WHERE A_RENSEIGNER >= :jours_min ORDER BY A_RENSEIGNER DESC
         # trier par jours de retard décroissants : au-delà du plafond de lignes, les retards les plus anciens passent
         # en premier (le compte rendu signale une lecture tronquée)
+      portefeuille:
+        capacite: credit.portefeuille
+        description: "Tous les crédits à la date d'arrêté, avec le classement et la dépréciation tenus par la banque"
+        parametres: [{nom: date_arrete}, {nom: limite}]
+        max_lignes: 20000
+        requete: >-
+          SELECT A_RENSEIGNER AS credit_id, A_RENSEIGNER AS client_id, A_RENSEIGNER AS groupe_id,
+          A_RENSEIGNER AS segment, A_RENSEIGNER AS type_credit, A_RENSEIGNER AS devise, A_RENSEIGNER AS encours,
+          A_RENSEIGNER AS interets_impayes, A_RENSEIGNER AS jours_retard, A_RENSEIGNER AS jours_depassement,
+          A_RENSEIGNER AS jours_sans_credit, A_RENSEIGNER AS jours_decheance, A_RENSEIGNER AS contentieux,
+          A_RENSEIGNER AS restructure, A_RENSEIGNER AS sensible, A_RENSEIGNER AS partie_liee,
+          A_RENSEIGNER AS date_restructuration, A_RENSEIGNER AS date_premiere_echeance_restructuree,
+          A_RENSEIGNER AS classe_banque, A_RENSEIGNER AS date_declassement, A_RENSEIGNER AS garantie_type,
+          A_RENSEIGNER AS garantie_montant, A_RENSEIGNER AS depreciation, A_RENSEIGNER AS gestionnaire,
+          A_RENSEIGNER AS agence FROM A_RENSEIGNER WHERE A_RENSEIGNER <= :date_arrete

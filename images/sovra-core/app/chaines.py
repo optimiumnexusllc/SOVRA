@@ -1601,8 +1601,176 @@ COURRIER = {
     ],
 }
 
+# ══ Chaîne 10 : créances en souffrance (classement et dépréciation minimale) ════════════════
+REGLES_CREANCES = ["creance_a_declasser", "contagion_non_appliquee", "depreciation_insuffisante",
+                   "reclassement_sain_premature", "passage_en_pertes", "donnee_manquante", "autre"]
+CLASSES_CREANCE = ["sain", "sain_impaye", "sensible", "restructuree", "impayee", "immobilisee", "douteuse",
+                   "irrecouvrable"]
+
+
+async def _crc_note(ch, d):
+    x = d["donnees"]
+    concl = {"accord": "accord du service avec le constat", "desaccord": "désaccord motivé du service"}[x["position"]]
+    gabarit = "\n".join([
+        f"## Note de classement — {x['titre_dossier']}",
+        f"Crédit {x['credit_id']} ; contrepartie {x.get('client_id') or 'non précisée'} ; classement de la banque "
+        f"« {x.get('classe_banque') or 'non précisé'} » ; classement réglementaire proposé « {x.get('classe_proposee') or 'non précisé'} ».",
+        "",
+        "### Constat",
+        x["constat"],
+        "",
+        "### Analyse du service crédit",
+        x["analyse"],
+        f"Position : {concl} ; action proposée : {x['action_proposee']}"
+        + (f" ; montant : {montant(x['montant_propose'], x.get('devise') or '')}"
+           if float(x.get("montant_propose") or 0) > 0 else "") + ".",
+        "",
+        "### À décider",
+        "- Avis de la revue (direction des risques ou conformité) : maintien justifié, déclassement, dotation "
+        "complémentaire ou passage en pertes ; toute opération est décidée à quatre yeux puis passée par la banque dans "
+        "son système.",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "credit_id", "classe_banque", "classe_proposee",
+                                               "constat", "analyse", "position", "action_proposee", "montant_propose",
+                                               "devise")}, ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note de classement d'une créance pour la revue des "
+                                        "risques, sans conclure à sa place ; n'invente aucun chiffre.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+REGLES_MINIMUM = ("creance_a_declasser", "contagion_non_appliquee", "depreciation_insuffisante",
+                  "reclassement_sain_premature", "passage_en_pertes")
+
+
+def _crc_apres_revue(ch, d):
+    """Le montant d'une dotation (ou de la perte) est RETENU par la revue, jamais le seul chiffre du service ; en deçà
+    de l'insuffisance constatée, un motif écrit est exigé."""
+    x = d["donnees"]
+    x.pop("montant_decision", None)
+    if x["avis"] in ("doter", "passer_en_pertes"):
+        m = float(x.get("montant_retenu") or 0)
+        if m <= 0:
+            raise ChaineError("dotation ou passage en pertes : la revue doit indiquer le montant retenu")
+        x["devise"] = x.get("devise_retenue") or x.get("devise")
+        if not x.get("devise"):
+            raise ChaineError("devise à retenir par la revue (elle fixe les signatures)")
+        constat = float(x.get("montant") or 0)
+        if x["avis"] == "doter" and x.get("regle") == "depreciation_insuffisante" and m + 0.005 < constat \
+                and len((x.get("motif_maintien") or "").strip()) < 40:
+            raise ChaineError("dotation inférieure à l'insuffisance constatée : motif écrit obligatoire (40 caractères "
+                              "au moins), engageant la revue")
+        x["montant_decision"] = m
+    if x["avis"] == "maintien_justifie" and x.get("regle") in REGLES_MINIMUM \
+            and len((x.get("motif_maintien") or "").strip()) < 40:
+        raise ChaineError("maintien d'un classement moins sévère que le minimum réglementaire : motif écrit obligatoire "
+                          "(40 caractères au moins), engageant la revue, puis décision à quatre yeux")
+
+
+def _crc_decision_requise(d):
+    """Toute décision qui touche au minimum réglementaire passe à quatre yeux — y compris le MAINTIEN d'un classement
+    moins sévère (l'issue la plus risquée)."""
+    x = d["donnees"]
+    return x.get("avis") in ("declasser", "doter", "passer_en_pertes") or \
+        (x.get("avis") == "maintien_justifie" and x.get("regle") in REGLES_MINIMUM)
+
+
+def _crc_demande(ch, d):
+    x = d["donnees"]
+    lib = {"declasser": "Déclassement", "doter": "Dotation complémentaire", "passer_en_pertes": "Passage en pertes",
+           "maintien_justifie": "Maintien d'un classement moins sévère que le minimum réglementaire"}
+    m = float(x.get("montant_decision") or 0)       # dotation ou perte retenue par la revue ; aucun pour un déclassement
+    return {"kind": "decision_creance", "risk": "eleve" if x["avis"] in ("passer_en_pertes", "maintien_justifie") or x["gravite"] == "critique"
+            else "modere",
+            "title": f"{lib[x['avis']]} — crédit {x['credit_id']} — {d['reference']}"
+                     + (f" — {montant(m, x.get('devise') or '')}" if m > 0 else ""),
+            "summary": f"Règle {x['regle']} ; classement de la banque « {x.get('classe_banque') or '?'} », proposé "
+                       f"« {x.get('classe_proposee') or '?'} » ; position du service : {x['position']} ; avis de la "
+                       f"revue : {x['avis']}. Une fois approuvée, l'opération est passée par la banque dans son système "
+                       f"puis attestée dans le dossier." + DETAIL,
+            **({"montant": m, "devise": x.get("devise"), "montant_source": "revue"} if m > 0 and x.get("devise") else {})}
+
+
+def _crc_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if x["issue"] in ("declassee", "dotee", "passee_en_pertes"):
+        if dec.get("decision") != "approuvee":
+            raise ChaineError(f"issue « {x['issue']} » impossible sans décision approuvée à quatre yeux")
+        if len(x.get("reference_operation") or "") < 3:
+            raise ChaineError("référence de l'opération passée dans le système de la banque obligatoire")
+        attendu = {"declassee": "declasser", "dotee": "doter", "passee_en_pertes": "passer_en_pertes"}[x["issue"]]
+        if x.get("avis") != attendu:
+            raise ChaineError(f"issue « {x['issue']} » incohérente avec l'avis de la revue « {x.get('avis')} »")
+    if x["issue"] == "maintenue":
+        if x.get("avis") != "maintien_justifie":
+            raise ChaineError("issue « maintenue » : l'avis de la revue doit être « maintien justifié »")
+        if _crc_decision_requise(d) and dec.get("decision") != "approuvee":
+            raise ChaineError("maintien d'un classement moins sévère que le minimum : décision approuvée à quatre yeux "
+                              "obligatoire")
+
+
+CREANCES = {
+    "id": "creances", "nom": "Créances en souffrance", "titre": "Classement et dépréciation des créances en souffrance",
+    "prefixe": "CRS",
+    "description": "Écart entre le classement ou la dépréciation tenus par la banque et le minimum réglementaire de la "
+                   "zone ; analyse du service crédit, note rédigée, revue, déclassement ou dotation à quatre yeux, "
+                   "opération passée par la banque.",
+    "createurs": ["conformite", "responsable"], "sla_total_jours": 10,
+    "issues": {"maintenue": "Classement maintenu (justifié)", "declassee": "Déclassée", "dotee": "Dotation passée",
+               "passee_en_pertes": "Passée en pertes"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie", "roles": ["conformite", "responsable"],
+         "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "regle", "libelle": "Règle", "type": "choix", "obligatoire": True, "choix": REGLES_CREANCES},
+             {"id": "gravite", "libelle": "Gravité", "type": "choix", "obligatoire": True,
+              "choix": ["normale", "elevee", "critique"]},
+             {"id": "constat", "libelle": "Constat", "obligatoire": True, "min_car": 10, "max_car": 2000},
+             {"id": "credit_id", "libelle": "Crédit", "obligatoire": True, "max_car": 60},
+             {"id": "client_id", "libelle": "Contrepartie", "max_car": 60},
+             {"id": "classe_banque", "libelle": "Classement de la banque", "type": "choix", "choix": CLASSES_CREANCE},
+             {"id": "classe_proposee", "libelle": "Classement réglementaire proposé", "type": "choix",
+              "choix": CLASSES_CREANCE},
+             {"id": "montant", "libelle": "Montant en cause (encours ou insuffisance)", "type": "nombre", "min": 0},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence de l'anomalie", "max_car": 200},
+             {"id": "mis_en_cause", "libelle": "Gestionnaire du crédit (ne traite pas son propre dossier)",
+              "max_car": 400}]},
+        {"id": "analyse", "titre": "Analyse du service crédit", "type": "saisie", "roles": ["responsable"],
+         "sla_jours": 3, "autre_que": ["signalement"], "champs": [
+             {"id": "analyse", "libelle": "Analyse (situation de la contrepartie, garanties, perspectives)",
+              "obligatoire": True, "min_car": 40, "max_car": 4000},
+             {"id": "position", "libelle": "Position du service", "type": "choix", "obligatoire": True,
+              "choix": ["accord", "desaccord"]},
+             {"id": "action_proposee", "libelle": "Action proposée", "type": "choix", "obligatoire": True,
+              "choix": ["declasser", "doter", "passer_en_pertes", "maintenir"]},
+             {"id": "montant_propose", "libelle": "Montant proposé (dotation ou perte)", "type": "nombre", "min": 0,
+              "defaut": 0}]},
+        {"id": "note", "titre": "Note de classement (brouillon IA)", "type": "ia", "fn": _crc_note},
+        {"id": "revue", "titre": "Revue des risques", "type": "saisie", "roles": ["conformite"], "sla_jours": 3,
+         "relit": "note", "autre_que": ["analyse"], "apres": _crc_apres_revue, "champs": [
+             {"id": "note_validee", "libelle": "Note relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Avis", "type": "choix", "obligatoire": True,
+              "choix": ["maintien_justifie", "declasser", "doter", "passer_en_pertes"]},
+             {"id": "motif_maintien", "libelle": "Motif (maintien d'un classement moins sévère que le minimum, ou "
+              "dotation inférieure à l'insuffisance)", "max_car": 2000},
+             {"id": "montant_retenu", "libelle": "Montant retenu par la revue", "type": "nombre", "min": 0},
+             {"id": "devise_retenue", "libelle": "Devise retenue", "type": "choix", "choix": DEVISES}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 2,
+         "si": _crc_decision_requise, "demande": _crc_demande, "si_refus": {"retour": "analyse"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 5,
+         "termine": "maintenue", "apres": _crc_apres_cloture, "autre_que": ["analyse", "revue"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["maintenue", "declassee", "dotee", "passee_en_pertes"]},
+             {"id": "reference_operation", "libelle": "Référence de l'opération dans le système de la banque",
+              "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10,
+              "max_car": 2000}]},
+    ],
+}
+
 DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT,
-                                    CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER)}
+                                    CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER, CREANCES)}
 
 # Paramètres de la banque : VALEURS D'EXEMPLE, à fixer selon sa politique et la réglementation applicable
 PARAMETRES = {
@@ -1670,6 +1838,8 @@ class Chaines:
         self.controle = None     # contrôle permanent des écritures (app/controle_comptable.py), branché par main
         self.etats = None        # contrôles de cohérence des états réglementaires (app/etats.py), branchés par main
         self.courriels_cfg = {}  # tri des courriels entrants (app/courriels.py) : catégories, domaines, dirigeants
+        self.creances = None     # classement des créances en souffrance (app/creances.py), branché par main
+        self.zone_de = None      # filiale → zone réglementaire (umoa | cemac), fonction asynchrone branchée par main
         self.registre = None     # registre des connecteurs (lecture des états) ; par défaut celui des outils
         self.params = copy.deepcopy(PARAMETRES)
         for cid, over in ((cfg or {}).items() if isinstance(cfg, dict) else []):
@@ -1830,10 +2000,16 @@ class Chaines:
             raise ChaineError("un compte technique n'agit pas sur un dossier : une personne habilitée le fait")
 
     # ── Création ─────────────────────────────────────────────────────────────
-    async def creer(self, chaine, donnees, user):
+    async def creer(self, chaine, donnees, user, confiance=False):
+        """« confiance » : données préparées par le serveur (jamais par le navigateur), par exemple une anomalie de
+        créance avec son gestionnaire mis en cause."""
         c = DEFINITIONS.get(chaine)
         if not c:
             raise ChaineError("chaîne inconnue")
+        if chaine == "creances" and not confiance:
+            # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
+            # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
+            donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
         self._personne(user)
         roles = set(user.get("roles") or [])
         if not roles & set(c["createurs"]):    # rôles métier seulement : l'administration technique n'instruit pas
@@ -1898,7 +2074,7 @@ class Chaines:
         (lancement manuel) ; sinon toute la plateforme (instance de traitement). Plafonné ; compte rendu en volumes."""
         cfg = self.params["ouverture_auto"]
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
-                   "controles": 0, "etats": 0, "courriels": 0,
+                   "controles": 0, "etats": 0, "courriels": 0, "creances": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -2012,6 +2188,7 @@ class Chaines:
                     rapport["erreurs"].append(f"ligne d'impayé écartée ({type(e).__name__}) : {self._sans_valeur(e)}")
         await self._constater_regularisations(presents_par_source, rapport, dans)
         reste = await self._ouvrir_controles(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_creances(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_etats(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_courriels(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
@@ -2228,6 +2405,58 @@ class Chaines:
                 rapport["erreurs"].append(f"anomalie non ouverte ({type(e).__name__}) : {self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_creances(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Dossier pour chaque écart de classement ou de dépréciation de gravité suffisante. Clé stable (crédit, règle,
+        classement ou palier) : une anomalie déjà traitée, quel que soit l'état de son dossier, n'est jamais rouverte ;
+        un nouveau palier de dépréciation ou un nouveau classement ouvre un nouveau dossier."""
+        if self.creances is None or not self.creances.actif or reste <= 0:
+            return reste
+        gravites = ["normale", "elevee", "critique"]
+        seuil = gravites.index(self.creances.p["gravite_min"])
+        await renouveler()
+        try:
+            r = await self.creances.executer(registre, None, zone_de=self.zone_de)
+        except Exception as e:
+            rapport["erreurs"].append(f"contrôle des créances indisponible ({type(e).__name__})")
+            return reste
+        await renouveler()
+        rapport["erreurs"].extend(e for e in r.get("erreurs") or [] if not e.startswith("aucune source"))
+        deja = set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "creances"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+        for a in r["anomalies"]:
+            if reste <= 0:
+                break
+            if gravites.index(a["gravite"]) < seuil or not dans(a.get("filiale")):
+                continue
+            if not a.get("lecture_complete", True):
+                rapport["ignores"] += 1      # portefeuille tronqué : la contagion ne peut pas être jugée
+                continue
+            donnees = {"titre_dossier": f"{a['libelle']} — crédit {a['credit_id']}"[:160], "regle": a["regle"],
+                       "gravite": a["gravite"], "constat": a["explication"][:2000], "credit_id": a["credit_id"],
+                       "client_id": a.get("client_id"), "classe_banque": a.get("classe_banque")
+                       if a.get("classe_banque") in CLASSES_CREANCE else None,
+                       "classe_proposee": a.get("classe_proposee") if a.get("classe_proposee") in CLASSES_CREANCE else None,
+                       "montant": a.get("montant"), "devise": (str(a.get("devise") or "").upper() or None),
+                       "reference_anomalie": a["cle"][:200], "mis_en_cause": ", ".join(a.get("mis_en_cause") or [])[:400]}
+            if donnees["devise"] not in DEVISES:
+                donnees["devise"] = None
+            k = self._cle(None, "creances", a.get("filiale"), donnees)
+            if k in deja:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("creances", donnees, a.get("filiale"), {
+                    "type": "controle_creances", "libelle": f"règle « {a['libelle']} »"}, k)
+                deja.add(k)
+                rapport["creances"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"anomalie de créance non ouverte ({type(e).__name__}) : {self._sans_valeur(e)}")
+        return reste
+
     async def _ouvrir_etats(self, cfg, rapport, registre, dans, reste, renouveler):
         """Revue de chaque état du jeu dès qu'il est produit pour la dernière période close (le plus tôt possible avant
         l'échéance). Jamais deux revues pour un même état, une même période et une même filiale ; une revue abandonnée
@@ -2382,6 +2611,7 @@ class Chaines:
         f = self._filiale_effective(filiale if d is None else d.get("filiale"))
         valeur = {"recouvrement": x.get("reference_credit"), "approvisionnement": x.get("point_id"),
                   "controle_comptable": x.get("reference_anomalie") or x.get("titre_dossier"),
+                  "creances": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('credit_id')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -2395,7 +2625,7 @@ class Chaines:
 
     async def _deja_suivi(self, chaine, filiale, donnees):
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
-                          "revue_etat"):
+                          "revue_etat", "creances"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -2473,8 +2703,10 @@ class Chaines:
                 raise PermissionError("habilitation insuffisante pour cette étape")
             ident = groupe.identite(user)
             if self._mis_en_cause(d, user) and not self.demo:
-                raise ChaineError("séparation des tâches : vous êtes mis en cause par l'anomalie (saisie ou validation "
-                                  "des écritures) ; une autre personne doit traiter le dossier")
+                raise ChaineError("séparation des tâches : vous êtes mis en cause par l'anomalie ("
+                                  + ("gestionnaire du crédit" if d["chaine"] == "creances" else
+                                     "saisie ou validation des écritures")
+                                  + ") ; une autre personne doit traiter le dossier")
             for prec in e.get("autre_que") or []:
                 if any(i["id"] == ident and prec in i["etapes"] for i in d["intervenants"]) and not self.demo:
                     raise ChaineError("séparation des tâches : cette étape doit être faite par une autre personne "
@@ -2684,7 +2916,7 @@ class Chaines:
 
     async def _terminer(self, d, issue, par, statut="termine"):
         c = DEFINITIONS[d["chaine"]]
-        if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier") \
+        if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

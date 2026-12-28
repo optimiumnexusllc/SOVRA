@@ -77,6 +77,9 @@ DEFAUT = {
         "regularisation_comptable": [
             {"jusqua": 10000, "signatures": [["conformite", "direction"]]},
             {"signatures": [["conformite"], ["direction"]]}],
+        # créance en souffrance (déclassement, dotation, passage en pertes) : une personne hors du dossier, puis la
+        # direction — toujours deux signatures, quel que soit le montant
+        "decision_creance": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -96,7 +99,7 @@ LIBELLES_TYPES = {
     "octroi_credit": "Octroi de crédit", "reponse_reclamation": "Réponse à réclamation", "revue_kyc": "Revue KYC",
     "restructuration_credit": "Rééchelonnement de crédit", "geste_fidelisation": "Geste de fidélisation",
     "commande_fonds": "Commande de fonds", "regularisation_comptable": "Régularisation comptable",
-    "depot_etat": "Dépôt d'un état réglementaire",
+    "depot_etat": "Dépôt d'un état réglementaire", "decision_creance": "Décision sur une créance en souffrance",
     "autre": "Action", "*": "Autres demandes"}
 
 

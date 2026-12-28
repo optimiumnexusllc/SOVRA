@@ -203,6 +203,9 @@ async def lifespan(app):
         bank.get("courriels") if bank.get("courriels") is not None else (courriels_mod.CONFIG_DEMO if settings.DEMO else {}))
     STATE["etats"] = STATE["chaines"].etats = Etats(bank.get("etats_reglementaires"), demo=settings.DEMO,
                                                     normes=_normes_etats)
+    from .creances import Creances
+    STATE["creances"] = STATE["chaines"].creances = Creances(bank.get("creances"))
+    STATE["chaines"].zone_de = _zone_de
 
     async def chaine_hook(phase, a):
         # seules les demandes créées par le moteur des chaînes (jamais une proposition de l'IA qui imiterait le payload)
@@ -212,7 +215,7 @@ async def lifespan(app):
     decisions.hooks.update(octroi_credit=chaine_hook, derogation_credit=chaine_hook, reponse_reclamation=chaine_hook,
                            revue_kyc=chaine_hook, restructuration_credit=chaine_hook, geste_fidelisation=chaine_hook,
                            commande_fonds=chaine_hook, regularisation_comptable=chaine_hook,
-                           depot_etat=chaine_hook)
+                           depot_etat=chaine_hook, decision_creance=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -684,6 +687,19 @@ class ObligationDone(BaseModel):
 class ObligationRule(BaseModel):
     periodicite: str
     regle: dict = Field(default_factory=dict)
+
+
+async def _zone_de(filiale=None):
+    """Zone réglementaire (umoa | cemac) d'une filiale : celle du groupe, sinon celle du profil ; UMOA par défaut."""
+    try:
+        prof = (await S["profil"].get(filiale if groupe.actif() else None)) if S.get("profil") else {}
+    except Exception:
+        prof = {}
+    z = (groupe.zone(filiale) if groupe.actif() and filiale else None) or (prof or {}).get("zone")
+    if z not in ("umoa", "cemac"):
+        logging.getLogger("sovra").warning("zone réglementaire inconnue pour la filiale %s (%r) : régime UMOA appliqué par défaut", filiale, z)
+        return "umoa"
+    return z
 
 
 async def _normes_etats(filiale=None):
@@ -2173,6 +2189,71 @@ async def _controle(user, force=False):
         "erreurs": len(r.get("erreurs") or []),
         "ouverture_auto": ch.params["ouverture_auto"].get("controle_gravite_min"),
         "peut_ouvrir": "conformite" in set(user.get("roles") or [])}
+
+
+CREANCES_ROLES = ("conformite", "responsable", "analyste-risque", "direction")   # risques, conformité, direction
+_CREANCES_CACHE, _CREANCES_VERROU = {}, asyncio.Lock()
+
+
+async def _creances_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _CREANCES_VERROU:
+        r = _CREANCES_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["creances"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _CREANCES_CACHE[f or "*"] = r
+    return r
+
+
+class _OuvrirCreance(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/creances/ouvrir")
+async def creances_ouvrir(body: _OuvrirCreance, user=Depends(auth.require("conformite", "responsable"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données (gestionnaire mis en cause compris) viennent du
+    calcul du serveur, jamais du navigateur."""
+    r = await _creances_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import CLASSES_CREANCE, DEVISES as _DEV
+    donnees = {"titre_dossier": f"{a['libelle']} — crédit {a['credit_id']}"[:160], "regle": a["regle"],
+               "gravite": a["gravite"], "constat": a["explication"][:2000], "credit_id": a["credit_id"],
+               "client_id": a.get("client_id"),
+               "classe_banque": a["classe_banque"] if a.get("classe_banque") in CLASSES_CREANCE else None,
+               "classe_proposee": a["classe_proposee"] if a.get("classe_proposee") in CLASSES_CREANCE else None,
+               "montant": a.get("montant"), "devise": a.get("devise") if a.get("devise") in _DEV else None,
+               "reference_anomalie": a["cle"][:200], "mis_en_cause": ", ".join(a.get("mis_en_cause") or [])[:400]}
+    try:
+        d = await (await _chaines()).creer("creances", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+@app.get("/api/creances")
+async def creances_etat(force: bool = False, user=Depends(auth.require(*CREANCES_ROLES))):
+    """Classement réglementaire et dépréciations minimales du portefeuille, écarts avec la banque, dossiers ouverts."""
+    r = await _creances_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "creances"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"],
+                                 "issue": d.get("issue")}
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("creances.consultation", user.get("name"), None, credits=r["credits"], anomalies=len(visibles))
+    return {k: v for k, v in r.items() if k not in ("_t", "anomalies", "detail", "par_devise", "erreurs")} | {
+        "anomalies": [{k: v for k, v in a.items() if k != "mis_en_cause"} | {"dossier": dossiers.get(a["cle"])}
+                      for a in visibles],
+        "par_devise": [x for x in r["par_devise"] if groupe.dans_filiale_active(user, x.get("filiale"))],
+        "erreurs": r.get("erreurs") or [], "actif": S["creances"].actif,
+        "gravite_ouverture": S["creances"].p["gravite_min"]}
 
 
 COURRIELS_ROLES = ("conseiller", "responsable", "conformite", "direction")

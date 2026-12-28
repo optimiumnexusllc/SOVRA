@@ -177,6 +177,9 @@ def generate(entity, params, solution):
                         "reclamations_12m": rj.randint(1, 3) if decroche else 0, "salaire_domicilie": not decroche,
                         "devise": "XOF", "date_arrete": str(today)})
         return out[:int(params.get("limite", 500))]
+    if entity == "credit_portefeuille":   # portefeuille FICTIF : un cas de chaque situation de classement
+        from ..creances import generer_portefeuille_demo
+        return generer_portefeuille_demo(today)
     if entity == "impaye_credit":   # portefeuille fictif stable sur la journée : mêmes crédits d'un appel à l'autre
         rj = _rnd("impayes", solution, str(today))
         out = []
