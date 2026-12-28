@@ -314,3 +314,119 @@ def test_service_controle_ne_cree_ni_n_abandonne_et_mis_en_cause_ecarte():
                                                                                          "name": "Conformité C"})
         assert d["statut"] == "abandonne"
     run(go())
+
+
+def test_rapprochements_sur_la_balance():
+    from app.controle_comptable import CONFIG_DEMO, controler_balance
+    p = {**PARAMETRES, **CONFIG_DEMO, "attente_seuil": 100}
+    bal = [{"compte": "1010", "solde_debiteur": 1000, "solde_crediteur": 0},
+           {"compte": "1030", "libelle": "Caisse agence", "solde_debiteur": 0, "solde_crediteur": 200},
+           {"compte": "2510", "solde_debiteur": 0, "solde_crediteur": 700},
+           {"compte": "4710", "solde_debiteur": 50, "solde_crediteur": 0},
+           {"compte": "4720", "solde_debiteur": 0, "solde_crediteur": 150}]
+    r = controler_balance(bal, p, "s", "2026-11")
+    got = {(a["regle"], a["compte"]) for a in r["anomalies"]}
+    assert got == {("sens_anormal", "1030"), ("attente_a_apurer", "4720")}            # 4710 sous le seuil
+    assert r["regles"]["sens_anormal"]["active"] and r["comptes"] == 5
+    bal.append({"compte": "5910", "solde_debiteur": 0, "solde_crediteur": 1})
+    r = controler_balance(bal, p, "s", "2026-11")
+    eq = next(a for a in r["anomalies"] if a["regle"] == "balance_equilibre")
+    assert eq["gravite"] == "critique" and eq["montant"] == 1
+    assert not controler_balance(bal, PARAMETRES, "s", "2026-11")["regles"]["sens_anormal"]["active"]
+    a1 = next(a for a in controler_balance(bal, p, "s", "2026-11")["anomalies"] if a["regle"] == "sens_anormal")
+    bal[1]["solde_crediteur"] = 300
+    a2 = next(a for a in controler_balance(bal, p, "s", "2026-11")["anomalies"] if a["regle"] == "sens_anormal")
+    assert a1["cle"] != a2["cle"]                                                  # nouveau montant : nouveau dossier
+
+
+def test_seuil_de_montant_rond_par_devise_et_parametres_valides():
+    lignes = [ec(1, "P1", "601", 20_000_000, 0), ec(2, "P1", "401", 0, 20_000_000),
+              {**ec(3, "P2", "601", 20_000, 0), "devise": "EUR"}, {**ec(4, "P2", "401", 0, 20_000), "devise": "EUR"}]
+    p = {**PARAMETRES, "pas_rond": 10_000, "montant_rond_min_par_devise": {"EUR": 15_000}}
+    rond = {a["piece"] for a in controler(lignes, p)["anomalies"] if a["regle"] == "montant_rond"}
+    assert rond == {"P1", "P2"}
+    assert {a["piece"] for a in controler(lignes, {**p, "montant_rond_min_par_devise": {}})["anomalies"]
+            if a["regle"] == "montant_rond"} == {"P1"}
+    for bad in ({"natures": {"10": "actif"}}, {"comptes_attente": "47"}, {"montant_rond_min_par_devise": {"eur": 1}}):
+        with pytest.raises(ValueError):
+            ControleComptable(bad)
+
+
+def test_chaque_regle_peut_ouvrir_un_dossier():
+    from app.chaines import REGLES_CONTROLE
+    from app.controle_comptable import REGLES
+    assert set(REGLES) <= set(REGLES_CONTROLE)
+
+
+def test_balance_cles_par_devise_devise_partielle_et_lecture_tronquee():
+    from app.controle_comptable import controler_balance
+    p = {**PARAMETRES, "natures": {"10": "debiteur"}}
+    xof = [{"compte": "1010", "solde_debiteur": 100, "solde_crediteur": 0, "devise": "XOF"}]
+    eur = [{"compte": "1010", "solde_debiteur": 100, "solde_crediteur": 0, "devise": "EUR"}]
+    k1 = [a["cle"] for a in controler_balance(xof, p, "s", "2026-11")["anomalies"]]
+    k2 = [a["cle"] for a in controler_balance(eur, p, "s", "2026-11")["anomalies"]]
+    assert k1 and k2 and not set(k1) & set(k2)                       # même écart, autre devise : autre dossier
+    mixte = [{"compte": "1010", "solde_debiteur": 100, "solde_crediteur": 0, "devise": "XOF"},
+             {"compte": "2510", "solde_debiteur": 0, "solde_crediteur": 100}]
+    r = controler_balance(mixte, PARAMETRES, "s", "2026-11")
+    assert not [a for a in r["anomalies"] if a["regle"] == "balance_equilibre"] and r["alertes"]
+    assert not r["regles"]["balance_equilibre"]["active"]
+    desequilibre = [{"compte": "1010", "solde_debiteur": 100, "solde_crediteur": 0}]
+    assert controler_balance(desequilibre, PARAMETRES, "s", "2026-11")["anomalies"]
+    assert not controler_balance(desequilibre, PARAMETRES, "s", "2026-11", tronque=True)["anomalies"]
+    vide = controler_balance([], PARAMETRES, "s", "2026-11")
+    assert not vide["regles"]["balance_equilibre"]["active"] and not vide["anomalies"]
+
+
+class _ConnBalance:
+    def __init__(self, lignes):
+        self.cfg, self.ops, self.lignes = {"actif": True}, {"b": {"capacite": "comptabilite.balance"}}, lignes
+
+
+def test_balance_periode_normalisee_ecarts_signales_et_delai_de_cloture():
+    from app.controle_comptable import periode_mois
+    from app.etats import derniere_periode
+    assert periode_mois("2026-11-30") == periode_mois("202611") == periode_mois("2026-11") == "2026-11"
+    assert periode_mois("") == periode_mois("2026-13") == ""
+    vu = {}
+
+    class Reg:
+        def __init__(self, lignes):
+            self.connectors = {"bal": _ConnBalance(lignes)}
+
+        def filiale_de(self, c):
+            return None
+
+        async def call_meta(self, cid, op, params, user):
+            vu["periode"] = params["periode"]
+            return [dict(x, periode=x.get("periode", params["periode"])) if x.get("periode") != "SANS" else
+                    {k: v for k, v in x.items() if k != "periode"} for x in self.connectors[cid].lignes], {}
+    bal = [{"compte": "1010", "solde_debiteur": 100, "solde_crediteur": 0},
+           {"compte": "2510", "solde_debiteur": 0, "solde_crediteur": 100}]
+    r = run(ControleComptable({"balance_delai_jours": 0}).executer(Reg(bal)))
+    assert r["comptes_balance"] == 2 and not r["erreurs"] and r["regles"]["balance_equilibre"]["active"]
+    assert vu["periode"] == derniere_periode("mensuelle")
+    # lignes sans période et d'une autre période : écartées et signalées, jamais additionnées
+    r = run(ControleComptable({"balance_delai_jours": 0}).executer(Reg(bal + [
+        {"compte": "1010", "solde_debiteur": 5, "solde_crediteur": 0, "periode": "SANS"},
+        {"compte": "1010", "solde_debiteur": 7, "solde_crediteur": 0, "periode": "1999-01"}])))
+    assert r["comptes_balance"] == 2 and any("2 ligne(s)" in e for e in r["erreurs"])
+    assert not [a for a in r["anomalies"] if a["regle"] == "balance_equilibre"]
+    # balance vide (format de période inattendu) : jamais « rien à signaler » en silence
+    r = run(ControleComptable({"balance_delai_jours": 0}).executer(Reg([dict(x, periode="1999-01") for x in bal])))
+    assert any("vide" in e for e in r["erreurs"]) and not r["regles"]["balance_equilibre"]["active"]
+    # délai de clôture : avant J+n, c'est le mois précédent qui est lu
+    run(ControleComptable({"balance_delai_jours": 28}).executer(Reg(bal)))
+    assert vu["periode"] == derniere_periode("mensuelle", date.today() - timedelta(days=28))
+
+
+def test_pas_rond_par_devise_et_racines_entre_guillemets():
+    lignes = [{**ec(3, "P2", "601", 20_000, 0), "devise": "EUR"}, {**ec(4, "P2", "401", 0, 20_000), "devise": "EUR"}]
+    p = {**PARAMETRES, "montant_rond_min_par_devise": {"EUR": 15_000}}
+    assert not [a for a in controler(lignes, p)["anomalies"] if a["regle"] == "montant_rond"]   # pas global 1 000 000
+    p["pas_rond_par_devise"] = {"EUR": 10_000}
+    assert [a for a in controler(lignes, p)["anomalies"] if a["regle"] == "montant_rond"]
+    for bad in ({"natures": {10: "debiteur"}}, {"comptes_attente": [47]}, {"pas_rond_par_devise": {"EUR": 0}},
+                {"balance_delai_jours": 40}):
+        with pytest.raises(ValueError):
+            ControleComptable(bad)

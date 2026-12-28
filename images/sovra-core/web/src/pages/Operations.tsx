@@ -42,6 +42,7 @@ type Productions = {
   readonly coherence?: Coherence; readonly verification?: Coherence & { readonly modifie_depuis_controles?: boolean }
   readonly concordance?: { readonly concordante: boolean; readonly empreinte: string; readonly obligation: { readonly statut: string; readonly manquants?: readonly string[]; readonly note?: string } | null }
   readonly note_revue?: Brouillon
+  readonly identification?: { readonly statut: string; readonly explication: string; readonly client_id?: string; readonly nom?: string; readonly segment?: string; readonly agence?: string }
   readonly tri?: TriCourriel; readonly synthese_courriel?: Brouillon; readonly lien?: { readonly reference: string; readonly id: string }
 }
 // courrier entrant : tri expliqué et signaux de fraude ; pièces jointes jamais ouvertes (nom, type, taille)
@@ -132,7 +133,7 @@ const LIB: Record<string, string> = {
   justifiee: 'Justifiée', erreur_a_corriger: 'Erreur à corriger', suspicion_fraude: 'Suspicion de fraude', conforme: 'Conforme',
   regularisation: 'Régularisation', escalade: 'Escalade', corrigee: 'Corrigée', escaladee: 'Escaladée (enquête)',
   equilibre: 'Pièce déséquilibrée', separation: 'Séparation des tâches', hors_heures: 'Hors heures ouvrées', antidatage: 'Antidatage',
-  doublon: 'Doublon', montant_rond: 'Montant rond', atypique: 'Montant atypique', compte_sensible: 'Compte sensible', benford: 'Loi de Benford',
+  doublon: 'Doublon', montant_rond: 'Montant rond', atypique: 'Montant atypique', compte_sensible: 'Compte sensible', benford: 'Loi de Benford', balance_equilibre: 'Balance déséquilibrée', sens_anormal: 'Solde de sens anormal', attente_a_apurer: 'Compte d’attente à apurer',
   approvisionnement: 'Approvisionnement', remontee: 'Remontée de fonds', execute: 'Exécutée',
   repondre: 'Répondre', ouvrir_reclamation: 'Ouvrir une réclamation', transmettre: 'Transmettre', classer: 'Classer',
   signaler_fraude: 'Signaler à la conformité', repondu: 'Répondu', reclamation_ouverte: 'Réclamation ouverte', transmis: 'Transmis',
@@ -557,6 +558,8 @@ function BlocCoherence({ c, titre, note }: { c: Coherence; titre: string; note?:
   </Bloc>
 }
 
+const TON_IDENT: Record<string, Ton> = { identifie: 'ok', presume: 'warn', ambigu: 'warn', inconnu: 'neutral', non_tente: 'neutral' }
+const LIB_IDENT: Record<string, string> = { identifie: 'Identifié', presume: 'Présumé', ambigu: 'Ambigu', inconnu: 'Inconnu', non_tente: 'Non tentée' }
 const TON_SIGNAL: Record<string, Ton> = { critique: 'bad', elevee: 'warn', normale: 'neutral' }
 function fmtDate(iso: string): string {
   const d = new Date(iso)
@@ -622,6 +625,11 @@ function ProductionsVue({ d }: { d: Dossier }): JSX.Element {
     <BlocBrouillon b={p.synthese} titre={d.chaine === 'controle_comptable' ? 'Synthèse de contrôle comptable' : 'Synthèse de revue KYC'} />
     <BlocBrouillon b={p.note_revue} titre="Note de revue de l'état" />
     {p.tri && <BlocTri t={p.tri} />}
+    {p.identification && <Bloc titre="Identification du client" source="regles">
+      <div className="flex flex-wrap items-center gap-2 text-sm"><Badge tone={TON_IDENT[p.identification.statut] ?? 'neutral'}>{LIB_IDENT[p.identification.statut] ?? p.identification.statut}</Badge>
+        {p.identification.client_id && <span><b>{p.identification.nom}</b> <span className="font-mono text-xs text-muted">{p.identification.client_id}</span>{p.identification.agence ? <span className="text-xs text-muted"> · agence {p.identification.agence}</span> : null}</span>}</div>
+      <div className="mt-1 text-xs text-muted">{p.identification.explication}</div>
+    </Bloc>}
     <BlocBrouillon b={p.synthese_courriel} titre="Résumé et brouillon de réponse" />
     {p.lien && <Bloc titre="Réclamation ouverte" source="regles"><div className="text-sm">Réclamation <b>{p.lien.reference}</b> ouverte à partir de ce courriel (canal : courriel), pré-remplie pour son instruction.</div></Bloc>}
     <BlocBrouillon b={p.plan} titre={p.diagnostic ? 'Plan de contact' : "Plan d'action et script d'appel"} />

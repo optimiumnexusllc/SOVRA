@@ -1,0 +1,36 @@
+# ═══ Profil NEXUS : annuaire des clients par adresse électronique ═══
+# Sert à rattacher un courriel reçu à son client (chaîne « Courrier entrant ») : l'adresse de l'expéditeur est
+# cherchée dans le référentiel clients du système central, en LECTURE SEULE. Une adresse se falsifie : SOVRA ne
+# l'emploie jamais pour un courriel suspect, et parle de client « identifié » seulement si l'authentification de
+# l'expéditeur par le serveur de la banque a réussi (sinon « présumé », à confirmer par une personne).
+# HONNÊTETÉ : aucune table n'est supposée ; la DSI renseigne la requête du référentiel clients de la banque.
+nom: Annuaire des clients
+editeur: Système central de la banque
+ressource: clients
+description: "Recherche des clients par adresse électronique (rattachement des courriels reçus)."
+mode_conseille: sql
+roles: [conseiller, responsable, conformite]
+modes:
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:ANNUAIRE_DB_USER}", mot_de_passe: "${env:ANNUAIRE_DB_PASSWORD}"}
+    operations:
+      par_courriel:
+        capacite: client.par_courriel
+        parametres: [{nom: courriel}]
+        max_lignes: 20
+        requete: >-
+          SELECT A_RENSEIGNER AS client_id, A_RENSEIGNER AS nom, A_RENSEIGNER AS email, A_RENSEIGNER AS segment,
+          A_RENSEIGNER AS agence FROM A_RENSEIGNER WHERE LOWER(A_RENSEIGNER) = LOWER(:courriel)
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:ANNUAIRE_TOKEN}"}
+    operations:
+      par_courriel:
+        capacite: client.par_courriel
+        parametres: [{nom: courriel}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {client_id: A_RENSEIGNER, nom: A_RENSEIGNER, email: A_RENSEIGNER, segment: A_RENSEIGNER,
+                         agence: A_RENSEIGNER}

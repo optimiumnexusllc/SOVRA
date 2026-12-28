@@ -13,10 +13,28 @@ Le contrôle tourne **séparément pour chaque source** (connecteur, donc filial
 | Hors heures ouvrées | Saisie un jour non ouvré du pays du siège, ou hors de la plage horaire (7 h – 20 h par défaut), **dans le fuseau de la banque** (`fuseau`). Une date de saisie sans heure n'est pas jugée et elle est comptée | normale |
 | Antidatage | Date comptable antérieure **ou postérieure** de plus de 5 jours (par défaut) à la date de saisie | élevée |
 | Doublon | Même compte, même sens, même montant non nul, même devise, même date et même libellé sous 2 ou 3 pièces. Au-delà de 3, ce sont des écritures en lot (frais, salaires), pas un doublon | élevée |
-| Montant rond élevé | Montant d'au moins 10 000 000 et multiple exact de 1 000 000 (par défaut) | normale |
+| Montant rond élevé | Montant d'au moins 10 000 000 et multiple exact de 1 000 000 (par défaut) ; le seuil peut être fixé **par devise** (`montant_rond_min_par_devise`) | normale |
 | Montant atypique | Score z modifié d'Iglewicz et Hoaglin supérieur à 3,5, calculé sur le logarithme des montants du compte dans sa devise (au moins 20 écritures). Quand plus de la moitié des montants sont égaux, l'écart absolu moyen remplace l'écart médian (constante 1,253314) et le montant doit en plus atteindre 10 fois le montant typique | élevée |
 | Compte sensible | Mouvement sur un compte de la liste de la banque (attente, suspens…). **Aucune liste n'est fournie : la règle reste inactive tant que la banque ne l'a pas renseignée** | normale |
 | Loi de Benford | Premiers chiffres des montants d'un saisisseur non conformes à la loi de Benford : écart absolu moyen au-delà de 0,015, seuil de non-conformité publié par M. Nigrini (2012) pour le test du premier chiffre. Exige au moins 300 pièces (une valeur par pièce : la contrepartie n'est pas comptée deux fois) | normale |
+
+### Rapprochements sur la balance
+
+La balance de fin de mois (capacité `comptabilite.balance`, dernière période mensuelle close) est rapprochée avec trois règles :
+
+| Règle | Ce qu'elle relève | Gravité |
+|---|---|---|
+| Balance déséquilibrée | Total des soldes débiteurs différent du total des soldes créditeurs, devise par devise | critique |
+| Solde de sens anormal | Compte dont le solde est de sens contraire à sa nature : une caisse créditrice, un compte de dépôts débiteur. La banque donne la nature par racine de compte (`natures`) ; la racine la plus longue l'emporte. **Aucune nature n'est fournie : la règle reste inactive tant que la banque ne l'a pas renseignée** | élevée |
+| Compte d'attente à apurer | Compte d'attente ou de suspens (racines données par la banque, `comptes_attente`) dont le solde dépasse `attente_seuil` à la fin du mois. Inactive sans liste | normale |
+
+Les anomalies de balance portent sur un compte, pas sur des écritures ; leur clé contient la devise et le montant, si bien qu'un nouveau solde ouvre un nouveau dossier. La balance du mois M-1 n'est lue qu'après le délai de clôture (`balance_delai_jours`), pour ne pas ouvrir de dossiers sur des soldes provisoires.
+
+Garde-fous de lecture :
+- la période de chaque ligne est normalisée (`2026-11`, `202611`, `2026-11-30`) ; une ligne sans période ou d'une autre période est écartée et signalée, jamais additionnée ;
+- une balance vide pour la période est signalée : le contrôle ne dit jamais « rien à signaler » en silence ;
+- si la devise manque sur une partie des comptes seulement, l'équilibre n'est pas jugé et c'est signalé ;
+- une balance tronquée au plafond de lignes ne produit pas de déséquilibre et n'ouvre aucun dossier.
 
 Chaque règle travaille par pièce : les lignes d'une même pièce forment une seule anomalie. Le montant d'une ligne est |débit − crédit| : un débit négatif (contre-passation) est lu comme un crédit. Les lignes illisibles (date invalide, montant non numérique ou infini, identifiant absent) sont écartées et comptées.
 
@@ -70,7 +88,15 @@ controle_comptable:
   tolerance_equilibre: 0.5
   max_anomalies: 500
   intervalle_min_s: 60           # délai minimal entre deux relances manuelles
+  montant_rond_min_par_devise: {EUR: 15000}   # seuil de montant rond propre à une devise
+  pas_rond_par_devise: {EUR: 1000}            # pas du montant rond propre à une devise (sinon pas_rond)
+  natures: {}                    # "racine" → debiteur | crediteur, racines ENTRE GUILLEMETS : aucune fournie
+  comptes_attente: []            # racines (entre guillemets) des comptes d'attente et de suspens : aucune fournie
+  balance_delai_jours: 10        # la balance de M-1 n'est lue qu'après ce délai de clôture
+  attente_seuil: 0.5             # solde au-delà duquel un compte d'attente est à apurer
 ```
+
+En démonstration, des natures et un compte d'attente du **plan de comptes fictif** de la démonstration sont utilisés : la balance de démonstration loge l'écart de caisse dans un compte d'attente et porte une caisse d'agence créditrice.
 
 Chaque valeur est bornée : une valeur hors bornes (par exemple une tolérance qui neutraliserait une règle) bloque le démarrage avec un message.
 
@@ -83,9 +109,9 @@ Chaque valeur est bornée : une valeur hors bornes (par exemple une tolérance q
 
 ## Limites connues
 
-- Les règles portent sur une fenêtre glissante (31 jours par défaut). Les rapprochements de comptes et les soldes ne sont pas encore contrôlés.
-- Le calcul se fait en mémoire, source par source : pour un très gros journal, réduire la fenêtre ou découper la source par journal. La lecture en flux pièce par pièce n'est pas encore faite.
-- Les seuils de montant (montant rond) sont communs à toutes les devises.
+- Les règles portent sur une fenêtre glissante (31 jours par défaut). Les rapprochements portent sur la balance de fin de mois : le rapprochement d'un compte avec un relevé externe (banque correspondante, compensation) n'est pas fait.
+- Le calcul se fait en mémoire, source par source, sur des lignes réduites aux seuls champs utiles. Pour un très gros journal, réduire la fenêtre ou découper la source par journal : la lecture en flux pièce par pièce n'est pas faite.
 - La correspondance entre identifiants du journal et identifiants de connexion est textuelle ; une banque dont les deux référentiels diffèrent doit fournir la correspondance dans la requête.
 - La règle « doublon » peut encore relever deux ou trois opérations récurrentes légitimes : la justification le précise, et la conformité conclut. Un doublon saisi le lendemain ou avec un libellé différent n'est pas vu.
+- Les anomalies de balance n'ont pas de personne mise en cause : la séparation des tâches entre qui tient un compte d'attente et qui le justifie repose sur l'organisation de la banque.
 - Les seuils sont des valeurs d'exemple : la banque les ajuste à son activité et à sa politique de contrôle interne.

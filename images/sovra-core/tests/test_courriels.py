@@ -21,6 +21,10 @@ CONF = {"sub": "conf", "name": "Conformité A", "roles": ["conformite"]}
 CONF2 = {"sub": "conf2", "name": "Conformité B", "roles": ["conformite"]}
 
 
+AUTH_OK = "mx; spf=pass smtp.mailfrom=client.example; dkim=pass header.d=client.example; dmarc=pass header.from=client.example"
+CFG_AUTH = {**CFG, "serveurs_authentification": ["mx"]}
+
+
 def run(c):
     return asyncio.run(c)
 
@@ -28,7 +32,7 @@ def run(c):
 def mail(**k):
     base = {"message_id": "<m1@client.example>", "de": "client@client.example", "de_nom": "Client", "objet": "Bonjour",
             "texte": "Bonjour, une question.", "recu_le": "2026-12-27T10:00:00+00:00",
-            "authentification": "mx; spf=pass dkim=pass dmarc=pass", "pieces_jointes": [], "reply_to": ""}
+            "authentification": AUTH_OK, "pieces_jointes": [], "reply_to": ""}
     return {**base, **k}
 
 
@@ -159,7 +163,7 @@ class _Reg:
 def _moteur():
     st = MemStore()
     ch = Chaines(st, None, None, demo=False)
-    ch.courriels_cfg = CFG
+    ch.courriels_cfg = CFG_AUTH
     return st, ch
 
 
@@ -336,4 +340,161 @@ def test_suspect_ni_transmis_ni_reclamation_pour_une_requisition():
                              CONF)
         with pytest.raises(ChaineError, match="réquisition"):
             await ch.avancer(ds["<q1@tribunal.example>"]["did"], "traitement", {"action": "ouvrir_reclamation"}, CONF)
+    run(go())
+
+
+def test_identification_du_client_par_son_adresse():
+    ann = [{"client_id": "C1", "nom": "Adjoua Kouassi", "email": "client@client.example"}]
+    t = C.trier(mail(), CFG_AUTH)
+    r = C.identifier(mail(), t, ann, CFG_AUTH)
+    assert r["statut"] == "identifie" and r["client_id"] == "C1"              # dmarc=pass aligné, serveur déclaré
+    assert C.identifier(mail(authentification=""), t, ann, CFG_AUTH)["statut"] == "presume"
+    assert C.identifier(mail(), t, ann, CFG)["statut"] == "presume"           # aucun serveur déclaré : rien ne prouve
+    assert C.identifier(mail(), t, ann + [{"client_id": "C2", "email": "CLIENT@client.example"}], CFG_AUTH)["statut"] == "ambigu"
+    assert C.identifier(mail(de="x@y.example"), t, ann, CFG_AUTH)["statut"] == "inconnu"
+    suspect = mail(de="client@client.example", texte="Notre nouveau RIB.")
+    assert C.identifier(suspect, C.trier(suspect, CFG_AUTH), ann, CFG_AUTH)["statut"] == "non_tente"
+    cfg = {**CFG, "serveurs_authentification": ["mx.banque-demo.example"]}
+    faux = mail(authentification="mx.pirate.example; dmarc=pass header.from=client.example")
+    assert C.identifier(faux, C.trier(faux, cfg), ann, cfg)["statut"] == "presume"   # en-tête non fiable
+    # un signal qui interdit le brouillon (réponses détournées) suffit à ne pas identifier
+    detourne = mail(reply_to="autre@ailleurs.example")
+    assert C.identifier(detourne, C.trier(detourne, CFG_AUTH), ann, CFG_AUTH)["statut"] == "non_tente"
+
+
+@pytest.mark.parametrize("entete, cfg_plus", [
+    ("mx; spf=pass smtp.mailfrom=attaquant.example; dmarc=none header.from=client.example", {}),      # SPF seul
+    ("mx; spf=pass smtp.mailfrom=x.dmarc=pass@attaquant.example; dmarc=none", {}),                   # valeur piégée
+    ("mx; spf=none (\"dmarc=pass header.from=client.example\"); dmarc=none", {}),                     # commentaire
+    ("mx; dmarc=pass header.from=autre.example", {}),                                                 # non aligné
+    ("mx; dkim=pass header.d=attaquant.example", {}),                                                 # DKIM non aligné
+    ("spf=none; dmarc=pass header.from=client.example", {"authentification_sans_identifiant": True}),  # sans identifiant
+])
+def test_preuves_d_authentification_insuffisantes(entete, cfg_plus):
+    cfg = {**CFG_AUTH, **cfg_plus}
+    assert not C.authentification_reussie(mail(authentification=entete), cfg)
+
+
+def test_preuves_d_authentification_suffisantes():
+    assert C.authentification_reussie(mail(authentification="mx; dkim=pass header.d=client.example"), CFG_AUTH)
+    assert C.authentification_reussie(mail(authentification="mx 1; dmarc=pass (p=reject) header.from=client.example"), CFG_AUTH)
+    assert not C.authentification_reussie(mail(authentification=AUTH_OK + "\nmx; spf=fail"), CFG_AUTH)
+
+
+def _journal(origine_from="Client <client@client.example>", env_from="journal@banque-demo.example",
+             env_auth=None, orig_auth=None, dest="service.client@banque-demo.example", imbriquer=False):
+    origine = EmailMessage()
+    origine["From"] = origine_from
+    origine["To"] = dest
+    origine["Subject"] = "Réclamation frais"
+    origine["Message-ID"] = "<orig@client.example>"
+    if orig_auth:
+        origine["Authentication-Results"] = orig_auth
+    origine.set_content("Je conteste des frais.")
+    env = EmailMessage()
+    env["From"] = env_from
+    env["To"] = "journal@banque-demo.example"
+    env["Subject"] = ""
+    env["X-MS-Journal-Report"] = ""
+    if env_auth:
+        env["Authentication-Results"] = env_auth
+    env.set_content(f"Sender: client@client.example\nRecipient: {dest}")
+    env.add_attachment(origine)
+    if imbriquer:
+        sur = EmailMessage()
+        sur["From"] = env_from
+        sur["To"] = "journal@banque-demo.example"
+        sur["X-MS-Journal-Report"] = ""
+        sur.set_content("Recipient: service.client@banque-demo.example")
+        sur.add_attachment(env)
+        return bytes(sur)
+    return bytes(env)
+
+
+CFG_JOURNAL = {**CFG, "serveurs_authentification": ["mx.banque-demo.example"], "exiger_authentification_interne": True,
+               "boites_journal": ["journal@banque-demo.example"], "expediteurs_journal": ["journal@banque-demo.example"],
+               "destinataires_journal": ["service.client@banque-demo.example"]}
+AUTH_CLIENT = "mx.banque-demo.example; dkim=pass header.d=client.example; dmarc=pass header.from=client.example"
+
+
+def test_enveloppe_de_journalisation_exchange():
+    r = C.parse_eml(_journal(orig_auth=AUTH_CLIENT))
+    assert r["enveloppe_journal"] and r["de"] == "client@client.example" and r["objet"] == "Réclamation frais"
+    assert r["message_id"] == "<orig@client.example>" and r["boite"] == "journal@banque-demo.example"
+    assert r["enveloppe_destinataires"] == ["service.client@banque-demo.example"]
+    assert C.enveloppe_fiable(r, CFG_JOURNAL) and C.authentification_reussie(r, CFG_JOURNAL)
+    assert "enveloppe_douteuse" not in {x["id"] for x in C.trier(r, CFG_JOURNAL)["signaux"]}
+    assert not C.ignore(r, CFG_JOURNAL)
+    # courrier interne journalisé, adressé à une autre boîte (RH, direction) : jamais traité
+    rh = C.parse_eml(_journal(orig_auth=AUTH_CLIENT, dest="rh@banque-demo.example"))
+    assert C.ignore(rh, CFG_JOURNAL)
+    # sans boîte de journalisation déclarée, une enveloppe n'est jamais tenue pour fiable
+    t = C.trier(r, CFG)
+    assert "enveloppe_douteuse" in {x["id"] for x in t["signaux"]} and t["fraude_suspectee"]
+    # configuration incomplète refusée
+    with pytest.raises(ValueError):
+        C.valider_config({**CFG, "boites_journal": ["journal@banque-demo.example"]})
+
+
+def test_fausses_enveloppes_refusees():
+    ann = [{"client_id": "C1", "nom": "Adjoua Kouassi", "email": "client@client.example"}]
+    # 1. tiers qui se dit « journal » de la banque, en-tête du vrai serveur en échec, faux en-tête « pass » à l'intérieur
+    faux = C.parse_eml(_journal(env_auth="mx.banque-demo.example; spf=fail smtp.mailfrom=pirate.example; dmarc=fail "
+                                         "header.from=banque-demo.example", orig_auth=AUTH_CLIENT))
+    t = C.trier(faux, CFG_JOURNAL)
+    assert t["fraude_suspectee"] and "enveloppe_douteuse" in {x["id"] for x in t["signaux"]}
+    assert C.identifier(faux, t, ann, CFG_JOURNAL)["statut"] == "non_tente"
+    assert not C.authentification_reussie(faux, CFG_JOURNAL)
+    # 2. faux courriel interne d'une dirigeante dans une enveloppe d'un autre expéditeur
+    dg = C.parse_eml(_journal(origine_from="Aminata Koné <a.kone@banque-demo.example>", env_from="x@banque-demo.example",
+                              orig_auth="mx.banque-demo.example; dmarc=pass header.from=banque-demo.example"))
+    t = C.trier(dg, CFG_JOURNAL)
+    assert t["fraude_suspectee"] and {"enveloppe_douteuse", "authentification"} <= {x["id"] for x in t["signaux"]}
+    # 3. enveloppe dans une enveloppe : jamais dépliée deux fois, toujours douteuse
+    imb = C.parse_eml(_journal(orig_auth=AUTH_CLIENT, imbriquer=True))
+    assert imb["enveloppe_imbriquee"] and not C.enveloppe_fiable(imb, CFG_JOURNAL)
+
+
+class _RegAnnuaire(_Reg):
+    def __init__(self, lignes, annuaire):
+        super().__init__(lignes)
+        self.annuaire = annuaire
+        self.connectors["ann"] = type("C", (), {"cfg": {"actif": True}, "ops": {"p": {"capacite": "client.par_courriel"}}})()
+
+    async def call_meta(self, cid, op, params, user):
+        if cid == "ann":
+            return [x for x in self.annuaire if x["email"] == params["courriel"]], {}
+        return await super().call_meta(cid, op, params, user)
+
+
+def test_reclamation_liee_au_client_identifie():
+    async def go():
+        st, ch = _moteur()
+        reg = _RegAnnuaire(MAILS[:1], [{"client_id": "CLI-9", "nom": "Client Connu", "email": "client@client.example"}])
+        ch.registre = reg
+        await ch.ouvertures_automatiques(reg)
+        d = (await st.list_objects_filtre("chaine_dossier", egal={"chaine": "courrier"}))[0]
+        assert d["productions"]["identification"]["statut"] == "identifie"
+        assert "CLI-9" in d["productions"]["synthese_courriel"]["texte"]
+        assert "Client Connu" not in d["productions"]["synthese_courriel"]["texte"]       # identifiant, pas le nom
+        d = await ch.avancer(d["did"], "traitement", {"action": "ouvrir_reclamation"}, CONS)
+        rec = await ch.get(d["productions"]["lien"]["id"])
+        assert rec["donnees"]["client"] == "Client Connu" and rec["donnees"]["client_id"] == "CLI-9"
+    run(go())
+
+
+def test_reclamation_client_presume_ni_nom_ni_identifiant():
+    async def go():
+        st, ch = _moteur()
+        reg = _RegAnnuaire([{**MAILS[0], "authentification": ""}],
+                           [{"client_id": "CLI-9", "nom": "Client Connu", "email": "client@client.example"}])
+        ch.registre = reg
+        await ch.ouvertures_automatiques(reg)
+        d = (await st.list_objects_filtre("chaine_dossier", egal={"chaine": "courrier"}))[0]
+        assert d["productions"]["identification"]["statut"] == "presume"
+        d = await ch.avancer(d["did"], "traitement", {"action": "ouvrir_reclamation"}, CONS)
+        rec = await ch.get(d["productions"]["lien"]["id"])
+        x = rec["donnees"]
+        assert x["client"].startswith("À identifier") and "client_id" not in x and x["client_suggere"] == "CLI-9"
+        assert "Client Connu" not in str(rec)          # le nom de l'annuaire n'est jamais écrit pour un présumé
     run(go())

@@ -193,7 +193,10 @@ async def lifespan(app):
     from .tresorerie import Tresorerie
     STATE["tresorerie"] = STATE["chaines"].tresorerie = Tresorerie(bank.get("tresorerie"))
     from .controle_comptable import ControleComptable
-    STATE["controle"] = STATE["chaines"].controle = ControleComptable(bank.get("controle_comptable"))
+    from .controle_comptable import CONFIG_DEMO as _CONTROLE_DEMO
+    STATE["controle"] = STATE["chaines"].controle = ControleComptable(
+        bank.get("controle_comptable") if bank.get("controle_comptable") is not None else
+        (_CONTROLE_DEMO if settings.DEMO else None))
     from .etats import Etats
     from . import courriels as courriels_mod
     STATE["chaines"].courriels_cfg = courriels_mod.valider_config(

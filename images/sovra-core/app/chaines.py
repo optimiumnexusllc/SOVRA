@@ -460,7 +460,8 @@ async def _reclamation_reponse(ch, d):
     gabarit = "\n".join([
         f"Objet : votre réclamation {d['reference']}",
         "",
-        f"Madame, Monsieur {x['client']},",
+        # un client « à identifier » n'est jamais nommé dans la lettre
+        "Madame, Monsieur," if str(x["client"]).startswith("À identifier") else f"Madame, Monsieur {x['client']},",
         "",
         f"Nous avons bien reçu votre réclamation relative à : {q['libelle_categorie'].lower()}, et vous remercions de "
         "nous avoir fait part de votre situation.",
@@ -504,6 +505,8 @@ RECLAMATION = {
         {"id": "enregistrement", "titre": "Enregistrement", "type": "saisie", "roles": ["conseiller", "responsable", "conformite"],
          "sla_jours": 1, "champs": [
              {"id": "client", "libelle": "Client", "obligatoire": True, "min_car": 2, "max_car": 120},
+             {"id": "client_id", "libelle": "Identifiant client", "max_car": 40},
+             {"id": "client_suggere", "libelle": "Client suggéré par l'adresse (à confirmer)", "max_car": 40},
              {"id": "canal", "libelle": "Canal", "type": "choix", "obligatoire": True,
               "choix": ["agence", "telephone", "courriel", "courrier", "application", "reseaux_sociaux"]},
              {"id": "texte", "libelle": "Réclamation (texte du client)", "obligatoire": True, "min_car": 20, "max_car": 8000},
@@ -1069,7 +1072,7 @@ APPROVISIONNEMENT = {
 
 # ══ Chaîne 7 : contrôle permanent des écritures comptables ══════════════════
 REGLES_CONTROLE = ["equilibre", "separation", "hors_heures", "antidatage", "doublon", "montant_rond", "atypique",
-                   "compte_sensible", "benford", "autre"]
+                   "compte_sensible", "benford", "balance_equilibre", "sens_anormal", "attente_a_apurer", "autre"]
 
 
 async def _ctl_synthese(ch, d):
@@ -1388,15 +1391,57 @@ def _crl_tri(ch, d):
     return t
 
 
+async def _crl_identification(ch, d):
+    """Client de l'expéditeur dans l'annuaire des clients (capacité client.par_courriel, lecture seule)."""
+    from .courriels import identifier
+    x, t = d["donnees"], d["productions"]["tri"]
+    if t.get("fraude_suspectee") or not t.get("brouillon_permis", True) or "@" not in str(x.get("de") or ""):
+        return identifier(x, t, [], ch.courriels_cfg or {})
+    reg = ch.registre_effectif()
+    sources = [(cid, c, op) for cid, c, op in ch._sources(reg, "client.par_courriel")
+               if ch._filiale_effective(reg.filiale_de(c) if hasattr(reg, "filiale_de") else None)
+               == ch._filiale_effective(d.get("filiale"))]
+    if not sources:
+        return {"statut": "non_tente", "explication": "Annuaire des clients non raccordé (capacité client.par_courriel)."}
+    clients, erreurs = [], 0
+    f = d.get("filiale")
+    for cid, c, op in sources:
+        try:
+            lignes, _ = await reg.call_meta(cid, op, {"courriel": str(x["de"]).strip().lower()}, {
+                "sub": "sovra-chaines", "name": "Identification SOVRA", "roles": ["sovra-admin"],
+                **({"filiale": f, "filiales": [f]} if f else {})})
+            sans_adresse = [li for li in lignes if not isinstance(li, dict) or not (li.get("email") or li.get("courriel"))]
+            if sans_adresse:      # correspondance mal décrite (colonne nommée autrement) : jamais un « inconnu » muet
+                log.warning("identification : %d ligne(s) sans adresse renvoyée(s) par %s", len(sans_adresse), cid)
+                erreurs += 1
+            clients += lignes
+        except Exception as e:
+            log.warning("identification : annuaire %s illisible (%s)", cid, type(e).__name__)
+            erreurs += 1
+    r = identifier(x, t, clients, ch.courriels_cfg or {})
+    if erreurs and r["statut"] == "inconnu":
+        r = {"statut": "non_tente", "explication": "Annuaire des clients illisible : identification à faire par une personne."}
+    elif erreurs and r["statut"] == "identifie":   # une source en panne aurait pu rendre le cas « ambigu »
+        r = {**r, "statut": "presume", "explication": "Une source de l'annuaire est illisible : un autre client pourrait "
+                                                      "partager l'adresse ; identité à confirmer."}
+    return r
+
+
 async def _crl_synthese(ch, d):
     """Résumé et brouillon de réponse ; le courriel est une DONNÉE non fiable (masquée avant rédaction)."""
     from .courriels import masquer, une_ligne
     x, t = d["donnees"], d["productions"]["tri"]
     # objet et nom affiché : une ligne, masqués, neutralisés (jamais de fausse section ni de balise)
     objet = neutraliser(masquer(une_ligne(x.get("objet"), 160))) or "(sans objet)"
+    ident = d["productions"].get("identification") or {}
     lignes = [f"## Courriel reçu — {objet}",
               f"Catégorie proposée : {t['libelle_categorie']} ({t['explication']}) ; priorité {t['priorite']} ; "
-              f"réponse attendue avant le {t['echeance'][:16].replace('T', ' à ')} (UTC).", ""]
+              f"réponse attendue avant le {t['echeance'][:16].replace('T', ' à ')} (UTC).",
+              {"identifie": f"Client identifié : {ident.get('client_id')} (adresse connue, authentification réussie).",
+               "presume": f"Client présumé : {ident.get('client_id')} (adresse connue, identité à confirmer).",
+               "ambigu": "Adresse partagée par plusieurs clients : client à identifier.",
+               "inconnu": "Expéditeur inconnu de l'annuaire des clients."}.get(ident.get("statut"),
+                                                                                "Client non identifié."), ""]
     if t["signaux"]:
         lignes += ["### Signaux", *[f"- {s['libelle']} : {s['explication']}" for s in t["signaux"]], ""]
     if not t.get("brouillon_permis", not t["fraude_suspectee"]):
@@ -1471,8 +1516,19 @@ async def _crl_lien(ch, d):
     for r in await ch.store.list_objects_filtre(KIND, egal={"chaine": "reclamation"}):
         if r.get("cle") == cle and r.get("did"):
             return {"reference": r["reference"], "id": r["did"]}
+    ident = d["productions"].get("identification") or {}
+    nom_affiche = une_ligne(x.get("de_nom") or x.get("de") or "courriel", 90)
+    suggere = None
+    if ident.get("statut") == "identifie":
+        client, client_id = ident["nom"] or nom_affiche, ident["client_id"]
+    else:
+        # présumé (adresse non authentifiée, donc falsifiable) : ni le nom de l'annuaire ni l'identifiant ne sont
+        # écrits ; l'identifiant n'est qu'une suggestion qu'une personne confirme à l'instruction
+        client, client_id = f"À identifier ({nom_affiche})", None
+        suggere = ident.get("client_id") if ident.get("statut") == "presume" else None
     r = await ch.creer_systeme("reclamation", {
-        "client": f"À identifier ({une_ligne(x.get('de_nom') or x.get('de') or 'courriel', 90)})"[:120],
+        "client": client[:120], **({"client_id": client_id} if client_id else {}),
+        **({"client_suggere": suggere} if suggere else {}),
         "canal": "courriel", "texte": _sans_citation(x.get("texte"))[:8000]},
         d.get("filiale"), {"type": "courriel", "libelle": f"courriel {d['reference']}"}, cle)
     return {"reference": r["reference"], "id": r["did"]}
@@ -1521,8 +1577,11 @@ COURRIER = {
              {"id": "fil", "libelle": "Dossier du même fil", "max_car": 40},
              {"id": "fil_revendique", "libelle": "Fil revendiqué par un autre expéditeur", "max_car": 5},
              {"id": "liens", "libelle": "Liens du courriel (HTML)", "max_car": 6000},
-             {"id": "date_expediteur", "libelle": "Date écrite par l'expéditeur", "max_car": 40}]},
+             {"id": "date_expediteur", "libelle": "Date écrite par l'expéditeur", "max_car": 40},
+             {"id": "enveloppe_de", "libelle": "Expéditeur de l'enveloppe de journalisation", "max_car": 254},
+             {"id": "enveloppe_journal", "libelle": "Rapport de journalisation", "max_car": 5}]},
         {"id": "tri", "titre": "Tri et signaux de fraude", "type": "auto", "fn": _crl_tri_async},
+        {"id": "identification", "titre": "Identification du client", "type": "auto", "fn": _crl_identification},
         {"id": "synthese_courriel", "titre": "Résumé et brouillon (IA)", "type": "ia", "fn": _crl_synthese},
         {"id": "traitement", "titre": "Traitement par le service", "type": "saisie",
          "roles": ["conseiller", "responsable", "conformite"], "sla_jours": 2, "relit": "synthese_courriel",
@@ -2270,6 +2329,8 @@ class Chaines:
                            "liens": json.dumps([str(x)[:300] for x in (m.get("liens") or [])
                                                 if isinstance(m.get("liens"), list)][:20], ensure_ascii=False)[:6000],
                            "date_expediteur": str(m.get("date_expediteur") or "")[:40],
+                           **({"enveloppe_journal": "oui", "enveloppe_de": str(m.get("enveloppe_de") or "")[:254]}
+                              if m.get("enveloppe_journal") else {}),
                            "message_id": ident[:300] or f"sans-identifiant:{contenu}",
                            **({"fil": fil} if fil else {}), **({"fil_revendique": "oui"} if revendique else {})}
                 if m.get("illisible"):

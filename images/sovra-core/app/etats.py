@@ -676,23 +676,37 @@ def generer_cellules(code, periode, auj=None):
 
 
 def generer_balance(periode, auj=None):
-    """Balance fictive ; à la dernière période close, la caisse comptable diffère de l'état de 2 350 000."""
+    """Balance fictive ÉQUILIBRÉE (plan de comptes fictif de la démonstration). À la dernière période close :
+    l'écart de caisse de 2 350 000 avec l'état est logé dans un compte d'attente (4710), et une caisse d'agence est
+    créditrice (1030), sans changer le total de la caisse."""
     if not periode_valide(str(periode), "mensuelle"):
         return []
     s = _situation(periode, auj)
-    ecart_caisse = 2_350_000 if periode == derniere_periode("mensuelle", auj) else 0
+    derniere = periode == derniere_periode("mensuelle", auj)
+    ecart_caisse = 2_350_000 if derniere else 0
     caisse = s["A10"] - ecart_caisse
-    return [
-        {"compte": "1010", "libelle": "Caisse", "periode": periode, "solde_debiteur": round(caisse * 0.31),
-         "solde_crediteur": 0, "devise": "XOF"},
-        {"compte": "1020", "libelle": "Banque centrale", "periode": periode,
-         "solde_debiteur": caisse - round(caisse * 0.31), "solde_crediteur": 0, "devise": "XOF"},
-        {"compte": "2010", "libelle": "Crédits à court terme", "periode": periode, "solde_debiteur": round(s["A30"] * 0.4),
-         "solde_crediteur": 0, "devise": "XOF"},
-        {"compte": "2020", "libelle": "Crédits à moyen et long terme", "periode": periode,
-         "solde_debiteur": s["A30"] - round(s["A30"] * 0.4), "solde_crediteur": 0, "devise": "XOF"},
-        {"compte": "2510", "libelle": "Comptes à vue de la clientèle", "periode": periode, "solde_debiteur": 0,
-         "solde_crediteur": round(s["P20"] * 0.62), "devise": "XOF"},
-        {"compte": "2520", "libelle": "Comptes à terme de la clientèle", "periode": periode, "solde_debiteur": 0,
-         "solde_crediteur": s["P20"] - round(s["P20"] * 0.62), "devise": "XOF"},
+    agence = 500_000 if derniere else 0
+
+    def l(compte, libelle, debit=0, credit=0):
+        return {"compte": compte, "libelle": libelle, "periode": periode, "solde_debiteur": debit,
+                "solde_crediteur": credit, "devise": "XOF"}
+    lignes = [
+        l("1010", "Caisse", debit=round(caisse * 0.31) + agence),
+        l("1020", "Banque centrale", debit=caisse - round(caisse * 0.31)),
+        l("1110", "Créances interbancaires", debit=s["A20"]),
+        l("2010", "Crédits à court terme", debit=round(s["A30"] * 0.4)),
+        l("2020", "Crédits à moyen et long terme", debit=s["A30"] - round(s["A30"] * 0.4)),
+        l("2510", "Comptes à vue de la clientèle", credit=round(s["P20"] * 0.62)),
+        l("2520", "Comptes à terme de la clientèle", credit=s["P20"] - round(s["P20"] * 0.62)),
+        l("3010", "Titres", debit=s["A40"]),
+        l("3810", "Autres actifs", debit=s["A60"]),
+        l("4410", "Immobilisations", debit=s["A50"]),
+        l("1610", "Dettes interbancaires", credit=s["P10"]),
+        l("4810", "Autres passifs", credit=s["P30"]),
+        l("5810", "Provisions", credit=s["P40"]),
+        l("5910", "Capitaux propres", credit=s["P50"]),
     ]
+    if derniere:
+        lignes += [l("1030", "Caisse agence Plateau", credit=agence), l("4710", "Compte d'attente — caisse",
+                                                                         debit=ecart_caisse)]
+    return lignes

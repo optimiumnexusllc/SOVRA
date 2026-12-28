@@ -35,7 +35,7 @@ ENTITIES = {
     "reclamation": ["reclamation_id", "client_id", "date", "categorie", "statut", "canal", "description"],
     "etat_reglementaire": ["etat", "periode", "fichier", "date", "statut", "taille"],
     "courriel": ["message_id", "boite", "de", "de_nom", "reply_to", "a", "objet", "recu_le", "texte",
-                 "authentification", "pieces_jointes", "in_reply_to", "liens", "date_expediteur"],
+                 "authentification", "pieces_jointes", "in_reply_to", "liens", "date_expediteur", "enveloppe_de"],
     "cellule_etat": ["etat", "periode", "poste", "libelle", "valeur", "devise"],
     "solde_compte": ["compte", "libelle", "periode", "solde_debiteur", "solde_crediteur", "devise"],
     "signal_client": ["client_id", "client", "segment", "agence", "anciennete_mois", "solde_moyen_3m", "solde_moyen_12m",
@@ -72,6 +72,7 @@ def convert(row, conversions):
 # Capacités métier exposées aux assistants : capacité → entité retournée
 CAPABILITIES = {
     "client.rechercher": ("client", "Recherche un client (paramètres : client_id ou nom)"),
+    "client.par_courriel": ("client", "Clients dont l'adresse électronique est celle donnée (paramètre : courriel)"),
     "compte.consulter": ("compte", "Comptes et soldes (paramètres : compte_id ou client_id)"),
     "operations.historique": ("operation", "Opérations d'un compte (compte_id, depuis, jusqua, limite)"),
     "carte.transactions": ("transaction_carte", "Transactions cartes (carte, depuis, limite)"),

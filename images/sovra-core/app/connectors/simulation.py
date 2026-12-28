@@ -59,6 +59,9 @@ def generate(entity, params, solution):
     n = min(int(params.get("limite", 8)), 50)
     today = date.today()
     cid = params.get("client_id") or f"CL{r.randint(100000, 999999)}"
+    if entity == "client" and params.get("courriel"):   # annuaire fictif : adresses des courriels de démonstration
+        from ..courriels import ANNUAIRE_DEMO
+        return [dict(x) for x in ANNUAIRE_DEMO if x["email"] == str(params["courriel"]).strip().lower()]
     if entity == "client":
         c = _client(r, cid)
         if params.get("nom"):

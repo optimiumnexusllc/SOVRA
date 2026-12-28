@@ -2,6 +2,60 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.43.0 — Limites connues levées : balance, identification du client, enveloppes de journalisation
+
+Ce tour lève les limites que les versions 3.40 à 3.42 avaient déclarées. Documentation : [docs/controle-comptable.md](docs/controle-comptable.md), [docs/courriels-entrants.md](docs/courriels-entrants.md).
+
+### Ce qui est livré
+- **Rapprochements sur la balance** (contrôle comptable). La balance de fin du dernier mois clos (capacité `comptabilite.balance`) est contrôlée avec trois nouvelles règles :
+  - balance déséquilibrée, devise par devise (critique) ;
+  - solde de sens anormal, selon la nature que la banque donne à chaque racine de compte (élevée) ;
+  - compte d'attente ou de suspens à apurer (normale).
+
+  Ces règles restent inactives tant que la banque n'a pas renseigné ses natures et ses comptes d'attente. Une balance tronquée n'ouvre aucun dossier. Un nouveau solde ouvre un nouveau dossier.
+- **Seuil de montant rond par devise** (`montant_rond_min_par_devise`).
+- **Moins de mémoire** sur les gros journaux : les lignes gardées sont réduites aux seuls champs utiles.
+- **Identification du client par l'adresse de l'expéditeur** (courrier entrant). Nouvelle étape automatique de la chaîne. Elle cherche l'adresse dans l'annuaire des clients : nouvelle capacité `client.par_courriel`, profil générique `annuaire_clients`, lecture seule, même filiale.
+  - « Identifié » seulement si l'authentification du serveur de la banque a réussi ; sinon « présumé », à confirmer.
+  - « Ambigu » si plusieurs clients partagent l'adresse. Jamais tentée pour un courriel suspect.
+  - La réclamation ouverte porte le nom et l'identifiant du client identifié. Un client présumé y figure en « À confirmer ».
+  - L'IA ne reçoit que l'état de l'identification, jamais le nom.
+- **Rapports de journalisation Exchange et Microsoft 365** : le courriel d'origine qu'ils contiennent est analysé, et non l'enveloppe. Nouveau signal critique « enveloppe douteuse » : enveloppe qui ne vient pas d'un domaine de la banque, ou enveloppe dans une enveloppe.
+- **Console** : bloc « Identification du client » dans la fiche d'un courrier, libellés des nouvelles règles.
+- **Démonstration** : balance fictive équilibrée. Au dernier mois, elle porte une caisse d'agence créditrice, et un compte d'attente qui loge l'écart de caisse que relève déjà l'état « Situation ». Annuaire fictif de trois clients.
+- **Captures de marque blanche régénérées** sur la version courante, par le nouveau script `deploy/ci/captures_marque.py`.
+
+### Corrections issues de la relecture indépendante
+- **Fausses enveloppes de journalisation** : l'en-tête `X-MS-Journal-Report` pouvait être ajouté par n'importe qui, et un faux courriel joint (interne ou client) passait avec une authentification inventée. Une enveloppe ne fait désormais foi que dans une boîte de journalisation déclarée, depuis l'expéditeur de journal déclaré, sans échec d'authentification et sans imbrication. Sinon, signal critique, et les en-têtes du courriel joint ne font pas foi. Seuls les messages adressés aux boîtes de service déclarées sont traités : le courrier interne journalisé (direction, RH) est ignoré.
+- **Preuve d'authentification** : « identifié » exigeait un simple `spf=pass` ou `dmarc=pass` trouvé n'importe où dans l'en-tête, même dans une valeur ou un commentaire. Elle exige maintenant `dmarc=pass` avec `header.from` égal au domaine de l'expéditeur, ou `dkim=pass` aligné, dans un en-tête d'un serveur déclaré, lu méthode par méthode. SPF seul ne suffit plus.
+- **Client présumé** : la réclamation ne porte plus ni le nom de l'annuaire ni l'identifiant, seulement une suggestion à confirmer. La lettre ne nomme jamais un client « à identifier ». Pas d'identification pour un courriel qui porte un signal interdisant le brouillon. Une source d'annuaire en panne ramène « identifié » à « présumé », et c'est journalisé.
+- **Balance** :
+  - la période de chaque ligne est normalisée ; les lignes sans période ou d'une autre période sont écartées et signalées ;
+  - une balance vide est signalée ;
+  - la clé de dossier contient la devise ;
+  - une devise partielle ou une lecture tronquée ne produit plus de faux déséquilibre ;
+  - la balance n'est lue qu'après le délai de clôture (`balance_delai_jours`).
+- **Montant rond** : un pas par devise (`pas_rond_par_devise`) rend le seuil par devise opérant. Les racines de comptes doivent être écrites entre guillemets, car en YAML une racine comme 0710 non citée est lue comme un nombre octal.
+
+### Vérifié
+- Suite SOVRA Core : 552 tests passés, 10 ignorés, et 13 tests PostgreSQL non exécutables dans l'environnement de développement (ils tournent en intégration continue). Tests d'outillage : 186 passés, 1 ignoré.
+- Nouveaux tests :
+  - six contournements de la preuve d'authentification ;
+  - fausses enveloppes (tiers, dirigeante, imbrication) ;
+  - courrier interne journalisé ignoré ;
+  - client présumé sans nom ni identifiant ;
+  - balance : période, devise, lecture tronquée, délai de clôture ;
+  - pas par devise et racines entre guillemets.
+- Console compilée, contrastes vérifiés ; garde d'accessibilité : 0 violation WCAG 2.2 AA sur 20 pages × 2 thèmes.
+- 25 captures et 3 captures de marque régénérées.
+
+### Ce qui reste à faire
+- **Lecture en flux pièce par pièce** : non faite. Ce tour réduit la mémoire mais ne lit pas encore le journal en flux. Pour un très gros journal, réduire la fenêtre ou découper la source.
+- **Rapprochement avec un relevé externe** (banque correspondante, compensation) : non fait. Seule la balance interne est rapprochée.
+- **Identification du client** : elle exige une adresse exacte dans l'annuaire. Une sous-adresse (`prenom+tag@`) n'identifie pas le client. La preuve d'authentification suppose que le serveur de la banque supprime, à l'entrée, les en-têtes qui imitent le sien (RFC 8601), ce que la recette vérifie.
+- **Balance** : aucune personne mise en cause sur une anomalie de compte ; la console n'affiche pas la liste des clients d'un cas « ambigu ».
+- **Données réelles** : la DSI renseigne les profils `annuaire_clients` et la capacité `comptabilite.balance`, et la banque fixe `natures` et `comptes_attente`. La recette vérifie le résultat avant activation.
+
 ## 3.42.0 — Traitement des courriels entrants
 
 Dernier chantier de la feuille de route : les courriels reçus dans les boîtes partagées de la banque sont relevés, triés et traités de bout en bout, avec une trace complète. SOVRA n'envoie rien. Documentation : [docs/courriels-entrants.md](docs/courriels-entrants.md).

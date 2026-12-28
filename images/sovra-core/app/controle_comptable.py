@@ -45,9 +45,13 @@ REGLES = {
     "atypique": ("Montant atypique pour le compte", "elevee"),
     "compte_sensible": ("Mouvement sur un compte sensible", "normale"),
     "benford": ("Distribution des montants non conforme à la loi de Benford", "normale"),
+    "balance_equilibre": ("Balance déséquilibrée", "critique"),
+    "sens_anormal": ("Solde de sens anormal", "elevee"),
+    "attente_a_apurer": ("Compte d'attente à apurer", "normale"),
 }
+REGLES_BALANCE = {"balance_equilibre", "sens_anormal", "attente_a_apurer"}
 # règles dont le verdict dépend d'une lecture COMPLÈTE : rien n'est ouvert automatiquement si la lecture est tronquée
-REGLES_LECTURE_COMPLETE = {"equilibre", "doublon", "atypique", "benford"}
+REGLES_LECTURE_COMPLETE = {"equilibre", "doublon", "atypique", "benford"} | REGLES_BALANCE
 GRAVITES = ["normale", "elevee", "critique"]
 # Seuils de l'écart absolu moyen (MAD) pour le test du premier chiffre — Nigrini, « Benford's Law » (2012)
 NIGRINI_PREMIER_CHIFFRE = [(0.006, "conformité étroite"), (0.012, "conformité acceptable"),
@@ -61,11 +65,16 @@ TAILLE_LOT = 3          # au-delà de 3 pièces identiques : écritures en lot (
 PARAMETRES = {"jours": 31, "heure_debut": 7, "heure_fin": 20, "antidatage_jours": 5, "pas_rond": 1_000_000,
               "montant_rond_min": 10_000_000, "atypique_seuil": 3.5, "atypique_min_ecritures": 20,
               "comptes_sensibles": [], "benford_min_ecritures": 300, "tolerance_equilibre": 0.5,
-              "max_anomalies": 500, "fuseau": "UTC", "intervalle_min_s": 60}
+              "max_anomalies": 500, "fuseau": "UTC", "intervalle_min_s": 60,
+              "natures": {}, "comptes_attente": [], "attente_seuil": 0.5, "montant_rond_min_par_devise": {},
+              "pas_rond_par_devise": {}, "balance_delai_jours": 10}
+# Démonstration : natures et comptes d'attente du PLAN FICTIF de la démonstration (aucun plan comptable officiel)
+CONFIG_DEMO = {"natures": {"10": "debiteur", "25": "crediteur"}, "comptes_attente": ["47"], "balance_delai_jours": 0}
 BORNES = {"jours": (7, 400), "heure_debut": (0, 23), "heure_fin": (1, 24), "antidatage_jours": (1, 60),
           "pas_rond": (1, 1e12), "montant_rond_min": (1, 1e13), "atypique_seuil": (2.0, 10.0),
           "atypique_min_ecritures": (5, 10000), "benford_min_ecritures": (100, 1_000_000),
-          "tolerance_equilibre": (0, 1000), "max_anomalies": (10, 10000), "intervalle_min_s": (0, 3600)}
+          "tolerance_equilibre": (0, 1000), "max_anomalies": (10, 10000), "intervalle_min_s": (0, 3600),
+          "attente_seuil": (0, 1e13), "balance_delai_jours": (0, 28)}
 
 
 def _plain(t):
@@ -114,7 +123,9 @@ def _valides(lignes, fuseau):
                 saisie = None
         if saisie is None:
             sans_horodatage += 1
-        out.append({**li, "_d": d, "_deb": max(net, 0.0), "_cre": max(-net, 0.0), "_m": abs(net), "_saisie": saisie,
+        # seulement les champs utiles (pas de copie complète de la ligne : mémoire divisée sur les gros journaux)
+        out.append({"ecriture_id": li["ecriture_id"], "compte": li.get("compte"), "libelle": li.get("libelle"),
+                    "saisi_par": li.get("saisi_par"), "valide_par": li.get("valide_par"), "_d": d, "_deb": max(net, 0.0), "_cre": max(-net, 0.0), "_m": abs(net), "_saisie": saisie,
                     "_piece": piece, "_devise": str(li.get("devise") or "").strip().upper() or None})
     return out, ecartees, pieces_incompletes, sans_horodatage
 
@@ -209,7 +220,9 @@ def controler(lignes, p, cal=None, debut=None, source="", periode=""):
                 ajoute("antidatage", [e["ecriture_id"]], f"Date comptable {e['_d'].isoformat()} {sens} à la saisie.",
                        m, e.get("compte"), e["_devise"], piece=e["_piece"])
         # 6. montant rond élevé
-        if m >= p["montant_rond_min"] and p["pas_rond"] and m % p["pas_rond"] == 0:
+        seuil_rond = (p.get("montant_rond_min_par_devise") or {}).get(e["_devise"] or "", p["montant_rond_min"])
+        pas = (p.get("pas_rond_par_devise") or {}).get(e["_devise"] or "", p["pas_rond"])
+        if m >= seuil_rond and pas and m % pas == 0:
             ajoute("montant_rond", [e["ecriture_id"]], f"Montant rond de {fmt(m)} {e['_devise'] or ''}"
                    f"{' (pièce ' + e['_piece'] + ')' if e['_piece'] else ''}.".replace("  ", " "),
                    m, e.get("compte"), e["_devise"], piece=e["_piece"])
@@ -288,8 +301,7 @@ def controler(lignes, p, cal=None, debut=None, source="", periode=""):
             noms |= qui.get(x, set()) if not str(x).startswith("saisisseur:") else {str(x)[11:]}
         a["mis_en_cause"] = sorted(n for n in noms if n)[:20]
     anomalies.sort(key=lambda a: (-GRAVITES.index(a["gravite"]), -(a["montant"] or 0)))
-    stats = {r: {"libelle": REGLES[r][0], "gravite": REGLES[r][1], "anomalies": 0,
-                 "active": bool(p["comptes_sensibles"]) if r == "compte_sensible" else True} for r in REGLES}
+    stats = _stats(p)
     for a in anomalies:
         stats[a["regle"]]["anomalies"] += 1
     total = len(ecr)
@@ -299,11 +311,86 @@ def controler(lignes, p, cal=None, debut=None, source="", periode=""):
             "taux_anomalies_pct": round(100 * len(concernees) / total, 2) if total else None}
 
 
+def _stats(p, balance_lue=False):
+    actives = {"compte_sensible": bool(p["comptes_sensibles"]), "balance_equilibre": balance_lue,
+               "sens_anormal": balance_lue and bool(p.get("natures")),
+               "attente_a_apurer": balance_lue and bool(p.get("comptes_attente"))}
+    return {r: {"libelle": REGLES[r][0], "gravite": REGLES[r][1], "anomalies": 0, "active": actives.get(r, True)}
+            for r in REGLES}
+
+
+def periode_mois(v):
+    """« 2026-11 », « 202611 », « 2026-11-30 » → « 2026-11 » ; autre chose → ""."""
+    mm = re.match(r"\s*(\d{4})-?(\d{2})(?:\D|$)", str(v or ""))
+    return f"{mm[1]}-{mm[2]}" if mm and 1 <= int(mm[2]) <= 12 else ""
+
+
+def controler_balance(balance, p, source="", periode="", tronque=False):
+    """Rapprochements sur la balance de fin de période (capacité comptabilite.balance) :
+      • balance_equilibre — total des soldes débiteurs différent du total des soldes créditeurs ;
+      • sens_anormal      — compte dont le solde est de sens contraire à sa nature (natures données par la banque,
+                            par racine de compte : une caisse créditrice, un compte de dépôts débiteur) ;
+      • attente_a_apurer  — compte d'attente ou de suspens (racines données par la banque) au solde non nul."""
+    anomalies, lus = [], []
+    for b in balance or []:
+        try:
+            sd, sc = float(b.get("solde_debiteur") or 0), float(b.get("solde_crediteur") or 0)
+            compte = str(b.get("compte") or "").strip()
+            if not compte or not (math.isfinite(sd) and math.isfinite(sc)):
+                raise ValueError
+            lus.append((compte, str(b.get("libelle") or ""), sd, sc, str(b.get("devise") or "").upper() or None))
+        except (TypeError, ValueError):
+            continue
+    alertes = []
+    avec_dev = {x[4] is not None for x in lus}
+    equilibre = bool(lus) and not tronque and avec_dev != {True, False}
+    if avec_dev == {True, False}:      # devise sur une partie des comptes seulement : l'équilibre n'est pas jugé
+        alertes.append(f"balance {periode} : devise absente sur {sum(1 for x in lus if x[4] is None)} compte(s), "
+                       "équilibre non jugé")
+    stats = _stats(p, balance_lue=bool(lus))
+    stats["balance_equilibre"]["active"] = equilibre
+
+    def ajoute(regle, compte, texte, montant, devise):
+        lib, grav = REGLES[regle]
+        anomalies.append({"regle": regle, "libelle": lib, "gravite": grav, "ecritures": [f"compte:{compte}"],
+                          "explication": texte, "montant": round(montant, 2), "compte": compte, "devise": devise,
+                          "piece": f"compte {compte}" if compte != "*" else f"balance {periode}", "source": source,
+                          "mis_en_cause": [],
+                          "cle": f"{regle}:{compte}:{devise or '-'}:" + empreinte(source, periode, round(montant, 2))})
+    for dev in (sorted({d or "?" for *_, d in lus}) if equilibre else []):
+        sous = [x for x in lus if (x[4] or "?") == dev]
+        tot_d, tot_c = sum(x[2] for x in sous), sum(x[3] for x in sous)
+        if sous and abs(tot_d - tot_c) > p["tolerance_equilibre"]:
+            ajoute("balance_equilibre", "*", f"Balance {periode}{'' if dev == '?' else ' en ' + dev} : soldes débiteurs "
+                   f"{fmt(tot_d)}, soldes créditeurs {fmt(tot_c)}, écart {fmt(tot_d - tot_c)}.", abs(tot_d - tot_c),
+                   None if dev == "?" else dev)
+    natures = p.get("natures") or {}
+    for compte, lib, sd, sc, dev in lus:
+        net = sd - sc
+        racine = max((r for r in natures if compte.startswith(r)), key=len, default=None)
+        if racine and abs(net) > p["tolerance_equilibre"]:
+            nature = natures[racine]
+            if (nature == "debiteur" and net < 0) or (nature == "crediteur" and net > 0):
+                ajoute("sens_anormal", compte, f"Compte {compte}{' (' + lib + ')' if lib else ''} : solde "
+                       f"{'créditeur' if net < 0 else 'débiteur'} de {fmt(abs(net))} alors que sa nature est "
+                       f"{'débitrice' if nature == 'debiteur' else 'créditrice'} (racine {racine}).", abs(net), dev)
+        if any(compte.startswith(r) for r in p.get("comptes_attente") or []) and abs(net) > p["attente_seuil"]:
+            ajoute("attente_a_apurer", compte, f"Compte d'attente {compte}{' (' + lib + ')' if lib else ''} : solde "
+                   f"{'débiteur' if net > 0 else 'créditeur'} de {fmt(abs(net))} à la fin de {periode} : à justifier et "
+                   f"à apurer.", abs(net), dev)
+    for a in anomalies:
+        stats[a["regle"]]["anomalies"] += 1
+    return {"ecritures": 0, "ecartees": len(balance or []) - len(lus), "pieces_non_jugees": 0, "sans_horodatage": 0,
+            "anomalies": anomalies, "regles": stats, "benford": [], "taux_anomalies_pct": None, "comptes": len(lus),
+            "alertes": alertes}
+
+
 def _fusion(resultats, p):
     """Assemble les résultats par source (chaque source contrôlée seule)."""
     anomalies = sorted((a for r in resultats for a in r["anomalies"]),
                        key=lambda a: (-GRAVITES.index(a["gravite"]), -(a["montant"] or 0)))
-    regles = {k: dict(v, anomalies=sum(r["regles"][k]["anomalies"] for r in resultats))
+    regles = {k: dict(v, anomalies=sum(r["regles"][k]["anomalies"] for r in resultats),
+                      active=any(r["regles"][k]["active"] for r in resultats))
               for k, v in (resultats[0]["regles"] if resultats else controler([], p)["regles"]).items()}
     tot = sum(r["ecritures"] for r in resultats)
     concern = sum((r["taux_anomalies_pct"] or 0) * r["ecritures"] / 100 for r in resultats)
@@ -313,6 +400,7 @@ def _fusion(resultats, p):
             "anomalies": anomalies[: p["max_anomalies"]], "tronque": len(anomalies) > p["max_anomalies"],
             "total_anomalies": len(anomalies), "regles": regles,
             "benford": [b for r in resultats for b in r["benford"]],
+            "comptes_balance": sum(r.get("comptes", 0) for r in resultats),
             "taux_anomalies_pct": round(100 * concern / tot, 2) if tot else None}
 
 
@@ -326,6 +414,28 @@ class ControleComptable:
                 if not isinstance(v, list) or not all(re.fullmatch(r"[0-9A-Za-z]{1,20}", str(c)) for c in v):
                     raise ValueError("controle_comptable.comptes_sensibles : liste de racines de comptes attendue")
                 p[k] = [str(c) for c in v]
+            elif k == "natures":
+                # racines entre guillemets : en YAML, 0710 non cité est lu comme un nombre octal
+                if not isinstance(v, dict) or not all(isinstance(r, str) and re.fullmatch(r"[0-9A-Za-z]{1,20}", r) and n in (
+                        "debiteur", "crediteur") for r, n in v.items()):
+                    raise ValueError("controle_comptable.natures : racine de compte → debiteur | crediteur")
+                p[k] = {str(r): n for r, n in v.items()}
+            elif k == "comptes_attente":
+                if not isinstance(v, list) or not all(isinstance(c, str) and re.fullmatch(r"[0-9A-Za-z]{1,20}", c) for c in v):
+                    raise ValueError("controle_comptable.comptes_attente : liste de racines de comptes entre guillemets attendue")
+                p[k] = [str(c) for c in v]
+            elif k == "pas_rond_par_devise":
+                if not isinstance(v, dict) or not all(re.fullmatch(r"[A-Z]{3}", str(d)) and isinstance(x, (int, float))
+                                                      and not isinstance(x, bool) and 1 <= x <= 1e12
+                                                      for d, x in v.items()):
+                    raise ValueError("controle_comptable.pas_rond_par_devise : devise (XOF, EUR…) → pas")
+                p[k] = dict(v)
+            elif k == "montant_rond_min_par_devise":
+                if not isinstance(v, dict) or not all(re.fullmatch(r"[A-Z]{3}", str(d)) and isinstance(x, (int, float))
+                                                      and not isinstance(x, bool) and 1 <= x <= 1e13
+                                                      for d, x in v.items()):
+                    raise ValueError("controle_comptable.montant_rond_min_par_devise : devise (XOF, EUR…) → montant")
+                p[k] = dict(v)
             elif k == "fuseau":
                 from zoneinfo import ZoneInfo
                 try:
@@ -386,6 +496,40 @@ class ControleComptable:
                     erreurs.append("lecture tronquée au plafond de lignes : règles d'ensemble non ouvertes en dossier")
                 lectures.append((f"{cid}:{op}", f_c, ls, tronque))
         periode = auj.strftime("%Y-%m")
+        from .etats import derniere_periode
+        # la balance du mois M-1 n'est lue qu'après le délai de clôture de la banque (sinon : soldes provisoires)
+        per_balance = derniere_periode("mensuelle", auj - timedelta(days=int(self.p["balance_delai_jours"])))
+        balances = []
+        for cid, c in sorted((getattr(registre, "connectors", None) or {}).items()):
+            if not c.cfg.get("actif"):
+                continue
+            f_c = registre.filiale_de(c) if hasattr(registre, "filiale_de") else None
+            if groupe.actif():
+                f_c = f_c or groupe.siege()
+            if filiale and f_c != filiale:
+                continue
+            for op, spec in (c.ops or {}).items():
+                if spec.get("capacite") != "comptabilite.balance":
+                    continue
+                user = {"sub": "sovra-controle", "name": "Contrôle permanent SOVRA", "roles": ["sovra-admin"],
+                        **({"filiale": f_c, "filiales": [f_c]} if f_c else {})}
+                try:
+                    ls, _ = await registre.call_meta(cid, op, {"periode": per_balance}, user)
+                except Exception as e:
+                    erreurs.append(f"lecture d'une balance ({type(e).__name__})")
+                    log.warning("contrôle comptable : balance de %s illisible : %s", cid, e)
+                    continue
+                tronque = c.cfg.get("mode") != "simulation" and len(ls) >= int(spec.get("max_lignes") or 200)
+                if tronque:
+                    erreurs.append("balance tronquée au plafond de lignes : rapprochements non ouverts en dossier")
+                gardees = [b for b in ls if isinstance(b, dict) and periode_mois(b.get("periode")) == per_balance]
+                autres = len(ls) - len(gardees)
+                if autres:      # période absente ou autre : jamais additionnée en silence
+                    erreurs.append(f"balance : {autres} ligne(s) sans période ou d'une autre période que {per_balance} "
+                                   "écartée(s)")
+                if not gardees:
+                    erreurs.append(f"balance {per_balance} vide : rapprochements non faits")
+                balances.append((f"{cid}:{op}", f_c, gardees, tronque))
 
         def calcul():
             resultats = []
@@ -395,9 +539,17 @@ class ControleComptable:
                     a["filiale"] = f_c
                     a["lecture_complete"] = not tronque
                 resultats.append(r)
+            for source, f_c, ls, tronque in balances:
+                r = controler_balance(ls, self.p, source, per_balance, tronque)
+                erreurs.extend(r.get("alertes") or [])
+                for a in r["anomalies"]:
+                    a["filiale"] = f_c
+                    a["lecture_complete"] = not tronque
+                resultats.append(r)
             return _fusion(resultats, self.p)
         r = await asyncio.to_thread(calcul)
-        r.update(sources=len(lectures), erreurs=erreurs, le=datetime.now(timezone.utc).isoformat())
+        r.update(sources=len(lectures) + len(balances), erreurs=erreurs, le=datetime.now(timezone.utc).isoformat(),
+                 periode_balance=per_balance if balances else None)
         self.dernier[filiale or "*"] = r
         return r
 

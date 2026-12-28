@@ -61,10 +61,11 @@ SIGNAUX = {
     "expediteur_illisible": ("Expéditeur illisible ou multiple", "critique"),
     "fil_revendique": ("Fil revendiqué par un autre expéditeur", "elevee"),
     "illisible": ("Courriel illisible", "elevee"),
+    "enveloppe_douteuse": ("Enveloppe de journalisation qui ne vient pas de la messagerie de la banque", "critique"),
 }
 # signaux qui suffisent à réserver le courriel à la conformité ; « réponses détournées » seulement s'il est accompagné
 FRAUDE = {"authentification", "domaine_sosie", "usurpation_nom", "piece_dangereuse", "changement_coordonnees",
-          "consignes_ia", "expediteur_illisible", "illisible"}
+          "consignes_ia", "expediteur_illisible", "illisible", "enveloppe_douteuse"}
 SANS_BROUILLON = FRAUDE | {"lien_suspect", "fil_revendique", "reponse_detournee"}
 TYPES_DANGEREUX = {"application/x-msdownload", "application/x-dosexec", "application/x-msdos-program",
                    "application/javascript", "text/javascript", "application/hta", "application/x-ms-shortcut",
@@ -235,7 +236,40 @@ def illisible(motif, empreinte=""):
             "authentification": "", "pieces_jointes": [], "in_reply_to": "", "liens": [], "illisible": True}
 
 
-def parse_eml(raw, boite=None):
+def enveloppe_journal(m):
+    """Octets du courriel d'origine si `m` est un rapport de journalisation (Exchange, Microsoft 365) : en-tête
+    X-MS-Journal-Report (ou X-MS-Exchange-Organization-Journal-Report) et pièce message/rfc822 ; sinon None."""
+    try:
+        if not (m.get("X-MS-Journal-Report") is not None or m.get("X-MS-Exchange-Organization-Journal-Report") is not None):
+            return None
+        for part in m.walk():
+            if part.get_content_type() == "message/rfc822":
+                charge = part.get_payload()
+                interne = charge[0] if isinstance(charge, list) and charge else charge
+                if hasattr(interne, "as_bytes"):
+                    return interne.as_bytes()
+    except Exception:
+        return None
+    return None
+
+
+def _destinataires_rapport(m):
+    """Destinataires déclarés dans le corps d'un rapport de journalisation (lignes To:, Cc:, Bcc:, Recipient:)."""
+    out = []
+    try:
+        for part in m.walk():
+            if part.get_content_type() == "text/plain" and (part.get_content_disposition() or "") != "attachment":
+                for ligne in str(_contenu(part)).splitlines()[:2000]:
+                    t = ligne.strip()
+                    if re.match(r"(?i)(to|cc|bcc|recipient)\s*:", t):
+                        out += [a.lower() for _, a in getaddresses([t.split(":", 1)[1]]) if "@" in a]
+                break
+    except Exception:
+        return out
+    return sorted(set(out))[:200]
+
+
+def parse_eml(raw, boite=None, _niveau=0):
     """Un fichier .eml → un enregistrement « courriel ». Les pièces jointes ne sont ni écrites ni ouvertes : nom,
     type, taille et empreinte SHA-256 seulement. Un courriel malformé ne lève jamais : il devient « illisible »."""
     emp = hashlib.sha256(raw[: MAX_EML + 1]).hexdigest()
@@ -243,6 +277,23 @@ def parse_eml(raw, boite=None):
         return illisible("trop volumineux", emp)
     try:
         m = BytesParser(policy=policy.default).parsebytes(raw)
+        interne = enveloppe_journal(m)
+        if interne is not None and _niveau == 0:   # rapport de journalisation : on analyse le courriel D'ORIGINE
+            r = parse_eml(interne, boite, 1)
+            # l'en-tête de journalisation peut être ajouté par n'importe qui : l'enveloppe (boîte, expéditeur, en-têtes
+            # d'authentification, destinataires) est gardée pour être vérifiée (voir enveloppe_fiable) ; tant qu'elle
+            # ne l'est pas, les en-têtes du courriel joint ne font pas foi
+            r["enveloppe_imbriquee"] = bool(r.pop("contient_enveloppe", False))
+            r["enveloppe_journal"] = True
+            r["boite"] = (boite if boite and boite != "A_RENSEIGNER" else ", ".join(
+                a for _, a in getaddresses([_entete(m, "Delivered-To") or _entete(m, "To")])))[:200]
+            r["enveloppe_de"] = parseaddr(_entete(m, "From"))[1].lower() if len(
+                [a for _, a in getaddresses([_entete(m, "From")]) if a]) == 1 else ""
+            r["enveloppe_authentification"] = nettoyer("\n".join(str(h).replace("\n", " ") for h in m.get_all(
+                "Authentication-Results") or []), 2000)
+            r["enveloppe_destinataires"] = _destinataires_rapport(m)
+            return r
+        contient_enveloppe = interne is not None   # enveloppe dans une enveloppe : jamais dépliée une 2e fois
         texte, html_txt, pj, liens = None, None, [], []
         for part in m.walk():
             if part.is_multipart():
@@ -285,7 +336,7 @@ def parse_eml(raw, boite=None):
                 "authentification": nettoyer("\n".join(str(h).replace("\n", " ") for h in m.get_all(
                     "Authentication-Results") or []), 2000),
                 "pieces_jointes": pj, "liens": [nettoyer(x, 300) for x in liens], "in_reply_to": une_ligne(
-                    _entete(m, "In-Reply-To"), 300)}
+                    _entete(m, "In-Reply-To"), 300), **({"contient_enveloppe": True} if contient_enveloppe else {})}
     except Exception as e:
         return illisible(type(e).__name__, emp)
 
@@ -330,6 +381,87 @@ def _hote(u):
     return re.sub(r"^(?:https?://)", "", str(u), flags=re.I).split("/")[0].split("?")[0].split("#")[0].lower()
 
 
+ECHECS_AUTH = {"fail", "softfail", "permerror"}
+
+
+def _entetes_auth(texte, cfg, preuve=False):
+    """En-têtes Authentication-Results qui font foi. L'expéditeur peut en écrire : seuls ceux du (des) serveur(s) de
+    la banque (identifiant « authserv-id » en tête, version ignorée) comptent quand la banque les déclare. Le format
+    sans identifiant (Microsoft 365) ne sert qu'à relever des échecs, jamais de preuve positive ; sans serveur
+    déclaré, aucun en-tête ne prouve rien (mais leurs échecs sont relevés)."""
+    serveurs = {_plain(x) for x in cfg.get("serveurs_authentification") or []}
+    entetes = [_plain(h) for h in re.split(r"[\n\r]+", str(texte or "")) if h.strip()]
+    if not serveurs:
+        return [] if preuve else entetes
+    out = []
+    for h in entetes:
+        tete = h.split(";")[0].strip()
+        if "=" in tete:
+            if cfg.get("authentification_sans_identifiant") and not preuve:
+                out.append(h)
+        elif (tete.split() or [""])[0] in serveurs:
+            out.append(h)
+    return out
+
+
+def resultats_auth(entetes):
+    """[(méthode, résultat, propriétés)] : analyse par jeton (RFC 8601), commentaires retirés ; une valeur comme
+    smtp.mailfrom=x.dmarc=pass@… est une propriété, jamais un résultat."""
+    res = []
+    for h in entetes:
+        for _ in range(3):
+            h = re.sub(r"\([^()]*\)", " ", h)
+        h = re.sub(r"\s*=\s*", "=", h)
+        for bloc in h.split(";"):
+            cour = None
+            for tok in bloc.split():
+                mm = re.fullmatch(r"(spf|dkim|dmarc)=([a-z]+)", tok)
+                if mm:
+                    cour = (mm[1], mm[2], {})
+                    res.append(cour)
+                    continue
+                pp = re.fullmatch(r"([a-z]+\.[a-z-]+)=(\S+)", tok)
+                if pp and cour:
+                    cour[2][pp[1]] = pp[2].strip('"').lower()
+    return res
+
+
+def enveloppe_fiable(c, cfg):
+    """Un rapport de journalisation ne fait foi que s'il arrive dans une boîte de journalisation déclarée
+    (`boites_journal`, que seule la messagerie de la banque alimente), envoyé par l'expéditeur de journal déclaré
+    (`expediteurs_journal`), sans échec d'authentification relevé par le serveur de la banque, et sans imbrication."""
+    if not c.get("enveloppe_journal"):
+        return True
+    boites = {str(x).lower().strip() for x in cfg.get("boites_journal") or []}
+    exp = {str(x).lower().strip() for x in cfg.get("expediteurs_journal") or []}
+    boite = {a.strip().lower() for a in str(c.get("boite") or "").split(",") if a.strip()}
+    echec = any(r in ECHECS_AUTH for _, r, _p in resultats_auth(_entetes_auth(c.get("enveloppe_authentification"), cfg)))
+    return bool(boites and exp and not c.get("enveloppe_imbriquee") and boite & boites
+                and str(c.get("enveloppe_de") or "").lower() in exp and not echec)
+
+
+def authentification_reussie(c, cfg):
+    """Preuve que l'adresse From est authentique : en-tête du serveur de la banque (déclaré) disant dmarc=pass avec
+    header.from = domaine de l'expéditeur, ou dkim=pass avec header.d aligné ; jamais SPF seul (il authentifie
+    l'enveloppe SMTP, pas le From) ; aucun échec ; enveloppe de journalisation vérifiée."""
+    if not enveloppe_fiable(c, cfg):
+        return False
+    dom = domaine(c.get("de"))
+    res = resultats_auth(_entetes_auth(c.get("authentification"), cfg, preuve=True))
+    if not dom or not res or any(r in ECHECS_AUTH for _, r, _p in res):
+        return False
+    for m, r, p in res:
+        if r != "pass":
+            continue
+        if m == "dmarc" and p.get("header.from") == dom:
+            return True
+        hd = p.get("header.d", "")
+        if m == "dkim" and hd and (hd == dom or dom.endswith("." + hd) or hd.endswith("." + dom)) \
+                and enregistrable(hd) == enregistrable(dom):
+            return True
+    return False
+
+
 def signaux(c, cfg):
     """Signaux de fraude expliqués : [(id, explication)]."""
     from . import injection
@@ -339,6 +471,14 @@ def signaux(c, cfg):
     if c.get("illisible") or str(c.get("message_id") or "").startswith("<illisible-"):
         out.append(("illisible", "Le courriel n'a pas pu être lu (format ou taille) : à examiner par la conformité, "
                                  "sans ouvrir son contenu."))
+    env_ok = enveloppe_fiable(c, cfg)
+    if not env_ok:
+        out.append(("enveloppe_douteuse", f"Rapport de journalisation non vérifié (expéditeur « "
+                                          f"{une_ligne(c.get('enveloppe_de'), 80) or '?'} », boîte « "
+                                          f"{une_ligne(c.get('boite'), 80) or '?'} »"
+                                          f"{', enveloppe imbriquée' if c.get('enveloppe_imbriquee') else ''}) : seule la "
+                                          "messagerie de la banque en produit, dans une boîte déclarée ; le courriel "
+                                          "joint peut être un faux."))
     dom = domaine(c.get("de"))
     if not dom:
         out.append(("expediteur_illisible", f"Adresse d'expéditeur absente, illisible ou multiple "
@@ -346,24 +486,14 @@ def signaux(c, cfg):
     interne = bool(dom) and any(dom == d or dom.endswith("." + d) for d in domaines | groupe_)
     externe = bool(dom) and not interne
     texte = _plain(f"{c.get('objet')} {c.get('texte')}")
-    # Authentication-Results : l'expéditeur peut en écrire un lui-même ; seuls ceux du (des) serveur(s) de la banque
-    # (identifiant en tête d'en-tête, « authserv-id », version éventuelle ignorée) font foi quand la banque les
-    # déclare ; format sans identifiant (Microsoft 365) accepté si la banque le déclare
-    serveurs = {_plain(x) for x in cfg.get("serveurs_authentification") or []}
-    entetes = [_plain(h) for h in re.split(r"[\n\r]+", str(c.get("authentification") or "")) if h.strip()]
-    if serveurs:
-        def fiable(h):
-            tete = h.split(";")[0].strip()
-            if "=" in tete:
-                return bool(cfg.get("authentification_sans_identifiant"))
-            return (tete.split() or [""])[0] in serveurs
-        entetes = [h for h in entetes if fiable(h)]
-    auth = " ".join(entetes)
-    echecs = [f"{m}={v}" for m, v in re.findall(r"\b(spf|dkim|dmarc)\s*=\s*(fail|softfail|permerror)\b", auth)]
+    # Authentication-Results : voir _entetes_auth (serveurs de la banque) ; ceux d'un courriel joint à une enveloppe
+    # non vérifiée ne font pas foi
+    res = resultats_auth(_entetes_auth(c.get("authentification"), cfg)) if env_ok else []
+    echecs = [f"{m}={v}" for m, v, _p in res if v in ECHECS_AUTH]
     if echecs:
         out.append(("authentification", f"Contrôles de l'expéditeur en échec : {', '.join(sorted(set(echecs)))}."))
     elif interne and dom in domaines and cfg.get("exiger_authentification_interne") \
-            and not re.search(r"\b(dmarc|spf)\s*=\s*pass\b", auth):
+            and not authentification_reussie(c, cfg):
         out.append(("authentification", f"Adresse de la banque ({dom}) sans authentification réussie du serveur de la "
                                         "banque."))
     s = _sosie(dom, domaines, groupe_)
@@ -491,6 +621,30 @@ def trier(c, cfg, maintenant=None):
 ROLES_TRAITEMENT = {"conseiller", "responsable", "conformite"}
 
 
+def identifier(c, tri, clients, cfg):
+    """Client à partir de l'adresse de l'expéditeur, dans l'annuaire des clients de la banque (lecture seule).
+    Une adresse se falsifie : jamais pour un courriel suspect ; « identifié » seulement si l'authentification du
+    serveur de la banque a réussi, sinon « présumé » ; plusieurs clients pour une adresse : « ambigu »."""
+    if tri.get("fraude_suspectee") or not tri.get("brouillon_permis", True) or not domaine(c.get("de")):
+        return {"statut": "non_tente", "explication": "Courriel suspect (ou portant un signal qui interdit le brouillon) "
+                                                      "ou expéditeur illisible : pas d'identification par l'adresse."}
+    adr = str(c.get("de") or "").lower()
+    trouves = {str(x.get("client_id")): x for x in clients or [] if isinstance(x, dict)
+               and str(x.get("email") or x.get("courriel") or "").strip().lower() == adr and x.get("client_id")}
+    if not trouves:
+        return {"statut": "inconnu", "explication": "Adresse inconnue de l'annuaire des clients."}
+    if len(trouves) > 1:
+        return {"statut": "ambigu", "explication": f"Adresse partagée par {len(trouves)} clients : à identifier par une "
+                                                    "personne.", "clients": sorted(trouves)[:5]}
+    x = next(iter(trouves.values()))
+    sur = authentification_reussie(c, cfg)
+    return {"statut": "identifie" if sur else "presume", "client_id": str(x["client_id"]),
+            "nom": une_ligne(x.get("nom"), 120), "segment": x.get("segment"), "agence": x.get("agence"),
+            "explication": ("Adresse connue du client et authentification de l'expéditeur réussie." if sur else
+                            "Adresse connue du client, mais authentification de l'expéditeur non vérifiable : identité "
+                            "à confirmer.")}
+
+
 def valider_config(cfg):
     """Configuration `courriels` : erreurs explicites au démarrage ; domaines normalisés."""
     cfg = dict(cfg or {})
@@ -514,9 +668,13 @@ def valider_config(cfg):
                 raise ValueError(f"courriels.categories.{c['id']} : delai_heures entre 1 et 2160")
             if c.get("priorite", "normale") not in PRIORITES:
                 raise ValueError(f"courriels.categories.{c['id']} : priorité inconnue")
-    for k in ("domaines_banque", "domaines_groupe", "dirigeants", "ignorer_expediteurs", "serveurs_authentification"):
+    for k in ("domaines_banque", "domaines_groupe", "dirigeants", "ignorer_expediteurs", "serveurs_authentification",
+              "boites_journal", "expediteurs_journal", "destinataires_journal"):
         if not isinstance(cfg.get(k, []), list):
             raise ValueError(f"courriels.{k} : liste attendue")
+    if cfg.get("boites_journal") and not (cfg.get("expediteurs_journal") and cfg.get("destinataires_journal")):
+        raise ValueError("courriels.boites_journal : expediteurs_journal et destinataires_journal (boîtes de service à "
+                         "traiter) obligatoires — une boîte de journalisation reçoit tout le courrier de la banque")
     for k in ("domaines_banque", "domaines_groupe"):
         if k in cfg:
             cfg[k] = [str(d).lower().strip().lstrip("@").rstrip(".") for d in cfg[k] if str(d).strip()]
@@ -526,6 +684,12 @@ def valider_config(cfg):
 def ignore(c, cfg):
     """Expéditeurs automatiques que la banque choisit de ne pas traiter (lettres d'information, notifications) ;
     l'adresse étant falsifiable, un courriel portant le moindre signal n'est jamais ignoré."""
+    if c.get("enveloppe_journal") and enveloppe_fiable(c, cfg):
+        # une boîte de journalisation reçoit tout le courrier (interne, direction, RH) : seul celui adressé aux boîtes
+        # de service déclarées est traité
+        dest = {str(x).lower().strip() for x in cfg.get("destinataires_journal") or []}
+        if not dest & set(c.get("enveloppe_destinataires") or []):
+            return True
     de = str(c.get("de") or "").lower()
     if not any(de == x.lower() or (x.startswith("@") and de.endswith(x.lower())) for x in cfg.get("ignorer_expediteurs") or []):
         return False
@@ -535,12 +699,24 @@ CONFIG_DEMO = {"domaines_banque": ["banque-demo.example"], "serveurs_authentific
                "ignorer_expediteurs": ["lettre@actualites.example"]}
 
 
+ANNUAIRE_DEMO = [
+    {"client_id": "CLI-100231", "nom": "Adjoua Kouassi", "email": "k.adjoua@client-a.example", "segment": "particulier",
+     "agence": "Plateau"},
+    {"client_id": "CLI-100877", "nom": "Fatou Mensah", "email": "f.mensah@client-d.example", "segment": "particulier",
+     "agence": "Cocody"},
+    {"client_id": "CLI-200415", "nom": "Transports Diallo (fictif)", "email": "y.diallo@client-c.example",
+     "segment": "entreprise", "agence": "Zone 4"},
+]
+
+
 def generer_demo(maintenant=None):
     """Courriels fictifs des deux derniers jours, stables pour une journée."""
     n = (maintenant or datetime.now(timezone.utc)).replace(minute=0, second=0, microsecond=0)
     jour = n.strftime("%Y%m%d")
 
-    def m(i, heures, de, de_nom, objet, texte, auth="spf=pass dkim=pass dmarc=pass", pj=None, reply_to="", irt=""):
+    def m(i, heures, de, de_nom, objet, texte, auth=None, pj=None, reply_to="", irt=""):
+        dom = de.rsplit("@", 1)[1]
+        auth = auth or f"spf=pass smtp.mailfrom={dom}; dkim=pass header.d={dom}; dmarc=pass header.from={dom}"
         return {"message_id": f"<demo-{jour}-{i}@courriels.example>", "boite": "service.client@banque-demo.example",
                 "de": de, "de_nom": de_nom, "reply_to": reply_to, "a": "service.client@banque-demo.example",
                 "objet": objet, "recu_le": (n - timedelta(hours=heures)).isoformat(), "texte": texte,

@@ -119,3 +119,5 @@ Chaque capture doit montrer la couleur de la marque, puis la marque est retirée
 - **Effet** : le menu GRUB et l'écran de démarrage s'appliquent au prochain démarrage ; l'accueil et l'invite, à la prochaine connexion.
 - **Matériel** : le rendu est vérifié en machine virtuelle (QEMU, écran virtuel). Sur un serveur physique, la résolution et le pilote graphique de la carte peuvent changer la mise en page ; sur une console série (iLO, iDRAC en mode texte), GRUB revient au menu texte.
 - **Kubernetes** : `unsupported.podTemplate` est une fonction de l'opérateur Keycloak que celui-ci déclare non garantie ; à revérifier à chaque mise à jour de l'opérateur.
+
+Les captures de la marque d'exemple de cette documentation se régénèrent avec `deploy/ci/captures_marque.py` (console en thème sombre et clair, page d'aperçu), à partir de `deploy/marque-exemple/marque.yaml`.
