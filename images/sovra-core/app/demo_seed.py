@@ -349,3 +349,33 @@ async def seed_etats(ch):
         note = (d["productions"]["note_revue"]["texte"] + "\n\nRelu par la conformité : contrôles satisfaits, ratios "
                 "au-dessus des normes du pack ; version prête au dépôt.")
         await ch.avancer(d["did"], "relecture", {"note_validee": note[:8000]}, P["ibrahim"])
+
+
+async def seed_courriels(ch):
+    """Démonstration : trois courriels traités jusqu'au bout (réclamation ouverte, réponse envoyée, fraude confirmée
+    par la conformité) ; les autres restent à traiter."""
+    P = _PERS
+    for d in await ch.store.list_objects_filtre("chaine_dossier", ["en_cours"], {"chaine": "courrier"}):
+        if d["etapes"][d["etape"]]["id"] != "traitement":
+            continue
+        objet = (d.get("donnees") or {}).get("objet") or ""
+        try:
+            if objet.startswith("Réclamation"):
+                d = await ch.avancer(d["did"], "traitement", {"action": "ouvrir_reclamation"}, P["awa"])
+                await ch.avancer(d["did"], "cloture", {"issue": "reclamation_ouverte"}, P["awa"])
+            elif objet.startswith("Attestation"):
+                rep = d["productions"]["synthese_courriel"]["texte"].split("envoyé par une personne depuis la messagerie)")[-1]
+                d = await ch.avancer(d["did"], "traitement", {"action": "repondre", "reponse_relue": rep.strip()[:8000]},
+                                     P["awa"])
+                await ch.avancer(d["did"], "cloture", {"issue": "repondu", "reference_reponse": "Réponse envoyée le jour "
+                                                       "même depuis la boîte du service client"}, P["awa"])
+            elif objet.startswith("Virement confidentiel"):
+                d = await ch.avancer(d["did"], "traitement", {"action": "signaler_fraude", "motif": "Usurpation de la "
+                                                              "directrice générale, domaine sosie."}, P["ibrahim"])
+                d = await ch.avancer(d["did"], "levee_doute", {"avis": "fraude_confirmee", "verification": "Directrice "
+                                                               "générale jointe sur sa ligne habituelle : elle n'a rien "
+                                                               "demandé.", "mesures": "Domaine bloqué à la passerelle de "
+                                                               "messagerie ; alerte diffusée aux services."}, P["aicha"])
+                await ch.avancer(d["did"], "cloture", {"issue": "fraude_confirmee"}, P["aicha"])
+        except Exception:      # démonstration : un dossier non avancé reste à traiter
+            continue

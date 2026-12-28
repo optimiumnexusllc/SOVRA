@@ -339,7 +339,7 @@ def test_api_cloisonnement_par_filiale_et_par_role():
             r = c.post(f"/api/chaines/dossiers/{did}/etapes/contact", json={"donnees": {"resultat": "promesse"}})
             assert r.status_code == 422 and "Compte rendu" in r.json()["detail"]
             cat = c.get("/api/chaines").json()["chaines"]
-            assert {x["id"] for x in cat} == {"credit", "reclamation", "kyc_revue", "recouvrement", "fidelisation"}
+            assert {x["id"] for x in cat} == {"credit", "reclamation", "kyc_revue", "recouvrement", "fidelisation", "courrier"}
     finally:
         groupe.configurer(None)
         app.dependency_overrides.clear()

@@ -2,6 +2,99 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.42.0 — Traitement des courriels entrants
+
+Dernier chantier de la feuille de route : les courriels reçus dans les boîtes partagées de la banque sont relevés, triés et traités de bout en bout, avec une trace complète. SOVRA n'envoie rien. Documentation : [docs/courriels-entrants.md](docs/courriels-entrants.md).
+
+### Ce qui est livré
+- **Relève en lecture seule** par la nouvelle capacité `messagerie.courriels`. Le profil `messagerie_entrante` propose deux modes :
+  - copies `.eml` journalisées par la messagerie (mode conseillé), dans un répertoire monté en lecture seule ou en SFTP avec l'empreinte du serveur ;
+  - passerelle REST de la banque.
+
+  Le nouveau format `eml` du mode fichiers lit expéditeur, objet, texte (ou HTML converti), liens et en-têtes d'authentification. Les pièces jointes ne sont jamais ouvertes : SOVRA n'en garde que le nom, le type, la taille et l'empreinte.
+- **Tri expliqué :**
+  - catégorie par mots-clés de la banque, avec les mots trouvés cités ;
+  - service qui traite ;
+  - échéance de réponse calculée sur la date de dépôt ;
+  - priorité ;
+  - dates citées par l'expéditeur, pour information.
+- **Signaux de fraude expliqués :**
+  - authentification SPF, DKIM ou DMARC en échec, selon le seul serveur de la banque ;
+  - domaine sosie ;
+  - usurpation du nom d'un dirigeant ;
+  - changement de coordonnées bancaires ;
+  - urgence et paiement demandés ensemble ;
+  - réponses détournées ;
+  - pièce jointe dangereuse ;
+  - lien suspect ;
+  - consignes adressées à une IA ;
+  - expéditeur illisible ;
+  - fil revendiqué par un autre expéditeur ;
+  - courriel illisible.
+- **Neuvième chaîne, « Courrier entrant » :**
+  1. réception (un dossier par courriel, une seule fois ; rattachement au fil d'un même expéditeur) ;
+  2. tri ;
+  3. résumé et brouillon de réponse : texte masqué avant rédaction, aucun chiffre repris du courriel, aucun brouillon pour un courriel suspect ;
+  4. traitement par le service de la catégorie (répondre avec une réponse relue, ouvrir une réclamation, transmettre, classer, signaler) ;
+  5. réclamation ouverte une seule fois, client « à identifier » ;
+  6. levée de doute par une autre personne de la conformité ;
+  7. clôture cohérente avec la suite donnée et l'avis rendu.
+- **Moteur de chaînes.** Un dossier peut restreindre les rôles d'une étape, jamais les élargir. Un courriel suspect est réservé à la conformité, pour le traitement comme pour la clôture.
+- **Cloisonnement :**
+  - par filiale et par service, sur la page, la liste des dossiers et le dossier lui-même ;
+  - la conformité et la direction voient tous les courriels ;
+  - les courriels bruts ne sont jamais servis à une personne ni à un assistant.
+- **Console :** nouvelle page Courriels entrants (indicateurs, filtres, liste avec signaux et échéances, répartition par catégorie avec tableau équivalent). Le tri et le brouillon s'affichent dans le dossier.
+
+### Relecture avant publication
+Un relecteur indépendant a confirmé plusieurs points :
+- les pièces jointes ne sont ni écrites ni ouvertes ;
+- aucune promotion de rôle n'est possible ;
+- la levée de doute est faite par une autre personne ;
+- le rendu Markdown est protégé.
+
+Ses constats sont corrigés et testés :
+- **Courriels bruts lisibles** par la route des connecteurs et par l'assistant, hors cloisonnement. La capacité est désormais réservée au traitement automatique ; le diagnostic ne renvoie que des taux.
+- **Un courriel piégé bloquait toute la boîte** (jeu de caractères inconnu, en-tête malformé, taille). Un courriel malformé devient un dossier « illisible » pour la conformité, et la taille est contrôlée avant lecture.
+- **Date choisie par l'expéditeur.** Les courriels sans date ou datés du passé étaient perdus, ceux datés du futur jamais en retard. L'échéance se calcule maintenant sur la date de dépôt. Les courriels non ouverts faute de place sont comptés et repris au passage suivant.
+- **Injection hors du bloc de données et fausses sections.** L'objet et le nom affiché sont réduits à une ligne, masqués et neutralisés ; la formule de politesse est générique.
+- **Chiffres du courriel admis dans le brouillon.** Ils sont refusés, et un courriel suspect ou douteux n'est jamais soumis au modèle.
+- **Pièce dangereuse masquée par troncature.** Le contrôle porte sur la liste complète, et le résumé garde les pièces dangereuses en tête.
+- **Signaux contournables :**
+  - authentification au format Microsoft 365 ou avec version ;
+  - expéditeur multiple ou illisible ;
+  - nom inversé, initiale ou lettres sosies ;
+  - caractères invisibles ;
+  - adresse de la banque affichée comme nom ;
+  - Reply-To multiple ;
+  - domaines à suffixe régional ou sous-domaines trompeurs ;
+  - liens HTML et sans « http ».
+- **Faux positifs.** Les filiales sœurs (`domaines_groupe`) ne sont plus signalées. Une réponse détournée seule n'est plus suspecte, et « confidentiel » ne déclenche plus le signal d'urgence.
+- **Dédoublonnage et fil.**
+  - L'identifiant de message est sensible à la casse et combiné à l'empreinte du contenu.
+  - Pas de refus pour une saisie manuelle sans identifiant.
+  - Le fil n'est rattaché que pour un même domaine, et sa référence n'est montrée qu'à qui peut voir le dossier lié.
+- **Rôles.** Le retour aux rôles complets d'une étape est impossible, et une catégorie ne peut nommer que des rôles qui traitent. Un courriel suspect ne peut plus être « transmis » sans levée de doute.
+- **Masquage étendu :** RIB UEMOA et CEMAC, IBAN en minuscules, numéros de 9 chiffres et plus, téléphones internationaux, identifiants de pièces.
+- **Réclamation.** Elle n'est jamais ouverte pour une réquisition, le client est « à identifier », l'historique cité est retiré, et elle n'est jamais créée deux fois.
+- **Points mineurs :**
+  - extensions et types dangereux complétés ;
+  - expéditeur ignoré seulement sans signal ;
+  - trace de consultation limitée à une par 10 minutes ;
+  - dates comparées en UTC ;
+  - date illisible gérée dans la console.
+
+### Limites connues
+- Le tri par mots-clés ne comprend pas le sens : un courriel ambigu reste « non classé ».
+- L'identification du client par son adresse n'est pas faite.
+- Les rapports-enveloppes de la journalisation Exchange sont analysés comme l'enveloppe.
+- Le masquage peut manquer un format atypique.
+
+### Vérifié
+- Tests dédiés (signaux, contournements, faux positifs, `.eml` malformés, masquage, chaîne complète, cloisonnement), 534 tests de SOVRA Core et 180 tests d'outillage passés ici ; les tests sur PostgreSQL réel et ceux qui exigent des outils absents de cet environnement tournent en CI. Console reconstruite.
+- Accessibilité sans violation (WCAG 2.2 AA, 20 pages × 2 thèmes).
+- Recettes réelles sur ce commit avant publication.
+
 ## 3.41.1 — Blocage des tests en CI corrigé (journal d'audit en mémoire)
 
 La 3.41.0 n'a pas été publiée : en CI, les tests de SOVRA Core se sont arrêtés au bout de 60 minutes, sans message. Ils passaient en local.

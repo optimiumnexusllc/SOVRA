@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, BadgeCheck, Building2, Factory, FileCheck2, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, BadgeCheck, Building2, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -26,6 +26,7 @@ import Operations from './pages/Operations'
 import Tresorerie from './pages/Tresorerie'
 import Controle from './pages/Controle'
 import Etats from './pages/Etats'
+import Courriels from './pages/Courriels'
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
 export type Me = { sub: string; name: string; email?: string; roles: string[]; espaces: string[]; demo?: boolean
@@ -42,6 +43,7 @@ const NAV = [
   { id: 'tresorerie', label: 'Trésorerie', icon: Landmark, section: 'Métier' },
   { id: 'controle', label: 'Contrôle comptable', icon: ScanSearch, section: 'Métier' },
   { id: 'etats', label: 'États réglementaires', icon: FileCheck2, section: 'Métier' },
+  { id: 'courriels', label: 'Courriels entrants', icon: Inbox, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -90,7 +92,8 @@ export default function App({ config }: { config: Config }) {
     // contrôle comptable : fonction de conformité seule (le service contrôlé ne voit ni anomalies ni saisisseurs)
     && (n.id !== 'controle' || !!me?.demo || !!me?.roles.includes('conformite'))
     // états réglementaires : production (responsable), conformité et direction
-    && (n.id !== 'etats' || !!me?.demo || !!me?.roles.some(r => ['responsable', 'conformite', 'direction'].includes(r))))
+    && (n.id !== 'etats' || !!me?.demo || !!me?.roles.some(r => ['responsable', 'conformite', 'direction'].includes(r)))
+    && (n.id !== 'courriels' || !!me?.demo || !!me?.roles.some(r => ['conseiller', 'responsable', 'conformite', 'direction'].includes(r))))
   const commands: Cmd[] = useMemo(() => [
     ...nav.map(n => ({ id: n.id, label: n.label, hint: 'Aller à', icon: n.icon, run: () => go(n.id) })),
     ...((assts?.assistants || []) as any[]).map(a => ({
@@ -109,6 +112,7 @@ export default function App({ config }: { config: Config }) {
       case 'tresorerie': return <Tresorerie />
       case 'controle': return <Controle />
       case 'etats': return <Etats />
+      case 'courriels': return <Courriels />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

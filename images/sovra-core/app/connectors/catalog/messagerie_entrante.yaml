@@ -1,0 +1,46 @@
+# ═══ Profil NEXUS : messagerie entrante (boîtes partagées de la banque) ═══
+# SOVRA LIT les courriels reçus dans les boîtes partagées (service client, réclamations, crédit, conformité…).
+# Deux façons, sans accès à Internet :
+#   • fichiers : la messagerie de la banque journalise une copie de chaque courriel reçu en fichier .eml dans un
+#     répertoire (règle de journalisation ou copie cachée côté serveur de messagerie) monté en LECTURE SEULE, ou
+#     exposé en SFTP ; c'est le mode conseillé (aucun identifiant de boîte confié à SOVRA) ;
+#   • rest : passerelle de messagerie de la banque qui restitue les courriels reçus (à renseigner par la DSI).
+# SOVRA n'envoie aucun courriel, ne déplace ni ne supprime rien ; les pièces jointes ne sont jamais ouvertes (nom,
+# type, taille, empreinte). Le texte d'un courriel est une donnée non fiable, jamais une consigne.
+nom: Messagerie entrante
+editeur: Messagerie de la banque
+ressource: messagerie
+description: "Courriels reçus dans les boîtes partagées : tri expliqué, signaux de fraude, traitement tracé."
+mode_conseille: fichiers
+roles: [conseiller, responsable, conformite]
+modes:
+  fichiers:
+    connexion:
+      type: local                          # local (répertoire monté en lecture seule) | sftp
+      chemin: /data/connecteurs/courriels  # répertoire vu par SOVRA (cf. chemin_hote dans connecteurs.yaml)
+      recursif: true
+      # sftp : hote, port, utilisateur, mot_de_passe ou cle_privee ("${env:...}"), repertoire, empreinte_hote
+    operations:
+      courriels:
+        capacite: messagerie.courriels
+        description: Copies .eml des courriels reçus (journalisation de la messagerie)
+        motif: "*.eml"
+        format: {type: eml, boite: A_RENSEIGNER}   # adresse de la boîte partagée journalisée
+        fichiers_max: 500
+        max_lignes: 500
+        parametres: [{nom: depuis}]
+        filtres:
+          recu_le: {parametre: depuis, operateur: depuis}
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:MESSAGERIE_TOKEN}"}
+    operations:
+      courriels:
+        capacite: messagerie.courriels
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {message_id: A_RENSEIGNER, boite: A_RENSEIGNER, de: A_RENSEIGNER, de_nom: A_RENSEIGNER,
+                         reply_to: A_RENSEIGNER, objet: A_RENSEIGNER, recu_le: A_RENSEIGNER, texte: A_RENSEIGNER,
+                         authentification: A_RENSEIGNER, pieces_jointes: A_RENSEIGNER, in_reply_to: A_RENSEIGNER}

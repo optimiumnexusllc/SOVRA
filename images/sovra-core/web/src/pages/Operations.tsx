@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { usePoll } from '../lib/hooks'
-import { ago, num, pct } from '../lib/format'
+import { ago, bytes, num, pct } from '../lib/format'
 import { useApp } from '../App'
 import Markdown from '../components/Markdown'
 import { Badge, Card, Empty, Modal, PageHeader, Spinner, Stat, Tabs, cx, useToast } from '../components/ui'
@@ -42,6 +42,14 @@ type Productions = {
   readonly coherence?: Coherence; readonly verification?: Coherence & { readonly modifie_depuis_controles?: boolean }
   readonly concordance?: { readonly concordante: boolean; readonly empreinte: string; readonly obligation: { readonly statut: string; readonly manquants?: readonly string[]; readonly note?: string } | null }
   readonly note_revue?: Brouillon
+  readonly tri?: TriCourriel; readonly synthese_courriel?: Brouillon; readonly lien?: { readonly reference: string; readonly id: string }
+}
+// courrier entrant : tri expliqué et signaux de fraude ; pièces jointes jamais ouvertes (nom, type, taille)
+type SignalCourriel = { readonly id: string; readonly libelle: string; readonly gravite: string; readonly explication: string }
+type TriCourriel = {
+  readonly categorie: string; readonly libelle_categorie: string; readonly explication: string; readonly priorite: string
+  readonly signaux: readonly SignalCourriel[]; readonly fraude_suspectee: boolean; readonly echeance: string; readonly roles: readonly string[]
+  readonly dates_mentionnees: readonly string[]; readonly pieces_jointes: readonly { readonly nom: string; readonly type?: string; readonly taille?: number }[]
 }
 // revue d'un état réglementaire : contrôles de cohérence (écarts, ratios) et empreinte de la version contrôlée
 type EcartEtat = { readonly controle: string; readonly libelle: string; readonly gravite: string; readonly explication: string; readonly cle: string }
@@ -126,6 +134,9 @@ const LIB: Record<string, string> = {
   equilibre: 'Pièce déséquilibrée', separation: 'Séparation des tâches', hors_heures: 'Hors heures ouvrées', antidatage: 'Antidatage',
   doublon: 'Doublon', montant_rond: 'Montant rond', atypique: 'Montant atypique', compte_sensible: 'Compte sensible', benford: 'Loi de Benford',
   approvisionnement: 'Approvisionnement', remontee: 'Remontée de fonds', execute: 'Exécutée',
+  repondre: 'Répondre', ouvrir_reclamation: 'Ouvrir une réclamation', transmettre: 'Transmettre', classer: 'Classer',
+  signaler_fraude: 'Signaler à la conformité', repondu: 'Répondu', reclamation_ouverte: 'Réclamation ouverte', transmis: 'Transmis',
+  classe: 'Classé', fraude_confirmee: 'Fraude confirmée', legitime: 'Légitime après vérification',
   depose: 'Déposé', bloquant: 'Bloquant', a_justifier: 'À justifier', information: 'Information', pret: 'Prêt au dépôt',
   hors_norme: 'Hors norme', incoherent: 'Incohérent', ok: 'Conforme', non_evaluable: 'Non évaluable',
   preventif: 'préventif', amiable_precoce: 'amiable précoce', amiable: 'amiable', precontentieux: 'précontentieux',
@@ -546,6 +557,22 @@ function BlocCoherence({ c, titre, note }: { c: Coherence; titre: string; note?:
   </Bloc>
 }
 
+const TON_SIGNAL: Record<string, Ton> = { critique: 'bad', elevee: 'warn', normale: 'neutral' }
+function fmtDate(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+function BlocTri({ t }: { t: TriCourriel }): JSX.Element {
+  return <Bloc titre="Tri du courriel et signaux de fraude" source="regles">
+    <div className="flex flex-wrap items-center gap-2 text-sm"><b>{t.libelle_categorie}</b><span className="text-xs text-muted">{t.explication}</span></div>
+    <div className="mt-1 text-xs text-muted">Traité par : {t.roles.join(', ')} · réponse attendue avant le {fmtDate(t.echeance)}{t.dates_mentionnees.length ? ` · date(s) citée(s) par l'expéditeur : ${t.dates_mentionnees.join(', ')}` : ''}</div>
+    {t.fraude_suspectee && <div className="mt-2 rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-[13px]"><b>Courriel suspect.</b> Ne pas répondre, ne pas ouvrir les pièces jointes ni les liens ; la conformité lève le doute par un canal connu.</div>}
+    {t.signaux.length > 0 && <ul className="mt-2 space-y-1 text-[13px]">{t.signaux.map(sg => <li key={sg.id}><Badge tone={TON_SIGNAL[sg.gravite] ?? 'neutral'}>{sg.gravite}</Badge> <b>{sg.libelle}</b> — {sg.explication}</li>)}</ul>}
+    {t.pieces_jointes.length > 0 && <div className="mt-2 text-xs text-muted">Pièces jointes (jamais ouvertes par SOVRA) : {t.pieces_jointes.map(pj => `${pj.nom}${pj.taille != null ? ` (${bytes(pj.taille)})` : ''}`).join(' · ')}</div>}
+  </Bloc>
+}
+
 function ProductionsVue({ d }: { d: Dossier }): JSX.Element {
   const p = d.productions
   const dev = typeof d.donnees.devise === 'string' ? d.donnees.devise : ''
@@ -594,6 +621,9 @@ function ProductionsVue({ d }: { d: Dossier }): JSX.Element {
     <BlocBrouillon b={p.reponse} titre="Projet de réponse au client" />
     <BlocBrouillon b={p.synthese} titre={d.chaine === 'controle_comptable' ? 'Synthèse de contrôle comptable' : 'Synthèse de revue KYC'} />
     <BlocBrouillon b={p.note_revue} titre="Note de revue de l'état" />
+    {p.tri && <BlocTri t={p.tri} />}
+    <BlocBrouillon b={p.synthese_courriel} titre="Résumé et brouillon de réponse" />
+    {p.lien && <Bloc titre="Réclamation ouverte" source="regles"><div className="text-sm">Réclamation <b>{p.lien.reference}</b> ouverte à partir de ce courriel (canal : courriel), pré-remplie pour son instruction.</div></Bloc>}
     <BlocBrouillon b={p.plan} titre={p.diagnostic ? 'Plan de contact' : "Plan d'action et script d'appel"} />
     {d.prochaine_revue && <div className="mt-3 text-sm">Prochaine revue KYC : <b>{d.prochaine_revue}</b></div>}
   </>

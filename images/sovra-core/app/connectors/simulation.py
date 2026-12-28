@@ -188,6 +188,9 @@ def generate(entity, params, solution):
                         "date_arrete": str(today), "agence": rj.choice(["Plateau", "Cocody", "Yopougon", "Treichville"])})
         jmin = int(params.get("jours_min") or 1)
         return [o for o in out if o["jours_retard"] >= jmin][:int(params.get("limite", 200))]
+    if entity == "courriel":       # courriels fictifs (domaines .example) : tri et signaux de fraude démontrés
+        from ..courriels import generer_demo
+        return generer_demo()
     if entity == "cellule_etat":   # jeu illustratif : états fictifs cohérents, deux écarts à la dernière période close
         from ..etats import generer_cellules
         return generer_cellules(str(params.get("etat") or ""), str(params.get("periode") or ""))

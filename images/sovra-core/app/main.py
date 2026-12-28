@@ -195,6 +195,9 @@ async def lifespan(app):
     from .controle_comptable import ControleComptable
     STATE["controle"] = STATE["chaines"].controle = ControleComptable(bank.get("controle_comptable"))
     from .etats import Etats
+    from . import courriels as courriels_mod
+    STATE["chaines"].courriels_cfg = courriels_mod.valider_config(
+        bank.get("courriels") if bank.get("courriels") is not None else (courriels_mod.CONFIG_DEMO if settings.DEMO else {}))
     STATE["etats"] = STATE["chaines"].etats = Etats(bank.get("etats_reglementaires"), demo=settings.DEMO,
                                                     normes=_normes_etats)
 
@@ -222,6 +225,8 @@ async def lifespan(app):
                     "ouvertures automatiques (démonstration)")
         from .demo_seed import seed_etats
         await _safe(seed_etats(STATE["chaines"]), "revues d'états (démonstration)")
+        from .demo_seed import seed_courriels
+        await _safe(seed_courriels(STATE["chaines"]), "courriels (démonstration)")
     from . import mcp_client
     if mcp_client.config():  # chaque instance tient sa propre liste d'outils tiers (actualisée toutes les 10 min)
         STATE["mcp_client"] = asyncio.create_task(mcp_client.loop())
@@ -1991,7 +1996,8 @@ async def _chaine_dossier(did, user):
     """Dossier visible : même filiale active et chaîne lisible par l'un de ses rôles ; sinon introuvable."""
     ch = await _chaines()
     d = await ch.get(did)
-    if not d or not groupe.dans_filiale_active(user, d.get("filiale")) or not _peut_lire_chaine(user, d["chaine"]):
+    if not d or not groupe.dans_filiale_active(user, d.get("filiale")) or not _peut_lire_chaine(user, d["chaine"]) \
+            or (d["chaine"] == "courrier" and not _courriel_visible(user, d)):
         raise HTTPException(404, "Dossier introuvable")
     return await ch.reconcilier(d)   # décision déjà rendue mais pas encore appliquée (dossier occupé) : appliquée ici
 
@@ -2021,7 +2027,8 @@ async def chaines_catalogue(user=Depends(auth.require(*CHAINES_ROLES))):
 async def chaines_liste(chaine: str | None = None, statut: str | None = None, moi: bool = False,
                         user=Depends(auth.require(*CHAINES_ROLES))):
     ch = await _chaines()
-    dossiers = [d for d in await ch.lister(user, chaine, statut, groupe.filiale_de(user)) if _peut_lire_chaine(user, d["chaine"])]
+    dossiers = [d for d in await ch.lister(user, chaine, statut, groupe.filiale_de(user)) if _peut_lire_chaine(user, d["chaine"])
+                and (d["chaine"] != "courrier" or _courriel_visible(user, d))]
     dossiers = [await ch.reconcilier(d) if d.get("statut") == "attente_validation" else d for d in dossiers]
     rows = [ch.resume(d, user) for d in dossiers if d]
     if moi:
@@ -2066,7 +2073,7 @@ async def chaines_ouvertures_rapport(user=Depends(auth.require(*CHAINES_ROLES)))
     if r and r.get("par") not in ("SOVRA", "Démonstration", user.get("name")):
         r = {**r, "par": "une personne habilitée"}     # jamais le nom d'une personne d'une autre filiale
     peut = bool(set(user.get("roles") or []) & set(OUVERTURES_ROLES)) and not (user.get("service") or user.get("passerelle"))
-    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles", "etats",
+    return {"dernier": {k: (r or {}).get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles", "etats", "courriels",
                                                       "regularisations",
                                                       "ignores", "inactif", "plafond")}
             | {"erreurs": len((r or {}).get("erreurs") or [])} if r else None,
@@ -2085,7 +2092,7 @@ async def chaines_ouvertures_lancer(user=Depends(auth.require(*OUVERTURES_ROLES)
     # le passage couvre toute la plateforme : seuls des volumes reviennent (aucune référence d'une autre filiale)
     if r.get("deja_en_cours"):
         raise HTTPException(409, "un passage d'ouverture automatique est déjà en cours")
-    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles", "etats",
+    return {k: r.get(k) for k in ("le", "par", "kyc", "recouvrement", "fidelisation", "commandes", "controles", "etats", "courriels",
                                   "regularisations",
                                   "ignores",
                                   "inactif", "plafond")} | \
@@ -2162,6 +2169,70 @@ async def _controle(user, force=False):
         "erreurs": len(r.get("erreurs") or []),
         "ouverture_auto": ch.params["ouverture_auto"].get("controle_gravite_min"),
         "peut_ouvrir": "conformite" in set(user.get("roles") or [])}
+
+
+COURRIELS_ROLES = ("conseiller", "responsable", "conformite", "direction")
+_COURRIELS_AUDIT = {}
+
+
+def _courriel_visible(user, d):
+    """Cloisonnement : filiale, puis service de la catégorie (la conformité et la direction voient tout ; un courriel
+    suspect n'est traité que par la conformité)."""
+    roles = set(user.get("roles") or [])
+    if not groupe.dans_filiale_active(user, d.get("filiale")):
+        return False
+    return bool(roles & {"conformite", "direction"}) or bool(roles & set((d.get("roles_etapes") or {}).get("traitement")
+                                                                          or []))
+
+
+@app.get("/api/courriels")
+async def courriels_tableau(user=Depends(auth.require(*COURRIELS_ROLES))):
+    """Courriels reçus (dossiers « courrier ») : tri, signaux, échéances. Le texte n'est pas renvoyé ici."""
+    ch = await _chaines()
+    maintenant = datetime.now(timezone.utc)
+    depuis = maintenant - timedelta(days=7)
+
+    def instant(v):
+        try:
+            t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+            return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            return None
+    lignes, cats, visibles = [], {}, set()
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "courrier"}):
+        if not d.get("did") or d.get("illisible") or not _courriel_visible(user, d):
+            continue
+        x, t = d.get("donnees") or {}, (d.get("productions") or {}).get("tri") or {}
+        ouvert = d["statut"] in ("en_cours", "attente_validation")
+        ech = instant(t.get("echeance"))
+        visibles.add(d["reference"])
+        lignes.append({"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue"),
+                       "etape": d["etapes"][d["etape"]]["id"] if d.get("etapes") else None,
+                       "recu_le": x.get("recu_le") or d.get("cree_le"), "de": x.get("de"), "de_nom": x.get("de_nom"),
+                       "objet": x.get("objet"), "categorie": t.get("categorie"), "libelle_categorie": t.get("libelle_categorie"),
+                       "priorite": t.get("priorite"), "fraude": bool(t.get("fraude_suspectee")),
+                       "signaux": [{k: sg.get(k) for k in ("id", "libelle", "gravite")} for sg in t.get("signaux") or []],
+                       "echeance": t.get("echeance"), "en_retard": bool(ouvert and ech and ech < maintenant),
+                       "ouvert": ouvert, "fil": x.get("fil"), "pieces_jointes": len(t.get("pieces_jointes") or [])})
+    for r in lignes:      # référence d'un fil seulement si ce dossier est lui-même visible
+        if r["fil"] not in visibles:
+            r["fil"] = None
+    lignes.sort(key=lambda r: instant(r["recu_le"]) or maintenant, reverse=True)
+    recents = [r for r in lignes if (instant(r["recu_le"]) or maintenant) >= depuis]
+    for r in recents:
+        k = r["categorie"] or "non_classe"
+        cats[k] = {"libelle": r["libelle_categorie"] or k, "nombre": cats.get(k, {}).get("nombre", 0) + 1}
+    import time as _t
+    sub = user.get("sub") or user.get("name")
+    if _t.time() - _COURRIELS_AUDIT.get(sub, 0) > 600:   # la page s'actualise seule : une trace par 10 minutes
+        _COURRIELS_AUDIT[sub] = _t.time()
+        await audit.record("courriels.consultation", user.get("name"), None, courriels=len(lignes))
+    return {"courriels": lignes[:200], "indicateurs": {
+        "recus_7j": len(recents), "a_traiter": sum(1 for r in lignes if r["ouvert"]),
+        "suspects": sum(1 for r in recents if r["fraude"]), "hors_delai": sum(1 for r in lignes if r["en_retard"])},
+        "categories": [{"id": k, **v} for k, v in sorted(cats.items(), key=lambda kv: -kv[1]["nombre"])],
+        "ouverture_auto": bool(ch.params["ouverture_auto"].get("courriels_actif")),
+        "boites": sum(1 for _ in ch._sources(tools.REGISTRY, "messagerie.courriels"))}
 
 
 ETATS_ROLES = ("responsable", "conformite", "direction")

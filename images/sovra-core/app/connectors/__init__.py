@@ -22,6 +22,10 @@ DRIVERS = {"sql": SqlDriver, "rest": RestDriver, "fichiers": FilesDriver, "simul
 CATALOG_DIR = Path(__file__).parent / "catalog"
 
 
+# Capacités lues seulement par le traitement automatique de SOVRA : les courriels bruts ignorent le cloisonnement
+# par service (courriels suspects, réquisitions) et ne sont jamais servis tels quels à une personne ni à un assistant
+CAPACITES_RESERVEES = {"messagerie.courriels"}
+
 def load_catalog(directory=CATALOG_DIR):
     return {p.stem: yaml.safe_load(p.read_text()) for p in sorted(Path(directory).glob("*.yaml"))}
 
@@ -288,6 +292,8 @@ class Registry:
             if filiale is not None and self.filiale_de(c) != filiale:
                 continue
             for op_id, op in c.ops.items():
+                if op.get("capacite") in CAPACITES_RESERVEES:
+                    continue        # jamais proposée aux assistants ni aux personnes (voir call_meta)
                 if user_roles is None or "sovra-admin" in roles or c.roles(op) & roles:
                     caps.setdefault(op["capacite"], []).append((c, op_id))
         return caps
@@ -295,8 +301,13 @@ class Registry:
     async def call(self, connector_id, op_id, params, user):
         return (await self.call_meta(connector_id, op_id, params, user))[0]
 
-    async def call_meta(self, connector_id, op_id, params, user):
+    async def call_meta(self, connector_id, op_id, params, user, interne=False):
         c = self.connectors.get(connector_id)
+        spec = (c.ops or {}).get(op_id) if c else None
+        if spec and spec.get("capacite") in CAPACITES_RESERVEES and not interne \
+                and (user or {}).get("sub") != "sovra-chaines":
+            raise ConnectorError("capacité réservée au traitement automatique (courriels bruts, hors cloisonnement) : "
+                                 "les courriels se consultent dans leurs dossiers")
         if not c:
             raise ConnectorError(f"connecteur inconnu : {connector_id}")
         f = (user or {}).get("filiale")
@@ -374,7 +385,9 @@ class Registry:
         c = self.connectors.get(connector_id)
         if not c or op_id not in c.ops:
             raise ConnectorError("connecteur ou opération inconnu")
-        rows = await self.call(connector_id, op_id, params, user)
+        # diagnostic : taux de remplissage et problèmes seulement (aucune ligne renvoyée), y compris pour une capacité
+        # réservée au traitement automatique
+        rows, _ = await self.call_meta(connector_id, op_id, params, user, interne=True)
         return {**diagnose(c.ops[op_id]["_entite"], rows), "connecteur": connector_id, "operation": op_id,
                 "mode": c.mode}
 

@@ -2,7 +2,7 @@
 
 C'est le mode le plus répandu pour la monétique, la compensation, SWIFT (répertoire d'échange
 Alliance Access / Alliance Lite2), les listes de sanctions et le reporting réglementaire.
-Formats : csv, fixe (positions), json, xml, swift_mt, iso20022. Lecture seule : aucun fichier n'est
+Formats : csv, fixe (positions), json, xml, swift_mt, iso20022, eml (courriels journalisés). Lecture seule : aucun fichier n'est
 modifié, déplacé ni supprimé.
 """
 import asyncio
@@ -79,6 +79,9 @@ def parse(raw: bytes, fmt: dict, name: str):
         low = name.lower()
         kind = "xlsx" if low.endswith((".xlsx", ".xlsm")) else "json" if low.endswith(".json") else "csv"
         fmt = {"encodage": "auto", "separateur": "auto", "lignes_ignorees": "auto", **fmt, "type": kind}
+    if kind == "eml":  # journalisation de la messagerie : un fichier .eml par courriel (pièces jointes jamais ouvertes)
+        from ..courriels import parse_eml
+        return [parse_eml(raw, fmt.get("boite"))]
     if kind == "xlsx":
         from openpyxl import load_workbook
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
@@ -122,6 +125,14 @@ def matches(rec, filters, params):
         if op in ("depuis", "apres") and val[:10] < want[:10]:
             return False
     return True
+
+
+def _plafond(op):
+    """Taille maximale lue en mémoire par fichier : les courriels trop gros ne sont pas chargés (signalés illisibles)."""
+    if (op.get("format") or {}).get("type") == "eml":
+        from ..courriels import MAX_EML
+        return MAX_EML
+    return float("inf")
 
 
 class FilesDriver(Driver):
@@ -181,13 +192,15 @@ class FilesDriver(Driver):
                 items = sorted(items, key=lambda x: -x[1])[:keep]
                 if not items and "{date" in op.get("motif", ""):
                     raise FichierAbsent(f"aucun fichier « {pattern} » : le relevé du {p.get('date')} n'est pas encore déposé")
-                return [(f, m, s, sftp.open(f).read()) for f, m, s in items]
+                plafond = _plafond(op)
+                return [(f, m, s, sftp.open(f).read() if s <= plafond else b"") for f, m, s in items]
             finally:
                 t.close()
         items = sorted(self._list_local(pattern), key=lambda x: -x[1])[:keep]
         if not items and "{date" in op.get("motif", ""):
             raise FichierAbsent(f"aucun fichier « {pattern} » : le relevé du {p.get('date')} n'est pas encore déposé")
-        return [(p, m, s, open(p, "rb").read()) for p, m, s in items]
+        plafond = _plafond(op)
+        return [(p, m, s, open(p, "rb").read() if s <= plafond else b"") for p, m, s in items]
 
     def _run(self, op, params):
         fmt = op.get("format") or {"type": "csv"}
@@ -196,6 +209,13 @@ class FilesDriver(Driver):
             if fmt.get("type") == "liste":  # simple inventaire (GED, états réglementaires)
                 recs = [{"chemin": path, "fichier": os.path.basename(path), "taille": size,
                          "modifie_le": datetime.fromtimestamp(mtime, timezone.utc).isoformat()}]
+            elif fmt.get("type") == "eml":
+                from ..courriels import MAX_EML, illisible, parse_eml
+                r = parse_eml(raw, fmt.get("boite")) if size <= MAX_EML else illisible(
+                    "trop volumineux", hashlib.sha256(f"{path}|{size}|{mtime}".encode()).hexdigest())
+                # date de DÉPÔT dans la boîte (fichier journalisé) ; la date écrite par l'expéditeur reste indicative
+                r["recu_le"] = datetime.fromtimestamp(mtime, timezone.utc).isoformat()
+                recs = [r]
             else:
                 recs = parse(raw, fmt, path)
             for r in recs:
