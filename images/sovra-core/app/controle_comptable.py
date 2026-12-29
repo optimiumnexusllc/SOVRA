@@ -583,13 +583,22 @@ class ControleComptable:
             d, premiere = f + timedelta(days=1), False
         return out, tronque
 
-    async def executer(self, registre, filiale=None, cal=None):
-        """Lecture des journaux (capacité comptabilite.ecritures) et contrôle SOURCE PAR SOURCE."""
+    async def executer(self, registre, filiale=None, cal=None, cal_de=None):
+        """Lecture des journaux (capacité comptabilite.ecritures) et contrôle SOURCE PAR SOURCE. « cal_de » : fonction
+        asynchrone filiale → calendrier des jours ouvrés de SON pays (sinon « cal », celui du siège, pour toutes)."""
         import asyncio
         import time
         from . import groupe
         self._derniere_execution[filiale or "*"] = time.monotonic()
         lectures, erreurs = [], []
+        cals = {}
+
+        async def cal_pour(f):
+            if cal_de is None:
+                return cal
+            if f not in cals:
+                cals[f] = await cal_de(f)
+            return cals[f]
         auj = datetime.now(timezone.utc).date()
         debut = auj - timedelta(days=int(self.p["jours"]))
         for cid, c in sorted((getattr(registre, "connectors", None) or {}).items()):
@@ -616,7 +625,8 @@ class ControleComptable:
                     erreurs.append("lecture tronquée au plafond de lignes : règles d'ensemble non ouvertes en dossier")
                 lectures.append((f"{cid}:{op}", f_c, ls, tronque))
         periode = auj.strftime("%Y-%m")
-        per_balance = periode_balance(auj, int(self.p["balance_delai_jours"]), cal)
+        per_balance = periode_balance(auj, int(self.p["balance_delai_jours"]), await cal_pour(filiale))
+        per_balance_f = {}          # période de balance attendue, selon les jours ouvrés du pays de chaque filiale
         balances = []
         for cid, c in sorted((getattr(registre, "connectors", None) or {}).items()):
             if not c.cfg.get("actif"):
@@ -631,8 +641,10 @@ class ControleComptable:
                     continue
                 user = {"sub": "sovra-controle", "name": "Contrôle permanent SOVRA", "roles": ["sovra-admin"],
                         **({"filiale": f_c, "filiales": [f_c]} if f_c else {})}
+                per_b = per_balance_f.setdefault(f_c, periode_balance(auj, int(self.p["balance_delai_jours"]),
+                                                                      await cal_pour(f_c)))
                 try:
-                    ls, _ = await registre.call_meta(cid, op, {"periode": per_balance}, user)
+                    ls, _ = await registre.call_meta(cid, op, {"periode": per_b}, user)
                 except Exception as e:
                     erreurs.append(f"lecture d'une balance ({type(e).__name__})")
                     log.warning("contrôle comptable : balance de %s illisible : %s", cid, e)
@@ -640,13 +652,13 @@ class ControleComptable:
                 tronque = c.cfg.get("mode") != "simulation" and len(ls) >= int(spec.get("max_lignes") or 200)
                 if tronque:
                     erreurs.append("balance tronquée au plafond de lignes : rapprochements non ouverts en dossier")
-                gardees = [b for b in ls if isinstance(b, dict) and periode_mois(b.get("periode")) == per_balance]
+                gardees = [b for b in ls if isinstance(b, dict) and periode_mois(b.get("periode")) == per_b]
                 autres = len(ls) - len(gardees)
                 if autres:      # période absente ou autre : jamais additionnée en silence
-                    erreurs.append(f"balance : {autres} ligne(s) sans période ou d'une autre période que {per_balance} "
+                    erreurs.append(f"balance : {autres} ligne(s) sans période ou d'une autre période que {per_b} "
                                    "écartée(s)")
                 if not gardees:
-                    erreurs.append(f"balance {per_balance} vide : rapprochements non faits")
+                    erreurs.append(f"balance {per_b} vide : rapprochements non faits")
                 balances.append((f"{cid}:{op}", f_c, gardees, tronque))
 
         releves = []          # relevés des comptes correspondants (tresorerie.releves), par source et filiale
@@ -674,8 +686,16 @@ class ControleComptable:
                     if tronque:
                         erreurs.append("relevés tronqués au plafond de lignes : rapprochements non ouverts en dossier")
                     releves.append((f"{cid}:{op}", f_c, ls, tronque))
-        fin_mois = date.fromisoformat(per_balance + "-01")
-        fin_mois = (fin_mois.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        for f_c in {f for _, f, _, _ in lectures + releves} | {c.get("filiale") for c in self.p.get("nostro") or []
+                                                                 if c.get("filiale")}:
+            await cal_pour(f_c)       # calendriers résolus avant le calcul (hors boucle d'évènements)
+
+        def fin_du_mois(per):
+            d = date.fromisoformat(per + "-01")
+            return (d.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+        def cal_x(f):
+            return cals.get(f, cal) if cal_de is not None else cal
 
         def calcul():
             resultats = []
@@ -701,8 +721,9 @@ class ControleComptable:
                 incomplet = any(t for _, f, _, t in releves + lectures if f == f_c) or \
                     any(t for _, f, _, t in balances if f == f_c)
                 r = controler_nostro(rel, jr, self.p, auj, debut, bal if any(f == f_c for _, f, _, _ in balances)
-                                     else None, fin_mois, ", ".join(src for src, f, _, _ in releves if f == f_c), incomplet,
-                                     comptes, cal)
+                                     else None, fin_du_mois(per_balance_f.get(f_c, per_balance)),
+                                     ", ".join(src for src, f, _, _ in releves if f == f_c), incomplet,
+                                     comptes, cal_x(f_c))
                 for a in r["anomalies"]:
                     a["filiale"] = f_c
                     a["lecture_complete"] = not incomplet
@@ -710,13 +731,13 @@ class ControleComptable:
                     x["filiale"] = f_c
                 resultats.append(r)
             for source, f_c, ls, tronque in lectures:
-                r = controler(ls, self.p, cal, debut, source, periode)
+                r = controler(ls, self.p, cal_x(f_c), debut, source, periode)
                 for a in r["anomalies"]:
                     a["filiale"] = f_c
                     a["lecture_complete"] = not tronque
                 resultats.append(r)
             for source, f_c, ls, tronque in balances:
-                r = controler_balance(ls, self.p, source, per_balance, tronque)
+                r = controler_balance(ls, self.p, source, per_balance_f.get(f_c, per_balance), tronque)
                 erreurs.extend(r.get("alertes") or [])
                 for a in r["anomalies"]:
                     a["filiale"] = f_c

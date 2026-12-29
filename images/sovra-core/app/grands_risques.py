@@ -474,11 +474,14 @@ class GrandsRisques:
 FP_DEMO = 120_000_000_000
 
 
-def generer_demo(entite, today):
+def generer_demo(entite, today, zone="umoa"):
     """Fonds propres de base de 120 milliards ; un groupe au-delà de 25 %, un groupe dans la marge d'alerte, des
     grands risques sous la limite, une contrepartie rattachée à deux groupes, des parties liées."""
     arrete = str(today.replace(day=1) - timedelta(days=1))
     if entite == "fonds_propres":
+        if zone == "cemac":        # la limite CEMAC porte sur les fonds propres nets
+            return [{"date_arrete": arrete, "fonds_propres_base": FP_DEMO * 0.92, "fonds_propres_nets": FP_DEMO,
+                     "devise": "XAF"}]
         return [{"date_arrete": arrete, "fonds_propres_base": FP_DEMO, "fonds_propres_nets": FP_DEMO * 1.12,
                  "devise": "XOF"}]
     if entite != "exposition_risque":
@@ -488,7 +491,8 @@ def generer_demo(entite, today):
     def ajoute(cid, nom, montant, gid=None, gnom=None, liee=False, gest="g.kone"):
         lignes.append({"contrepartie_id": cid, "contrepartie": nom, "groupe_id": gid, "groupe": gnom,
                        "exposition_brute": round(montant * 1.25, -6), "exposition_retenue": montant,
-                       "partie_liee": liee, "devise": "XOF", "date_arrete": arrete, "gestionnaire": gest})
+                       "partie_liee": liee, "devise": "XAF" if zone == "cemac" else "XOF", "date_arrete": arrete,
+                       "gestionnaire": gest})
     # groupe au-delà de la limite : 32,4 Md, soit 27 % du T1
     ajoute("CP-DEMO-101", "SA Sahel Négoce (fictive)", 19_200_000_000, "GRP-DEMO-1", "Groupe Sahel (fictif)", gest="a.toure")
     ajoute("CP-DEMO-102", "SARL Sahel Logistique (fictive)", 8_400_000_000, "GRP-DEMO-1", "Groupe Sahel (fictif)", gest="a.toure")

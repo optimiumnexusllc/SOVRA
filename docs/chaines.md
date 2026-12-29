@@ -35,7 +35,7 @@ Ces principes ne dépendent pas de la bonne volonté de chaque chaîne : le mote
   - Pour un rééchelonnement, le montant retenu est l'encours, si le montant rééchelonné saisi est plus bas : les signatures suivent l'exposition réelle.
   - Une demande ne peut faire avancer un dossier que si le moteur l'a créée elle-même et qu'elle est la demande en cours du dossier. Une proposition de l'IA qui imiterait une chaîne est sans effet, et ses clés réservées sont retirées.
 - **Séparation des tâches.** Certaines étapes doivent être faites par une autre personne que celle d'une étape précédente. C'est le cas de la relecture de la note de crédit et de celle de la revue KYC.
-- **Délais en jours ouvrés** du pays du siège : week-ends et jours fériés du profil réglementaire. Chaque étape a une échéance, chaque dossier un objectif global, et les retards sont calculés à la lecture.
+- **Délais en jours ouvrés** du pays de la filiale du dossier (celui du siège hors groupe) : week-ends et jours fériés de son profil réglementaire. Chaque étape a une échéance, chaque dossier un objectif global, et les retards sont calculés à la lecture.
 - **Indicateurs mesurés, jamais estimés :**
   - files par étape et délai moyen par étape ;
   - délai de bout en bout et part des dossiers terminés à temps ;

@@ -207,14 +207,17 @@ async def lifespan(app):
     STATE["creances"] = STATE["chaines"].creances = Creances(bank.get("creances"))
     STATE["chaines"].zone_de = _zone_de
     from .liquidite import Liquidite
-    STATE["liquidite"] = STATE["chaines"].liquidite = Liquidite(bank.get("liquidite"))
+    from .liquidite import calendrier_demo
+    STATE["liquidite"] = STATE["chaines"].liquidite = Liquidite(
+        bank.get("liquidite") if bank.get("liquidite") is not None else
+        ({"cemac": {"calendrier": calendrier_demo()}} if settings.DEMO else None))
     from .grands_risques import GrandsRisques
     STATE["grands_risques"] = STATE["chaines"].grands_risques = GrandsRisques(bank.get("grands_risques"))
 
     async def chaine_hook(phase, a):
         # seules les demandes créées par le moteur des chaînes (jamais une proposition de l'IA qui imiterait le payload)
         if phase == "apres" and (a.get("payload") or {}).get("chaine_dossier") and str(a.get("assistant")).startswith("chaine:"):
-            STATE["chaines"].cal = await _cal()
+            await _calendriers(STATE["chaines"])
             await STATE["chaines"].on_decision(a)
     decisions.hooks.update(octroi_credit=chaine_hook, derogation_credit=chaine_hook, reponse_reclamation=chaine_hook,
                            revue_kyc=chaine_hook, restructuration_credit=chaine_hook, geste_fidelisation=chaine_hook,
@@ -230,7 +233,7 @@ async def lifespan(app):
         from .demo_seed import seed
         await seed(store, codex)
         from .demo_seed import seed_chaines
-        STATE["chaines"].cal = await _cal()
+        await _calendriers(STATE["chaines"])
         await _safe(seed_chaines(STATE["chaines"]), "jeu de démonstration des chaînes")
         await _safe(STATE["chaines"].ouvertures_automatiques(tools.REGISTRY, par="Démonstration"),
                     "ouvertures automatiques (démonstration)")
@@ -332,6 +335,35 @@ async def _cal():
     return calendrier(await STATE["profil"].get()) if STATE.get("profil") else None
 
 
+async def _cal_de(filiale=None):
+    """Calendrier des jours ouvrés du PAYS de la filiale : fériés de son profil réglementaire, pays déclaré dans la
+    configuration du groupe ; hors groupe, celui du siège."""
+    from .profil import calendrier
+    from .feries import Calendrier, PAYS
+    if not groupe.actif() or not filiale or not STATE.get("profil"):
+        return await _cal()
+    try:
+        prof = await STATE["profil"].get(filiale) or {}
+    except Exception:
+        prof = {}
+    cal = calendrier(prof)
+    pays = (groupe.filiales().get(filiale) or {}).get("pays")
+    if isinstance(pays, list):
+        pays = pays[0] if pays else None
+    if pays and pays in PAYS and pays != cal.code:     # pays sans fériés connus : week-ends et ajouts du profil
+        fe = prof.get("feries") or {}
+        cal = Calendrier(pays, fe.get("ajouts"), fe.get("retraits"))
+    return cal
+
+
+async def _calendriers(ch):
+    """Calendrier du siège et de chaque filiale locale, rafraîchis sur le moteur des chaînes (échéances en jours
+    ouvrés du pays du dossier)."""
+    ch.cal = await _cal()
+    ch.cals_filiales = {f: await _cal_de(f) for f in groupe.locales()} if groupe.actif() else {}
+    return ch
+
+
 async def _safe(coro, what):
     try:
         return await coro
@@ -354,7 +386,7 @@ async def _chaines_auto_loop(premier=90):
         try:
             ch = STATE.get("chaines")
             if ch:
-                ch.cal = await _cal()
+                await _calendriers(ch)
                 await ch.ouvertures_automatiques(tools.REGISTRY)
                 heures = float(ch.params["ouverture_auto"]["intervalle_h"])
         except asyncio.CancelledError:
@@ -701,6 +733,8 @@ async def _zone_de(filiale=None):
     except Exception:
         prof = {}
     z = (groupe.zone(filiale) if groupe.actif() and filiale else None) or (prof or {}).get("zone")
+    if z not in ("umoa", "cemac") and settings.DEMO:
+        return settings.DEMO_ZONE      # banque fictive : zone choisie par SOVRA_DEMO_ZONE, sans avertissement
     if z not in ("umoa", "cemac"):
         logging.getLogger("sovra").warning("zone réglementaire inconnue pour la filiale %s (%r) : régime UMOA appliqué par défaut", filiale, z)
         return "umoa"
@@ -2011,9 +2045,7 @@ def _peut_lire_chaine(user, cid):
 
 
 async def _chaines():
-    ch = S["chaines"]
-    ch.cal = await _cal()
-    return ch
+    return await _calendriers(S["chaines"])
 
 
 async def _chaine_dossier(did, user):
@@ -2130,7 +2162,7 @@ TRESORERIE_ROLES = ("responsable", "direction")   # encaisses et calendrier des 
 async def _tresorerie(user, force=False):
     ch = await _chaines()
     r = await S["tresorerie"].points(tools.REGISTRY, groupe.filiale_de(user) if groupe.actif() else None, ch.cal, force,
-                                     entrees=await ch.entrees_tresorerie())
+                                     entrees=await ch.entrees_tresorerie(), cal_de=_cal_de)
     await audit.record("tresorerie.consultation", user.get("name"), None, points=len(r["points"]))
     commandes = {}
     for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
@@ -2174,7 +2206,7 @@ async def _controle(user, force=False):
         r = S["controle"].dernier.get(f or "*")
         perime = not r or _t.time() - r.get("_t", 0) > _CONTROLE_CACHE_S
         if (force and not S["controle"].trop_tot(f)) or perime:
-            r = await S["controle"].executer(tools.REGISTRY, f, ch.cal)
+            r = await S["controle"].executer(tools.REGISTRY, f, ch.cal, cal_de=_cal_de)
             r["_t"] = _t.time()
     dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
     for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "controle_comptable"}):
@@ -2271,7 +2303,7 @@ async def _liquidite_calcul(user, force=False):
     async with _LIQUIDITE_VERROU:
         r = _LIQUIDITE_CACHE.get(f or "*")
         if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
-            r = await S["liquidite"].executer(tools.REGISTRY, f, zone_de=_zone_de, cal=await _cal())
+            r = await S["liquidite"].executer(tools.REGISTRY, f, zone_de=_zone_de, cal=await _cal(), cal_de=_cal_de)
             r["_t"] = _t.time()
             _LIQUIDITE_CACHE[f or "*"] = r
     return r

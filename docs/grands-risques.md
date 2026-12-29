@@ -96,4 +96,4 @@ Une limite plus haute que la valeur réglementaire, une clé inconnue ou une val
 - Les montants retenus sont ceux de la banque : SOVRA vérifie les limites, pas les pondérations.
 - Les groupes de clients liés sont ceux que la banque déclare ; SOVRA signale une contrepartie rattachée à deux groupes, il ne découvre pas de lien caché.
 - La réduction du quart des quotités prévue pour certaines entreprises (CEMAC, article 7 nouveau du règlement R-2010/02) n'est pas appliquée par SOVRA : elle doit l'être dans le montant retenu.
-- La démonstration montre une banque fictive de la zone UMOA.
+- La démonstration montre une banque fictive de la zone UMOA par défaut ; `SOVRA_DEMO_ZONE=cemac` montre une banque fictive de la zone CEMAC (XAF, BEAC, COBAC).

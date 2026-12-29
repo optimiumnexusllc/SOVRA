@@ -129,7 +129,7 @@ La démonstration utilise un portefeuille **fictif** de 55 crédits (identifiant
 
 - En UMOA, le délai de 90 jours est appliqué à tous les types de crédit. Un délai propre au crédit immobilier, s'il figure à l'article 8 de l'instruction, n'est pas retenu sans vérification sur le texte officiel ; la banque peut fixer un délai plus court, jamais plus long.
 - Le reclassement d'une douteuse en sain (paiements réguliers pendant un an) n'est pas contrôlé : il faudrait l'historique des paiements. Pour une restructurée, la période d'observation n'est acquise que sans impayé né pendant la période, d'après l'ancienneté de l'impayé en cours.
-- La démonstration fournit un portefeuille UMOA, même pour une filiale CEMAC.
+- La démonstration montre une banque fictive de la zone UMOA par défaut ; `SOVRA_DEMO_ZONE=cemac` montre une banque fictive de la zone CEMAC (XAF, BEAC, COBAC).
 - Une filiale dont la zone n'est pas renseignée reçoit le régime UMOA ; c'est écrit dans le journal du serveur.
 - En CEMAC, SOVRA ne classe pas lui-même les créances immobilisées sur l'État. Le classement de la banque est repris, et la provision est facultative.
 - La valorisation des garanties (expertise, décote, révision) est celle de la banque.

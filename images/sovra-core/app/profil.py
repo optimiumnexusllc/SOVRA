@@ -122,9 +122,13 @@ def validate(p, base_cfg, params_connus=()):
 
 
 def calendrier(p):
+    """Calendrier des jours ouvrés du premier pays du profil ; un pays dont les fériés ne sont pas connus de SOVRA
+    (hors UMOA et CEMAC) garde les week-ends et les fériés saisis par la banque, sans lever d'erreur."""
+    from .feries import PAYS
     fe = (p or {}).get("feries") or {}
     pays = (p or {}).get("pays") or []
-    return Calendrier(pays[0] if pays else None, fe.get("ajouts"), fe.get("retraits"))
+    code = pays[0] if pays and pays[0] in PAYS else None
+    return Calendrier(code, fe.get("ajouts"), fe.get("retraits"))
 
 
 def _diff(cur, new, base_m):

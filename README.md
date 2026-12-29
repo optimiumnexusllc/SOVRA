@@ -11,7 +11,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 [![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.48.0-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.49.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
@@ -158,11 +158,12 @@ sudo sovra rollback                                  # retour à la version d'av
 | ![](docs/captures/risque.png) Risque | ![](docs/captures/operations-credit.png) Chaîne crédit | ![](docs/captures/operations-reclamation.png) Réclamation |
 | ![](docs/captures/qualite.png) Qualité des assistants | ![](docs/captures/supervision.png) Supervision | ![](docs/captures/plateforme.png) Plateforme |
 | ![](docs/captures/courriels.png) Courriels entrants | ![](docs/captures/creances.png) Créances en souffrance | ![](docs/captures/liquidite.png) Liquidité réglementaire |
-| ![](docs/captures/grands-risques.png) Grands risques | ![](docs/captures/terminal-plan.png) Plan de déploiement | |
+| ![](docs/captures/grands-risques.png) Grands risques | ![](docs/captures/liquidite-cemac.png) Liquidité, banque CEMAC | ![](docs/captures/grands-risques-cemac.png) Grands risques, banque CEMAC |
+| ![](docs/captures/creances-cemac.png) Créances, banque CEMAC | ![](docs/captures/terminal-plan.png) Plan de déploiement | |
 
 </details>
 
-> Captures de la console réalisées en mode démonstration (version 3.48.0, données fictives). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
+> Captures de la console réalisées en mode démonstration (version 3.49.0, données fictives ; banque UMOA, et banque CEMAC avec `SOVRA_DEMO_ZONE=cemac`). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
 
 ## Marque blanche
 

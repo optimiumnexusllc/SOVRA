@@ -12,6 +12,20 @@ LIBELLES = ["VIR SALAIRE", "PRLV CIE ELECTRICITE", "RETRAIT GAB", "PAIEMENT TPE 
             "FRAIS TENUE DE COMPTE", "VIR INTERNATIONAL", "REMISE CHEQUE", "ECHEANCE PRET", "PAIEMENT MOMO"]
 
 
+# entités de la banque fictive dont la devise suit la zone de démonstration (le mobile money et son compte miroir
+# restent en XOF : les opérateurs simulés sont ceux de l'UEMOA)
+ENTITES_DEVISE_ZONE = {"flux_point", "signal_client", "impaye_credit", "ecriture_comptable", "solde_compte",
+                       "mouvement_releve"}
+
+
+def _devise_zone(entite, lignes):
+    """Démonstration CEMAC (SOVRA_DEMO_ZONE=cemac) : la monnaie locale fictive devient le XAF."""
+    from .. import settings as _st
+    if not (_st.DEMO and _st.DEMO_ZONE == "cemac") or entite not in ENTITES_DEVISE_ZONE:
+        return lignes
+    return [dict(x, devise="XAF") if isinstance(x, dict) and x.get("devise") == "XOF" else x for x in lignes]
+
+
 def _rnd(*parts):
     return random.Random(int(hashlib.md5("|".join(map(str, parts)).encode()).hexdigest()[:8], 16))
 
@@ -179,13 +193,16 @@ def generate(entity, params, solution):
         return out[:int(params.get("limite", 500))]
     if entity == "credit_portefeuille":   # portefeuille FICTIF : un cas de chaque situation de classement
         from ..creances import generer_portefeuille_demo
-        return generer_portefeuille_demo(today)
+        from .. import settings as _st
+        return generer_portefeuille_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity in ("solde_banque_centrale", "assiette_reserves", "ratio_liquidite"):   # banque UMOA FICTIVE
         from ..liquidite import generer_demo as _liq_demo
-        return _liq_demo(entity, today)
+        from .. import settings as _st
+        return _liq_demo(entity, today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity in ("exposition_risque", "fonds_propres"):   # banque UMOA FICTIVE (division des risques)
         from ..grands_risques import generer_demo as _gr_demo
-        return _gr_demo(entity, today)
+        from .. import settings as _st
+        return _gr_demo(entity, today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity == "impaye_credit":   # portefeuille fictif stable sur la journée : mêmes crédits d'un appel à l'autre
         rj = _rnd("impayes", solution, str(today))
         out = []
@@ -220,7 +237,7 @@ def generate(entity, params, solution):
 
 class SimulationDriver(Driver):
     async def fetch(self, op, params):
-        return generate(op["_entite"], params, self.cfg.get("solution", "simulation"))
+        return _devise_zone(op["_entite"], generate(op["_entite"], params, self.cfg.get("solution", "simulation")))
 
     async def ping(self):
         return "mode simulation (données fictives)"

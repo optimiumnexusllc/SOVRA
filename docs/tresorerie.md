@@ -84,4 +84,4 @@ Les paramètres sont bornés et contrôlés au démarrage. Le calcul est fait ho
 - Le stock par coupure n'est pas modélisé : la répartition des coupures se saisit à la vérification.
 - Le coût du transport de fonds n'est pas optimisé : la recommandation vise la couverture, pas le nombre de tournées.
 - La précision affichée est celle de la prévision des retraits à un jour. L'erreur sur le solde à plusieurs jours, plus grande, n'est pas encore mesurée.
-- Le calendrier des jours fériés est celui du pays du siège pour toutes les filiales.
+- Les jours fériés sont ceux du pays de chaque filiale (pays déclaré dans la configuration du groupe, fériés de son profil réglementaire).

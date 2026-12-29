@@ -428,8 +428,9 @@ def _echeance_reclamation(ch, d, q):
     delai = ch.cfg("reclamation", "delais_reponse_jours")[q["gravite"]]
     q["delai_reponse_jours"] = delai
     d["priorite"] = q["gravite"]
-    q["echeance_reponse"] = ajouter_jours_ouvres(_date(d["cree_le"]), delai, ch.cal).isoformat()
-    globale = ajouter_jours_ouvres(_date(d["cree_le"]), DEFINITIONS["reclamation"]["sla_total_jours"], ch.cal).isoformat()
+    cal = ch._cal_f(d.get("filiale"))      # jours ouvrés du pays de la filiale du dossier
+    q["echeance_reponse"] = ajouter_jours_ouvres(_date(d["cree_le"]), delai, cal).isoformat()
+    globale = ajouter_jours_ouvres(_date(d["cree_le"]), DEFINITIONS["reclamation"]["sla_total_jours"], cal).isoformat()
     d["echeance"] = min(globale, q["echeance_reponse"])
 
 
@@ -686,7 +687,7 @@ async def _rcv_priorisation(ch, d):
     priorite = "critique" if pts >= 8 else "elevee" if pts >= 5 else "normale"
     d["priorite"] = priorite
     delai = cfg["delais_contact_jours"][priorite]
-    ech = ajouter_jours_ouvres(_aujourdhui(), delai, ch.cal).isoformat()
+    ech = ajouter_jours_ouvres(_aujourdhui(), delai, ch._cal_f(d.get("filiale"))).isoformat()
     return {"segment": segment, "priorite": priorite, "points": pts, "facteurs": [{"facteur": t, "points": p} for t, p in f],
             "delai_contact_jours": delai, "contact_avant": ech}
 
@@ -860,7 +861,7 @@ async def _fid_analyse(ch, d):
     delai = cfg["delais_contact_jours"][niveau]
     return {"niveau": niveau, "points": pts, "facteurs": facteurs,
             "offres": offres_eligibles(x, cfg["offres"])[:4], "delai_contact_jours": delai,
-            "contact_avant": ajouter_jours_ouvres(_aujourdhui(), delai, ch.cal).isoformat(),
+            "contact_avant": ajouter_jours_ouvres(_aujourdhui(), delai, ch._cal_f(d.get("filiale"))).isoformat(),
             "avertissement": "Score explicable fondé sur l'activité du compte : une aide à la priorisation, jamais une "
                              "décision sur le client."}
 
@@ -2205,6 +2206,7 @@ class Chaines:
                     elif k in self.params[cid]:
                         self.params[cid][k] = v
         self.cal = None
+        self.cals_filiales = {}  # filiale → calendrier des jours ouvrés de son pays (rafraîchi par main)
         if self.params["ouverture_auto"].get("controle_gravite_min") not in ("normale", "elevee", "critique"):
             raise ValueError("chaines.ouverture_auto.controle_gravite_min : normale, elevee ou critique")
         if self.params["ouverture_auto"].get("fidelisation_niveau_min") not in NIVEAUX:
@@ -2403,7 +2405,8 @@ class Chaines:
              "filiale": filiale, "statut": "en_cours",
              "etape": 0, "donnees": saisie, "productions": {}, "chronologie": [], "intervenants": [],
              "cree_par": par, "cree_par_id": groupe.identite(user) if user else SYSTEME_ID, "cree_le": maintenant,
-             "echeance": ajouter_jours_ouvres(auj, c["sla_total_jours"], self.cal).isoformat(), "priorite": "normale",
+             "echeance": ajouter_jours_ouvres(auj, c["sla_total_jours"], self._cal_f(filiale)).isoformat(),
+             "priorite": "normale",
              "etapes": [{"id": e["id"], "statut": "a_venir"} for e in c["etapes"]], "rev": 0, **(systeme or {})}
         d["etape"] = 1   # la saisie d'ouverture est la première étape
         d["etapes"][0].update(statut="faite", debut=maintenant, fin=maintenant, par=par)
@@ -2676,7 +2679,8 @@ class Chaines:
         if self.tresorerie is None or reste <= 0:
             return reste
         try:
-            r = await self.tresorerie.points(registre, None, self.cal, force=True, entrees=await self.entrees_tresorerie())
+            r = await self.tresorerie.points(registre, None, self.cal, force=True, entrees=await self.entrees_tresorerie(),
+                                             cal_de=self._cal_de)
         except Exception as e:
             rapport["erreurs"].append(f"prévision de trésorerie indisponible ({type(e).__name__})")
             return reste
@@ -2723,7 +2727,7 @@ class Chaines:
         seuil = gravites.index(cfg.get("controle_gravite_min", "elevee"))
         await renouveler()
         try:
-            r = await self.controle.executer(registre, None, self.cal)
+            r = await self.controle.executer(registre, None, self.cal, cal_de=self._cal_de)
         except Exception as e:
             rapport["erreurs"].append(f"contrôle comptable indisponible ({type(e).__name__})")
             return reste
@@ -2825,7 +2829,8 @@ class Chaines:
         seuil = gravites.index(self.liquidite.p["gravite_min"])
         await renouveler()
         try:
-            r = await self.liquidite.executer(registre, None, zone_de=self.zone_de, cal=self.cal)
+            r = await self.liquidite.executer(registre, None, zone_de=self.zone_de, cal=self.cal,
+                                              cal_de=self._cal_de)
         except Exception as e:
             rapport["erreurs"].append(f"suivi de la liquidité indisponible ({type(e).__name__})")
             return reste
@@ -3041,6 +3046,13 @@ class Chaines:
         """Message d'erreur sans donnée du client ni référence (rapport et journaux)."""
         return str(e).split(" : ")[0][:120] if isinstance(e, ChaineError) else "erreur technique"
 
+    def _cal_f(self, filiale):
+        """Calendrier des jours ouvrés du pays de la filiale (celui du siège à défaut)."""
+        return (self.cals_filiales or {}).get(self._filiale_effective(filiale)) or self.cal
+
+    async def _cal_de(self, filiale):
+        return self._cal_f(filiale)
+
     @staticmethod
     def _filiale_effective(f):
         return (f or groupe.siege()) if groupe.actif() else f
@@ -3240,7 +3252,7 @@ class Chaines:
             v = (d["productions"].get(etape) or {}).get(cle)
             if v and v >= _aujourdhui().isoformat():
                 return v
-        return ajouter_jours_ouvres(_aujourdhui(), int(e.get("sla_jours") or 1), self.cal).isoformat()
+        return ajouter_jours_ouvres(_aujourdhui(), int(e.get("sla_jours") or 1), self._cal_f(d.get("filiale"))).isoformat()
 
     async def _demander(self, d, c, e):
         spec = e["demande"](self, d)
@@ -3474,7 +3486,7 @@ class Chaines:
                 "libelle_statut": STATUTS.get(d["statut"], d["statut"]),
                 "en_retard_etape": bool(ech and auj > ech),
                 "en_retard": bool(ouvert and _date(d.get("echeance")) and auj > _date(d["echeance"])),
-                "jours_restants": jours_ouvres_entre(auj, _date(d["echeance"]), self.cal)
+                "jours_restants": jours_ouvres_entre(auj, _date(d["echeance"]), self._cal_f(d.get("filiale")))
                 if ouvert and _date(d.get("echeance")) else None,
                 "a_traiter_par_moi": a_moi, "libelle_issue": c["issues"].get(d.get("issue"), d.get("issue"))}
 
@@ -3502,7 +3514,8 @@ class Chaines:
             ds = [d for d in rows if d["chaine"] == cid]
             ouverts = [d for d in ds if d["statut"] in OUVERTS]
             finis = [d for d in ds if d["statut"] in ("termine", "refuse") and d.get("termine_le")]
-            delais = [jours_ouvres_entre(_date(d["cree_le"]), _date(d["termine_le"]), self.cal) for d in finis]
+            delais = [jours_ouvres_entre(_date(d["cree_le"]), _date(d["termine_le"]), self._cal_f(d.get("filiale")))
+                      for d in finis]
             files = {e["id"]: 0 for e in c["etapes"] if e["type"] in ("saisie", "validation")}
             for d in ouverts:
                 eid = c["etapes"][d["etape"]]["id"]
@@ -3525,7 +3538,7 @@ class Chaines:
                         modifies += 1 if ed["brouillon_modifie"] else 0
                     if ed.get("debut") and ed.get("fin") and t in ("saisie", "validation"):
                         par_etape.setdefault(ed["id"], []).append(
-                            jours_ouvres_entre(_date(ed["debut"]), _date(ed["fin"]), self.cal))
+                            jours_ouvres_entre(_date(ed["debut"]), _date(ed["fin"]), self._cal_f(d.get("filiale"))))
             decides = [d for d in finis if d["statut"] == "refuse" or d.get("issue") in ("accorde",)]
             out[cid] = {
                 "nom": c["nom"], "total": len(ds), "en_cours": len(ouverts),

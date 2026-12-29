@@ -313,10 +313,12 @@ class Tresorerie:
             self._cache[cle] = (time.monotonic(), r)
             return r
 
-    async def points(self, registre, filiale=None, cal=None, force=False, entrees=None):
+    async def points(self, registre, filiale=None, cal=None, force=False, entrees=None, cal_de=None):
         """Analyse de tous les points des connecteurs actifs (capacité tresorerie.flux) visibles pour la filiale.
         Lecture mise en cache ; calcul refait à chaque appel (hors de la boucle d'évènements)."""
         sources, erreurs_lecture = await self._lignes(registre, filiale, force)
+        if cal_de is not None:     # jours ouvrés du pays de chaque filiale (délai de transport, veille ouvrée)
+            cal = {f_c: await cal_de(f_c) for _, f_c, _ in sources}
         return await asyncio.to_thread(self._analyser_tout, sources, list(erreurs_lecture), cal, entrees or {})
 
     def _analyser_tout(self, sources, erreurs, cal, entrees):
@@ -332,7 +334,7 @@ class Tresorerie:
                     continue
                 vus.add((f_c, pid))
                 try:
-                    a = analyser(ls, self.p, cal, entrees=entrees.get(pid))
+                    a = analyser(ls, self.p, cal.get(f_c) if isinstance(cal, dict) else cal, entrees=entrees.get(pid))
                 except PointInvalide as e:
                     erreurs.append(f"point écarté : {e}")
                     continue

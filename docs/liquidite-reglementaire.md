@@ -118,6 +118,6 @@ Un coefficient ou un minimum plus bas que la valeur réglementaire, une clé inc
 - La projection des ratios est linéaire et indicative ; elle ne remplace pas une prévision des flux de trésorerie.
 - Le calendrier des périodes de constitution de la BEAC est à saisir chaque année ; sans lui, la constitution CEMAC n'est pas suivie (écart « donnée manquante »).
 - Les coefficients de réserves changent sur décision des comités de politique monétaire : une baisse de coefficient exige une nouvelle version de SOVRA (une configuration plus basse est refusée) ; d'ici là, SOVRA surestime l'exigence, jamais l'inverse.
-- Les jours ouvrés sont ceux du calendrier du siège, pour toutes les filiales : un férié propre à un autre pays est compté comme jour ouvré (soldes attendus à tort ce jour-là).
+- Les jours ouvrés sont ceux du pays de chaque filiale (pays déclaré dans la configuration du groupe, fériés de son profil réglementaire).
 - Les opérations du connecteur reçoivent une date de début (`depuis`) ; les ratios se lisent sur 120 jours.
-- La démonstration montre une banque fictive de la zone UMOA.
+- La démonstration montre une banque fictive de la zone UMOA par défaut ; `SOVRA_DEMO_ZONE=cemac` montre une banque fictive de la zone CEMAC (XAF, BEAC, COBAC). Le calendrier de constitution de la démonstration CEMAC est fictif (périodes de 28 jours).

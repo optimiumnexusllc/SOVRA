@@ -2,6 +2,36 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.49.0 — Limites levées : jours ouvrés de chaque filiale, démonstration CEMAC
+
+Tour consacré aux limites documentées des versions précédentes.
+
+### Ce qui est livré
+- **Jours ouvrés du pays de chaque filiale**, partout où un délai se compte en jours ouvrés. Le calendrier d'une filiale prend son pays dans la configuration du groupe et les fériés de son profil réglementaire ; hors groupe, rien ne change (calendrier du siège).
+  - Chaînes de traitement : échéance du dossier et de chaque étape, délai de réponse d'une réclamation, date de contact du recouvrement et de la fidélisation, jours restants et délais mesurés.
+  - Contrôle comptable : période de balance attendue et rapprochement des comptes correspondants, par filiale.
+  - Liquidité réglementaire : soldes attendus et retard de remontée, par filiale.
+  - Trésorerie des agences et GAB : délai de transport et veille ouvrée, par filiale.
+- **Démonstration d'une banque CEMAC** : `SOVRA_DEMO_ZONE=cemac` place la banque fictive en zone CEMAC. Créances en souffrance (COBAC R-2018/01), liquidité réglementaire (BEAC, calendrier de constitution fictif de 28 jours, rapport de liquidité et coefficient de transformation) et grands risques (fonds propres nets) sont en XAF, comme les flux des agences, les écritures et les impayés fictifs. Trois nouvelles captures dans la galerie.
+- En démonstration, la zone de la banque fictive ne déclenche plus d'avertissement « zone inconnue » à chaque calcul.
+
+### Corrigé après relecture indépendante
+- **Pays dont SOVRA ne connaît pas les fériés** (une filiale hors UMOA et CEMAC, admise par le profil réglementaire) : son calendrier levait une erreur au premier usage, ce qui aurait bloqué la création de dossiers, les listes et des contrôles entiers. Il garde désormais les week-ends et les fériés saisis par la banque.
+- **Délais restés sur le calendrier du siège** : réponse aux réclamations, contact du recouvrement et de la fidélisation. Ils suivent maintenant la filiale du dossier.
+- **Calendrier de démonstration CEMAC** : il expirait en 2030. Il est maintenant calé sur la date du jour.
+- **Zone de démonstration hors démonstration** : `SOVRA_DEMO_ZONE` n'agit plus que si `SOVRA_DEMO=1`.
+- **Devises mêlées dans la démonstration CEMAC** : flux des agences, écritures, balances, relevés et impayés fictifs sont aussi en XAF (le mobile money simulé reste en XOF, opérateurs de l'UEMOA).
+- **Compte correspondant d'une filiale sans lecture** : il prend aussi le calendrier de sa filiale.
+
+### Vérifié
+- 25 tests dédiés ; suite SOVRA Core complète.
+- Console : galerie complétée par les pages Liquidité, Grands risques et Créances d'une banque CEMAC ; accessibilité WCAG 2.2 AA inchangée.
+
+### Limites qui restent
+- Un pays dont SOVRA ne connaît pas les fériés n'a que les week-ends et les fériés saisis par la banque.
+- Les obligations réglementaires de l'établissement (échéancier) restent comptées en jours ouvrés du siège.
+- La démonstration CEMAC garde un mobile money fictif en XOF.
+
 ## 3.48.0 — Grands risques : division des risques par contrepartie et groupe lié (UMOA, CEMAC)
 
 Nouveau chantier. Documentation : [docs/grands-risques.md](docs/grands-risques.md). Contenu réglementaire paraphrasé, pas un avis juridique : la banque vérifie chaque limite contre le texte en vigueur à la recette.

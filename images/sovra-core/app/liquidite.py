@@ -608,7 +608,8 @@ class Liquidite:
                 "marge_alerte": self.p["marge_alerte"], "horizon_jours": self.p["horizon_jours"],
                 "gravite_min": self.p["gravite_min"]}
 
-    async def executer(self, registre, filiale=None, auj=None, zone_de=None, cal=None):
+    async def executer(self, registre, filiale=None, auj=None, zone_de=None, cal=None, cal_de=None):
+        """« cal_de » : fonction asynchrone filiale → calendrier des jours ouvrés de SON pays (sinon « cal »)."""
         auj = auj or datetime.now(timezone.utc).date()
         par_f, erreurs = {}, []
         # historique : au moins le début de la période close précédente de chaque zone (calendrier BEAC : périodes
@@ -658,7 +659,8 @@ class Liquidite:
         for f_c, b in par_f.items():
             zone = (await zone_de(f_c)) if zone_de else "umoa"
             zone = zone if zone in self.regs else "umoa"
-            r = analyser(b["soldes"], b["assiettes"], b["ratios"], self.regs[zone], self.p, auj, cal)
+            cal_f = (await cal_de(f_c)) if cal_de else cal
+            r = analyser(b["soldes"], b["assiettes"], b["ratios"], self.regs[zone], self.p, auj, cal_f)
             for a in r["anomalies"]:
                 a["filiale"], a["zone"] = f_c, zone
                 a["cle"] = f"{zone}:{a['cle']}"
@@ -681,50 +683,72 @@ def _rnd(*parts):
     return random.Random(int(hashlib.md5("|".join(map(str, parts)).encode()).hexdigest()[:8], 16))
 
 
-def generer_demo(entite, today):
-    """Une banque fictive de la zone UMOA : période close précédente constituée avec un excédent, période en cours
-    en danger (soldes en baisse sur les derniers jours), RLCT en baisse régulière et RLLT dans la marge d'alerte."""
-    reg = REGIMES["umoa"]
+ANCRE_CALENDRIER_DEMO = date(2025, 12, 18)
+
+
+def calendrier_demo(today=None):
+    """Calendrier FICTIF de périodes de constitution de 28 jours (démonstration CEMAC ; le vrai calendrier est celui
+    que publie la BEAC chaque année). Périodes calées sur une ancre fixe, de deux ans avant à deux ans après « today »
+    (jamais périmé)."""
+    today = today or datetime.now(timezone.utc).date()
+    k0 = (today - ANCRE_CALENDRIER_DEMO).days // 28 - 26
+    return [[str(ANCRE_CALENDRIER_DEMO + timedelta(days=28 * k)),
+             str(ANCRE_CALENDRIER_DEMO + timedelta(days=28 * k + 27))] for k in range(k0, k0 + 53)]
+
+
+def generer_demo(entite, today, zone="umoa"):
+    """Une banque fictive : période close précédente constituée avec un excédent, période en cours en danger
+    (soldes en baisse sur les derniers jours), ratio court terme en baisse régulière et ratio long terme dans la marge
+    d'alerte. UMOA (BCEAO, RLCT, RLLT) ou CEMAC (BEAC, calendrier fictif, rapport de liquidité, transformation)."""
+    cemac = zone == "cemac"
+    reg = valider("cemac", {"cemac": {"calendrier": calendrier_demo(today)}}) if cemac else REGIMES["umoa"]
+    dev = reg["devise"]
     courante, precedente = periodes(reg, today)
     if entite == "assiette_reserves":
         lignes = []
-        for (debut, fin), assiette, ecart in ((precedente, 255_000_000_000, 0), (courante, 260_000_000_000, -50_000_000)):
-            lignes.append({"periode_debut": str(debut), "periode_fin": str(fin), "assiette": assiette,
-                           "reserves_requises": assiette * reg["coefficients"]["unique"] + ecart, "devise": "XOF"})
+        for per, base, ecart in ((precedente, 255_000_000_000, 0), (courante, 260_000_000_000, -50_000_000)):
+            ligne = {"periode_debut": str(per[0]), "periode_fin": str(per[1]), "devise": dev}
+            if cemac:
+                ligne.update(assiette_vue=round(base * 0.65, -6), assiette_terme=round(base * 0.35, -6))
+            else:
+                ligne["assiette"] = base
+            ligne["reserves_requises"] = exigence(reg, ligne) + ecart
+            lignes.append(ligne)
         return lignes
     if entite == "solde_banque_centrale":
-        r = _rnd("bceao", today.isoformat())
-        out = []
-        debut_c = courante[0]
-        hier = today - timedelta(days=1)
+        r = _rnd(reg["banque_centrale"], today.isoformat())
+        exig = exigence(reg, {"assiette": 260_000_000_000, "assiette_vue": 169_000_000_000,
+                              "assiette_terme": 91_000_000_000})
+        out, debut_c, hier = [], courante[0], today - timedelta(days=1)
         d = today - timedelta(days=HISTORIQUE_JOURS)
         while d <= hier:
             if feries.ouvre(d):
                 if (hier - d).days < 6:
-                    base = 5_900_000_000
+                    base = exig * 0.76
                 elif d < debut_c:
-                    base = 8_900_000_000
+                    base = exig * 1.14
                 else:
-                    base = 7_400_000_000
-                out.append({"date": str(d), "compte": "BCEAO-COMPTE-COURANT-DEMO",
-                            "solde": round(base * r.uniform(0.97, 1.03), -6), "devise": "XOF"})
+                    base = exig * 0.95
+                out.append({"date": str(d), "compte": f"{reg['banque_centrale']}-COMPTE-COURANT-DEMO",
+                            "solde": round(base * r.uniform(0.97, 1.03), -6), "devise": dev})
             d += timedelta(days=1)
         return out
     if entite == "ratio_liquidite":
+        court, long_, mini_long = ("rapport_liquidite", "transformation", 0.50) if cemac else ("rlct", "rllt", 1.00)
         out = []
         jours = [today - timedelta(days=k) for k in range(1, FENETRE_RATIOS_JOURS) if feries.ouvre(today - timedelta(days=k))]
         jours.reverse()
         n = len(jours)
         for i, d in enumerate(jours):
-            # RLCT : stable autour de 128 % puis en baisse régulière sur les trois dernières semaines (fictif)
+            # ratio court terme : stable autour de 128 % puis en baisse régulière sur les trois dernières semaines
             v = 1.28 - max(0, i - (n - 15)) * 0.011
             num = round(42_000_000_000 * v, -6)
-            out.append({"date": str(d), "ratio": "rlct", "numerateur": num, "denominateur": 42_000_000_000,
-                        "valeur": round(num / 42_000_000_000 * 100, 2), "devise": "XOF"})
-        for k in range(4, 0, -1):     # RLLT mensuel, au-dessus du minimum mais dans la marge d'alerte
+            out.append({"date": str(d), "ratio": court, "numerateur": num, "denominateur": 42_000_000_000,
+                        "valeur": round(num / 42_000_000_000 * 100, 2), "devise": dev})
+        for k in range(4, 0, -1):     # ratio long terme mensuel, au-dessus du minimum mais dans la marge d'alerte
             d = _mois(today, -k + 1) - timedelta(days=1)
-            v = 1.07 - 0.005 * (4 - k)
-            out.append({"date": str(d), "ratio": "rllt", "numerateur": round(310_000_000_000 * v, -6),
-                        "denominateur": 310_000_000_000, "valeur": round(v * 100, 2), "devise": "XOF"})
+            v = mini_long * (1.07 - 0.005 * (4 - k))
+            out.append({"date": str(d), "ratio": long_, "numerateur": round(310_000_000_000 * v, -6),
+                        "denominateur": 310_000_000_000, "valeur": round(v * 100, 2), "devise": dev})
         return out
     return []
