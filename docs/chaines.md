@@ -1,6 +1,6 @@
 # Chaînes de traitement (« Opérations »)
 
-Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte onze chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
+Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte douze chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
 
 | Chaîne | Ce qu'elle couvre | Décision à quatre yeux |
 |---|---|---|
@@ -14,6 +14,7 @@ Les chaînes de traitement industrialisent les processus de production de la ban
 | **Courrier entrant** | Courriels des boîtes partagées : tri expliqué, signaux de fraude, résumé et brouillon relus, réclamation ouverte au besoin, levée de doute par la conformité ; SOVRA n'envoie rien — voir [docs/courriels-entrants.md](courriels-entrants.md) | — |
 | **Créances en souffrance** | Écart de classement ou de dépréciation avec le minimum réglementaire, analyse du service crédit (sans le gestionnaire du crédit), note rédigée, revue des risques, clôture avec la référence de l'opération — voir [docs/creances-en-souffrance.md](creances-en-souffrance.md) | `decision_creance`, pour un déclassement, une dotation, un passage en pertes ou un maintien moins sévère que le minimum |
 | **Liquidité réglementaire** | Réserves obligatoires non constituées ou en danger, ratio de liquidité sous le minimum ou en voie de le franchir : analyse de la trésorerie, note rédigée, revue des risques, clôture avec la référence de l'opération — voir [docs/liquidite-reglementaire.md](liquidite-reglementaire.md) | `decision_liquidite`, pour une mesure engageante ou l'absence de mesure face à un minimum franchi ou menacé |
+| **Grands risques** | Limite individuelle, globale ou des parties liées dépassée : analyse de la direction des risques (sans le gestionnaire de la relation), note rédigée, revue de la conformité, clôture avec la référence de l'opération — voir [docs/grands-risques.md](grands-risques.md) | `decision_grand_risque`, pour une réduction, une garantie, une cession, ou l'absence de mesure face à une limite dépassée |
 | **Recouvrement** | Signalement, priorisation expliquée, plan d'action et script d'appel rédigés, contact, rééchelonnement si nécessaire, clôture | `restructuration_credit`, seulement si un rééchelonnement est demandé |
 
 ## Principes garantis par le moteur
@@ -74,7 +75,7 @@ Certains dossiers ne doivent pas dépendre de la mémoire de quelqu'un. L'instan
   - Il ne conclut rien d'une lecture vide, tronquée (au plafond effectif de l'opération), en erreur ou simulée.
   - Si le crédit réapparaît, le signalement est retiré.
 
-- **Créances en souffrance et liquidité réglementaire.** Les écarts de gravité « élevée » (seuil paramétrable) du contrôle des créances et du suivi de la liquidité ouvrent chacun un dossier, avec une clé stable (crédit et palier ; règle, ratio ou période de constitution et mois) : un écart déjà traité n'est pas rouvert pour la même période.
+- **Créances en souffrance, liquidité réglementaire et grands risques.** Les écarts de gravité « élevée » (seuil paramétrable) du contrôle des créances, du suivi de la liquidité et de la division des risques ouvrent chacun un dossier, avec une clé stable (crédit et palier ; règle, ratio ou période de constitution et mois) : un écart déjà traité n'est pas rouvert pour la même période.
 
 Garanties :
 - **Jamais de doublon.** Un crédit ou un client déjà suivi par un dossier ouvert, à la main ou automatiquement, est ignoré. Un seul passage tourne à la fois sur toute la plateforme (verrou en base).

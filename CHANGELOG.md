@@ -2,6 +2,47 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.48.0 — Grands risques : division des risques par contrepartie et groupe lié (UMOA, CEMAC)
+
+Nouveau chantier. Documentation : [docs/grands-risques.md](docs/grands-risques.md). Contenu réglementaire paraphrasé, pas un avis juridique : la banque vérifie chaque limite contre le texte en vigueur à la recette.
+
+### Ce qui est livré
+- **Nouveau profil de connecteur `expositions_risques`**, en lecture seule : expositions par contrepartie (montant brut et montant retenu calculé par la banque, groupe de clients liés, partie liée, gestionnaire de la relation) et fonds propres réglementaires. Capacités `risques.expositions` et `prudentiel.fonds_propres`.
+- **Division des risques**, chaque jour :
+  - UMOA : actifs pondérés sur un client ou un groupe de clients liés au plus 25 % des fonds propres de base (T1), grands risques à partir de 10 % (dispositif prudentiel de 2016, titre VII) ; limite des parties liées à saisir ;
+  - CEMAC : risques sur un même bénéficiaire au plus 25 % des fonds propres nets depuis le 1er janvier 2023, grands risques à partir de 10 %, somme des grands risques au plus 800 % (R-2010/02 modifié par R-2020/01) ; parties liées au plus 15 % (à confirmer) ;
+  - marge d'alerte interne, contrepartie rattachée à plusieurs groupes, données manquantes ou périmées.
+- **Marge disponible par groupe** et **simulation d'un nouveau concours** (`POST /api/grands-risques/simuler`, bloc de la console), sans rien modifier.
+- **Limites seulement plus strictes** : une limite plus haute empêche SOVRA de démarrer.
+- **Nouvelle chaîne « Grands risques »** (préfixe GRR) : analyse de la direction des risques, **jamais par le gestionnaire de la relation**, note rédigée par l'IA, revue de la conformité, décision `decision_grand_risque` à quatre yeux (le gestionnaire ne peut pas signer), clôture avec la référence de l'opération. Ouverture automatique des écarts de gravité élevée, sans doublon.
+- **Console** : page « Grands risques » (groupes et part des fonds propres avec la limite en repère, marge disponible, synthèse, simulation, écarts et dossiers).
+- **Démonstration** : banque fictive de la zone UMOA (un groupe à 27 %, un groupe dans la marge d'alerte, des grands risques, une contrepartie rattachée à deux groupes, des parties liées).
+- Packs UMOA et CEMAC complétés ; documentation des chaînes mise à jour (douze chaînes).
+
+### Corrigé après relecture indépendante
+- **Dépassements qui pouvaient passer inaperçus** :
+  - une ligne d'exposition illisible était écartée sans écart, et la console concluait à la conformité ;
+  - des expositions toutes dans une devise étrangère n'étaient pas détectées ;
+  - une qualité de partie liée numérique (1.0) ou inconnue était lue comme « non liée » ;
+  - les fonds propres étaient pris à la date du jour, pas à celle des expositions ;
+  - une lecture tronquée empêchait l'ouverture de tout dossier, même pour un dépassement certain.
+  Désormais : lignes illisibles, devise étrangère, fonds propres absents et lecture tronquée sont des écarts de gravité élevée ; aucune limite n'est jugée sans devise cohérente ; le montant brut remplace un montant retenu absent ; un dépassement sur une lecture tronquée (montants minorants) ouvre un dossier.
+- **Fonds propres** : ligne lisible la plus récente au plus tard à l'arrêté des expositions ; montants divergents à la même date signalés, le plus bas retenu.
+- **Un seul arrêté** additionné ; une ligne sans date est illisible.
+- **Clés** : plus de collision entre un groupe et une contrepartie sans groupe de même identifiant, plus de doublon d'écart, identifiants très longs résumés.
+- **Parties liées** : une contrepartie présente dans deux groupes n'est comptée qu'une fois.
+- **Simulation** : tous les groupes d'une contrepartie sont simulés, la somme des grands risques après concours est calculée, les alertes sur la qualité des données sont affichées.
+- **Décision** : une limite dépassée est toujours présentée comme un risque élevé.
+
+### Vérifié
+- 20 tests dédiés ; suite SOVRA Core complète.
+- Console compilée ; accessibilité WCAG 2.2 AA de la nouvelle page en thèmes sombre et clair.
+
+### Limites
+- SOVRA vérifie les limites sur les montants retenus par la banque, pas leurs pondérations.
+- Les groupes de clients liés sont ceux que déclare la banque ; SOVRA ne découvre pas de lien caché.
+- La réduction du quart des quotités pour certaines entreprises (CEMAC) doit figurer dans le montant retenu.
+
 ## 3.47.0 — Liquidité réglementaire : réserves obligatoires et ratios de liquidité (UMOA, CEMAC)
 
 Nouveau chantier. Documentation : [docs/liquidite-reglementaire.md](docs/liquidite-reglementaire.md). Contenu réglementaire paraphrasé, pas un avis juridique : la banque vérifie chaque coefficient et chaque minimum contre le texte en vigueur à la recette.

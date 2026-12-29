@@ -183,6 +183,9 @@ def generate(entity, params, solution):
     if entity in ("solde_banque_centrale", "assiette_reserves", "ratio_liquidite"):   # banque UMOA FICTIVE
         from ..liquidite import generer_demo as _liq_demo
         return _liq_demo(entity, today)
+    if entity in ("exposition_risque", "fonds_propres"):   # banque UMOA FICTIVE (division des risques)
+        from ..grands_risques import generer_demo as _gr_demo
+        return _gr_demo(entity, today)
     if entity == "impaye_credit":   # portefeuille fictif stable sur la journée : mêmes crédits d'un appel à l'autre
         rj = _rnd("impayes", solution, str(today))
         out = []

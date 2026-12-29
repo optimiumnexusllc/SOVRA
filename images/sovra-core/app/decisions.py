@@ -83,6 +83,9 @@ DEFAUT = {
         # mesure de liquidité (refinancement, emprunt, cession, ralentissement des crédits, ou aucune mesure face à
         # un minimum franchi) : une personne hors du dossier, puis la direction
         "decision_liquidite": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # division des risques (réduction, garantie, cession, ou aucune mesure face à une limite dépassée) : une
+        # personne hors du dossier, puis la direction
+        "decision_grand_risque": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -104,6 +107,7 @@ LIBELLES_TYPES = {
     "commande_fonds": "Commande de fonds", "regularisation_comptable": "Régularisation comptable",
     "depot_etat": "Dépôt d'un état réglementaire", "decision_creance": "Décision sur une créance en souffrance",
     "decision_liquidite": "Mesure de liquidité réglementaire",
+    "decision_grand_risque": "Mesure de division des risques",
     "autre": "Action", "*": "Autres demandes"}
 
 

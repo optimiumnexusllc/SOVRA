@@ -136,6 +136,7 @@ domaines:
       - "Ratios de liquidité (court terme et long terme) prévus par le dispositif de 2018, à suivre selon le calendrier fixé par la BCEAO."
     apport_sovra:
       - "Paramètres prudentiels du pack utilisés par la mission de concentration des risques ; toute requête sur les données est tracée."
+      - "Grands risques (docs/grands-risques.md) : actifs pondérés par client ou groupe de clients liés rapportés aux fonds propres de base (limite de 25 %, grands risques à partir de 10 %, état EP29), marge disponible par groupe, simulation d'un nouveau concours ; mesures à quatre yeux."
       - "Liquidité réglementaire (docs/liquidite-reglementaire.md) : RLCT et RLLT (au moins 100 %, § 582 et 583 du dispositif) suivis chaque jour à partir du numérateur et du dénominateur calculés par la banque ; réserves obligatoires (coefficient du Comité de Politique Monétaire, période du 16 au 15) suivies sur le compte courant à la BCEAO."
     vigilance:
       - "Les calculs réglementaires officiels restent ceux du système de reporting de la banque : SOVRA aide à analyser, il ne remplace pas la déclaration."

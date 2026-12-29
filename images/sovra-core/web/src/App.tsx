@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, BadgeCheck, Building2, Droplets, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, BadgeCheck, Building2, Droplets, Network, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -29,6 +29,7 @@ import Etats from './pages/Etats'
 import Courriels from './pages/Courriels'
 import Creances from './pages/Creances'
 import Liquidite from './pages/Liquidite'
+import GrandsRisques from './pages/GrandsRisques'
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
 export type Me = { sub: string; name: string; email?: string; roles: string[]; espaces: string[]; demo?: boolean
@@ -48,6 +49,7 @@ const NAV = [
   { id: 'courriels', label: 'Courriels entrants', icon: Inbox, section: 'Métier' },
   { id: 'creances', label: 'Créances en souffrance', icon: Scale, section: 'Métier' },
   { id: 'liquidite', label: 'Liquidité réglementaire', icon: Droplets, section: 'Métier' },
+  { id: 'grands-risques', label: 'Grands risques', icon: Network, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -119,6 +121,7 @@ export default function App({ config }: { config: Config }) {
       case 'courriels': return <Courriels />
       case 'creances': return <Creances />
       case 'liquidite': return <Liquidite />
+      case 'grands-risques': return <GrandsRisques />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

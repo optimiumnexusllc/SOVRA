@@ -57,6 +57,9 @@ ENTITIES = {
     "assiette_reserves": ["periode_debut", "periode_fin", "assiette", "assiette_vue", "assiette_terme",
                           "reserves_requises", "devise"],
     "ratio_liquidite": ["date", "ratio", "numerateur", "denominateur", "valeur", "devise"],
+    "exposition_risque": ["contrepartie_id", "contrepartie", "groupe_id", "groupe", "partie_liee", "exposition_brute",
+                          "exposition_retenue", "devise", "date_arrete", "gestionnaire"],
+    "fonds_propres": ["date_arrete", "fonds_propres_base", "fonds_propres_nets", "devise"],
     "impaye_credit": ["reference_credit", "client_id", "client", "encours", "impaye", "devise", "jours_retard",
                       "nb_echeances_impayees", "date_arrete", "agence"],
 }
@@ -67,7 +70,7 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
            "capacite_max", "seuil_min", "debit", "credit", "valeur", "solde_debiteur", "solde_crediteur",
            "interets_impayes", "jours_depassement", "jours_sans_credit", "jours_decheance", "garantie_montant",
            "depreciation", "assiette", "assiette_vue", "assiette_terme", "reserves_requises", "numerateur",
-           "denominateur"}
+           "denominateur", "exposition_brute", "exposition_retenue", "fonds_propres_base", "fonds_propres_nets"}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -117,6 +120,10 @@ CAPABILITIES = {
                                                           "constitution, exigence notifiée (depuis)"),
     "prudentiel.liquidite": ("ratio_liquidite", "Ratios de liquidité calculés par la banque : numérateur, dénominateur, "
                                                 "valeur en pourcentage (depuis)"),
+    "risques.expositions": ("exposition_risque", "Expositions par contrepartie retenues pour la division des risques, "
+                                                 "groupe de clients liés, partie liée (date_arrete)"),
+    "prudentiel.fonds_propres": ("fonds_propres", "Fonds propres réglementaires : fonds propres de base (T1), fonds "
+                                                  "propres nets (depuis)"),
     "credit.impayes": ("impaye_credit", "Crédits en retard de paiement à la date d'arrêté (jours_min, limite)"),
 }
 

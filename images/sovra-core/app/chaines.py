@@ -1932,9 +1932,187 @@ LIQUIDITE = {
     ],
 }
 
+# ══ Chaîne 12 : grands risques (division des risques par contrepartie et groupe lié) ═════════
+REGLES_GRANDS_RISQUES = ["limite_individuelle_depassee", "limite_globale_depassee", "parties_liees_depassee",
+                         "limite_individuelle_proche", "rattachement_incoherent", "donnee_manquante", "donnee_perimee",
+                         "autre"]
+REGLES_GRR_SEVERES = ("limite_individuelle_depassee", "limite_globale_depassee", "parties_liees_depassee")
+MESURES_GRANDS_RISQUES = ["reduction_exposition", "garantie_supplementaire", "cession_syndication",
+                          "correction_donnees", "aucune_mesure"]
+MESURES_GRR_MONTANT = ("reduction_exposition", "cession_syndication")
+MESURES_GRR_ENGAGEANTES = MESURES_GRR_MONTANT + ("garantie_supplementaire",)
+
+
+async def _grr_note(ch, d):
+    x = d["donnees"]
+    gabarit = "\n".join([
+        f"## Note de division des risques — {x['titre_dossier']}",
+        f"Groupe ou contrepartie : {x.get('objet') or 'non précisé'} ; règle « {x['regle']} »"
+        + (f" ; ratio : {float(x['ratio']) * 100:.1f} %".replace(".", ",") if x.get("ratio") not in (None, "") else "")
+        + (f" ; montant en cause : {montant(x['montant'], x.get('devise') or '')}" if float(x.get("montant") or 0) > 0
+           else "") + ".",
+        "",
+        "### Constat",
+        x["constat"],
+        "",
+        "### Analyse de la direction des risques",
+        x["analyse"],
+        f"Cause retenue : {x['cause']} ; mesure proposée : {x['mesure_proposee']}"
+        + (f" ; montant : {montant(x['montant_propose'], x.get('devise') or '')}"
+           if float(x.get("montant_propose") or 0) > 0 else "") + ".",
+        "",
+        "### À décider",
+        "- Avis de la conformité : mesure retenue et montant ; toute mesure engageante est décidée à quatre yeux puis "
+        "exécutée par la banque, et sa référence est attestée dans le dossier. Aucun nouveau concours au groupe tant "
+        "que le dépassement n'est pas résorbé, sauf décision motivée.",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "objet", "ratio", "constat", "analyse", "cause",
+                                               "mesure_proposee", "montant_propose", "montant", "devise")},
+                       ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note de division des risques pour la conformité, "
+                                        "sans conclure à sa place ; n'invente aucun chiffre.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _grr_apres_revue(ch, d):
+    x = d["donnees"]
+    x.pop("montant_decision", None)
+    if x["avis"] in MESURES_GRR_MONTANT:
+        m = float(x.get("montant_retenu") or 0)
+        if m <= 0:
+            raise ChaineError("réduction ou cession : la revue doit indiquer le montant retenu")
+        x["devise"] = x.get("devise_retenue") or x.get("devise")
+        if not x.get("devise"):
+            raise ChaineError("devise à retenir par la revue (elle fixe les signatures)")
+        x["montant_decision"] = m
+    if x["avis"] in ("aucune_mesure", "correction_donnees") and x.get("regle") in REGLES_GRR_SEVERES \
+            and len((x.get("motif") or "").strip()) < 40:
+        raise ChaineError("aucune mesure (ou simple correction des données) face à une limite de division des risques "
+                          "dépassée : motif écrit obligatoire (40 caractères au moins), engageant la revue, puis "
+                          "décision à quatre yeux")
+
+
+def _grr_decision_requise(d):
+    x = d["donnees"]
+    return x.get("avis") in MESURES_GRR_ENGAGEANTES or (x.get("avis") in ("aucune_mesure", "correction_donnees")
+                                                         and x.get("regle") in REGLES_GRR_SEVERES)
+
+
+def _grr_demande(ch, d):
+    x = d["donnees"]
+    lib = {"reduction_exposition": "Réduction de l'exposition", "garantie_supplementaire": "Garantie supplémentaire",
+           "cession_syndication": "Cession ou syndication d'une partie de l'exposition",
+           "aucune_mesure": "Aucune mesure face à une limite de division des risques dépassée",
+           "correction_donnees": "Écart attribué aux données face à une limite dépassée"}
+    m = float(x.get("montant_decision") or 0)
+    return {"kind": "decision_grand_risque",
+            # une limite réglementaire dépassée est toujours un risque élevé, quelle que soit la mesure retenue
+            "risk": "eleve" if x["avis"] in ("aucune_mesure", "correction_donnees") or x["gravite"] == "critique"
+            or x["regle"] in REGLES_GRR_SEVERES else "modere",
+            "title": f"{lib[x['avis']]} — {x.get('objet') or x['regle']} — {d['reference']}"
+                     + (f" — {montant(m, x.get('devise') or '')}" if m > 0 else ""),
+            "summary": f"Règle {x['regle']} ; cause retenue par la direction des risques : {x['cause']} ; mesure "
+                       f"proposée : {x['mesure_proposee']} ; avis de la revue : {x['avis']}. Une fois approuvée, la "
+                       f"mesure est exécutée par la banque puis attestée dans le dossier." + DETAIL,
+            **({"montant": m, "devise": x.get("devise"), "montant_source": "revue"} if m > 0 and x.get("devise") else {})}
+
+
+def _grr_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if x["issue"] == "mesure_executee":
+        if x.get("avis") not in MESURES_GRR_ENGAGEANTES:
+            raise ChaineError("issue « mesure exécutée » : l'avis de la revue doit retenir une mesure")
+        if dec.get("decision") != "approuvee":
+            raise ChaineError("mesure exécutée sans décision approuvée à quatre yeux")
+        if len(x.get("reference_operation") or "") < 3:
+            raise ChaineError("référence de l'opération passée par la banque obligatoire")
+    if x["issue"] == "donnees_corrigees":
+        if x.get("avis") != "correction_donnees":
+            raise ChaineError("issue « données corrigées » : l'avis de la revue doit être « correction des données »")
+        if _grr_decision_requise(d) and dec.get("decision") != "approuvee":
+            raise ChaineError("écart attribué aux données face à une limite dépassée : décision approuvée à quatre "
+                              "yeux obligatoire")
+    if x["issue"] == "sans_suite":
+        if x.get("avis") != "aucune_mesure":
+            raise ChaineError("issue « sans suite » : l'avis de la revue doit être « aucune mesure »")
+        if _grr_decision_requise(d) and dec.get("decision") != "approuvee":
+            raise ChaineError("aucune mesure face à une limite dépassée : décision approuvée à quatre yeux obligatoire")
+
+
+GRANDS_RISQUES = {
+    "id": "grands_risques", "nom": "Grands risques", "titre": "Division des risques par contrepartie et groupe lié",
+    "prefixe": "GRR",
+    "description": "Limite individuelle, globale ou des parties liées dépassée, exposition proche de la limite : "
+                   "analyse de la direction des risques (sans le gestionnaire de la relation), note rédigée, revue de "
+                   "la conformité, mesure décidée à quatre yeux et exécutée par la banque.",
+    "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 10,
+    "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure exécutée",
+               "donnees_corrigees": "Données corrigées"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "regle", "libelle": "Règle", "type": "choix", "obligatoire": True, "choix": REGLES_GRANDS_RISQUES},
+             {"id": "gravite", "libelle": "Gravité", "type": "choix", "obligatoire": True,
+              "choix": ["normale", "elevee", "critique"]},
+             {"id": "constat", "libelle": "Constat", "obligatoire": True, "min_car": 10, "max_car": 2000},
+             {"id": "objet", "libelle": "Groupe ou contrepartie", "max_car": 160},
+             {"id": "ratio", "libelle": "Ratio aux fonds propres (fraction)", "type": "nombre", "min": 0},
+             {"id": "montant", "libelle": "Montant en cause (dépassement ou marge)", "type": "nombre", "min": 0},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence de l'anomalie", "max_car": 200},
+             {"id": "mis_en_cause", "libelle": "Gestionnaire de la relation (ne traite pas son propre dossier)",
+              "max_car": 400}]},
+        {"id": "analyse", "titre": "Analyse de la direction des risques", "type": "saisie",
+         "roles": ["responsable", "analyste-risque"], "sla_jours": 3, "autre_que": ["signalement"], "champs": [
+             {"id": "analyse", "libelle": "Analyse (liens du groupe, garanties, échéancier, perspectives)",
+              "obligatoire": True, "min_car": 40, "max_car": 4000},
+             {"id": "cause", "libelle": "Cause", "type": "choix", "obligatoire": True,
+              "choix": ["nouveau_concours", "baisse_fonds_propres", "regroupement_groupe", "tirage_hors_bilan",
+                        "erreur_donnees", "autre"]},
+             {"id": "mesure_proposee", "libelle": "Mesure proposée", "type": "choix", "obligatoire": True,
+              "choix": MESURES_GRANDS_RISQUES},
+             {"id": "montant_propose", "libelle": "Montant proposé", "type": "nombre", "min": 0, "defaut": 0}]},
+        {"id": "note", "titre": "Note de division des risques (brouillon IA)", "type": "ia", "fn": _grr_note},
+        {"id": "revue", "titre": "Revue de la conformité", "type": "saisie", "roles": ["conformite"],
+         "sla_jours": 2, "relit": "note", "autre_que": ["analyse"], "apres": _grr_apres_revue, "champs": [
+             {"id": "note_validee", "libelle": "Note relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Mesure retenue", "type": "choix", "obligatoire": True,
+              "choix": MESURES_GRANDS_RISQUES},
+             {"id": "motif", "libelle": "Motif (obligatoire si aucune mesure ou correction des données face à une "
+              "limite dépassée)", "max_car": 2000},
+             {"id": "montant_retenu", "libelle": "Montant retenu par la revue", "type": "nombre", "min": 0},
+             {"id": "devise_retenue", "libelle": "Devise retenue", "type": "choix", "choix": DEVISES}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 2,
+         "si": _grr_decision_requise, "demande": _grr_demande, "si_refus": {"retour": "analyse"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 5,
+         "termine": "sans_suite", "apres": _grr_apres_cloture, "autre_que": ["analyse", "revue"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["sans_suite", "mesure_executee", "donnees_corrigees"]},
+             {"id": "reference_operation", "libelle": "Référence de l'opération passée par la banque",
+              "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10,
+              "max_car": 2000}]},
+    ],
+}
+
 DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT,
                                     CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER, CREANCES,
-                                    LIQUIDITE)}
+                                    LIQUIDITE, GRANDS_RISQUES)}
+
+
+def donnees_grands_risques(a):
+    """Données d'un dossier « grands_risques » préparées par le SERVEUR à partir d'une anomalie calculée (gestionnaire
+    de la relation mis en cause compris)."""
+    objet = a.get("groupe") or a.get("contrepartie_id")
+    dev = str(a.get("devise") or "").upper() or None
+    return {"titre_dossier": (a["libelle"] + (f" — {objet}" if objet else ""))[:160],
+            "regle": a["regle"] if a["regle"] in REGLES_GRANDS_RISQUES else "autre", "gravite": a["gravite"],
+            "constat": a["explication"][:2000], "objet": (objet or "")[:160] or None, "ratio": a.get("ratio"),
+            "montant": a.get("montant"), "devise": dev if dev in DEVISES else None,
+            "reference_anomalie": a["cle"][:200], "mis_en_cause": ", ".join(a.get("mis_en_cause") or [])[:400]}
+
 
 def donnees_liquidite(a):
     """Données d'un dossier « liquidite » préparées par le SERVEUR à partir d'une anomalie calculée."""
@@ -2015,6 +2193,7 @@ class Chaines:
         self.courriels_cfg = {}  # tri des courriels entrants (app/courriels.py) : catégories, domaines, dirigeants
         self.creances = None     # classement des créances en souffrance (app/creances.py), branché par main
         self.liquidite = None    # liquidité réglementaire (app/liquidite.py), branchée par main
+        self.grands_risques = None   # division des risques (app/grands_risques.py), branchée par main
         self.zone_de = None      # filiale → zone réglementaire (umoa | cemac), fonction asynchrone branchée par main
         self.registre = None     # registre des connecteurs (lecture des états) ; par défaut celui des outils
         self.params = copy.deepcopy(PARAMETRES)
@@ -2182,7 +2361,7 @@ class Chaines:
         c = DEFINITIONS.get(chaine)
         if not c:
             raise ChaineError("chaîne inconnue")
-        if chaine in ("creances", "liquidite") and not confiance:
+        if chaine in ("creances", "liquidite", "grands_risques") and not confiance:
             # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
             # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
             donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
@@ -2251,6 +2430,7 @@ class Chaines:
         cfg = self.params["ouverture_auto"]
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
                    "controles": 0, "etats": 0, "courriels": 0, "creances": 0, "liquidite": 0,
+                   "grands_risques": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -2366,6 +2546,7 @@ class Chaines:
         reste = await self._ouvrir_controles(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_creances(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_liquidite(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_grands_risques(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_etats(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_courriels(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
@@ -2375,7 +2556,7 @@ class Chaines:
                            fidelisation=rapport["fidelisation"], regularisations=rapport["regularisations"],
                            commandes=rapport["commandes"], controles=rapport["controles"], etats=rapport["etats"],
                            courriels=rapport["courriels"], creances=rapport["creances"],
-                           liquidite=rapport["liquidite"],
+                           liquidite=rapport["liquidite"], grands_risques=rapport["grands_risques"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -2675,6 +2856,50 @@ class Chaines:
                 rapport["erreurs"].append(f"anomalie de liquidité non ouverte ({type(e).__name__}) : {self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_grands_risques(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Dossier pour chaque écart de division des risques de gravité suffisante ; une lecture tronquée (groupe
+        peut-être incomplet) n'ouvre rien. Clé stable : règle, groupe et mois de l'arrêté."""
+        if self.grands_risques is None or not self.grands_risques.actif or reste <= 0:
+            return reste
+        gravites = ["normale", "elevee", "critique"]
+        seuil = gravites.index(self.grands_risques.p["gravite_min"])
+        await renouveler()
+        try:
+            r = await self.grands_risques.executer(registre, None, zone_de=self.zone_de)
+        except Exception as e:
+            rapport["erreurs"].append(f"division des risques indisponible ({type(e).__name__})")
+            return reste
+        await renouveler()
+        rapport["erreurs"].extend(e for e in r.get("erreurs") or [] if not e.startswith("aucune source"))
+        deja = set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "grands_risques"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+        for a in r["anomalies"]:
+            if reste <= 0:
+                break
+            if gravites.index(a["gravite"]) < seuil or not dans(a.get("filiale")):
+                continue
+            if not a.get("lecture_complete", True):
+                rapport["ignores"] += 1
+                continue
+            donnees = donnees_grands_risques(a)
+            k = self._cle(None, "grands_risques", a.get("filiale"), donnees)
+            if k in deja:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("grands_risques", donnees, a.get("filiale"), {
+                    "type": "division_risques", "libelle": f"règle « {a['libelle']} »"}, k)
+                deja.add(k)
+                rapport["grands_risques"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"anomalie de division des risques non ouverte ({type(e).__name__}) : "
+                                          f"{self._sans_valeur(e)}")
+        return reste
+
     async def _ouvrir_etats(self, cfg, rapport, registre, dans, reste, renouveler):
         """Revue de chaque état du jeu dès qu'il est produit pour la dernière période close (le plus tôt possible avant
         l'échéance). Jamais deux revues pour un même état, une même période et une même filiale ; une revue abandonnée
@@ -2831,6 +3056,7 @@ class Chaines:
                   "controle_comptable": x.get("reference_anomalie") or x.get("titre_dossier"),
                   "creances": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('credit_id')}",
                   "liquidite": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
+                  "grands_risques": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -2844,7 +3070,7 @@ class Chaines:
 
     async def _deja_suivi(self, chaine, filiale, donnees):
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
-                          "revue_etat", "creances", "liquidite"):
+                          "revue_etat", "creances", "liquidite", "grands_risques"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -2924,6 +3150,7 @@ class Chaines:
             if self._mis_en_cause(d, user) and not self.demo:
                 raise ChaineError("séparation des tâches : vous êtes mis en cause par l'anomalie ("
                                   + ("gestionnaire du crédit" if d["chaine"] == "creances" else
+                                     "gestionnaire de la relation" if d["chaine"] == "grands_risques" else
                                      "saisie ou validation des écritures")
                                   + ") ; une autre personne doit traiter le dossier")
             for prec in e.get("autre_que") or []:
@@ -3136,7 +3363,7 @@ class Chaines:
     async def _terminer(self, d, issue, par, statut="termine"):
         c = DEFINITIONS[d["chaine"]]
         if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances",
-                           "liquidite") \
+                           "liquidite", "grands_risques") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

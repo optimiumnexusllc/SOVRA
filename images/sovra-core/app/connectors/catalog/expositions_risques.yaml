@@ -1,0 +1,62 @@
+# ═══ Profil NEXUS : expositions par contrepartie et fonds propres (division des risques) ═══
+# Source : l'outil de reporting prudentiel ou l'entrepôt de données qui produit l'état des grands risques
+# (UMOA : état EP29 ; CEMAC : état de division des risques).
+# HONNÊTETÉ : aucune table n'est supposée ici. La DSI renseigne les requêtes (ou les API) qui restituent :
+#   • expositions : une ligne par contrepartie à la date d'arrêté, avec le montant brut et le montant RETENU pour la
+#     division des risques (pondérations, conversion du hors-bilan, atténuations admises, CALCULÉS PAR LA BANQUE),
+#     le groupe de clients liés, la qualité de partie liée et le gestionnaire de la relation ; montants dans la
+#     devise des fonds propres (SOVRA ne convertit rien) ;
+#   • fonds_propres : fonds propres de base (T1, UMOA) et fonds propres nets (CEMAC) à chaque arrêté.
+# La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
+# Lecture seule : aucune ligne de crédit n'est modifiée par ce connecteur (chaîne « grands_risques », humaine).
+nom: Expositions et fonds propres (division des risques)
+editeur: Système de la banque
+ressource: core_banking
+description: >-
+  Expositions par contrepartie et groupe de clients liés, fonds propres réglementaires : limites individuelle et
+  globale de division des risques, parties liées, marge disponible par groupe.
+mode_conseille: sql
+roles: [responsable, analyste-risque, conformite, direction]
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:EXPOSITIONS_TOKEN}"}
+    operations:
+      expositions:
+        capacite: risques.expositions
+        parametres: [{nom: date_arrete}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {contrepartie_id: A_RENSEIGNER, contrepartie: A_RENSEIGNER, groupe_id: A_RENSEIGNER,
+                         groupe: A_RENSEIGNER, partie_liee: A_RENSEIGNER, exposition_brute: A_RENSEIGNER,
+                         exposition_retenue: A_RENSEIGNER, devise: A_RENSEIGNER, date_arrete: A_RENSEIGNER,
+                         gestionnaire: A_RENSEIGNER}
+      fonds_propres:
+        capacite: prudentiel.fonds_propres
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date_arrete: A_RENSEIGNER, fonds_propres_base: A_RENSEIGNER,
+                         fonds_propres_nets: A_RENSEIGNER, devise: A_RENSEIGNER}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:EXPOSITIONS_DB_USER}", mot_de_passe: "${env:EXPOSITIONS_DB_PASSWORD}"}
+    operations:
+      expositions:
+        capacite: risques.expositions
+        parametres: [{nom: date_arrete}]
+        max_lignes: 50000
+        requete: >-
+          SELECT A_RENSEIGNER AS contrepartie_id, A_RENSEIGNER AS contrepartie, A_RENSEIGNER AS groupe_id,
+          A_RENSEIGNER AS groupe, A_RENSEIGNER AS partie_liee, A_RENSEIGNER AS exposition_brute,
+          A_RENSEIGNER AS exposition_retenue, A_RENSEIGNER AS devise, A_RENSEIGNER AS date_arrete,
+          A_RENSEIGNER AS gestionnaire FROM A_RENSEIGNER WHERE A_RENSEIGNER = (SELECT MAX(A_RENSEIGNER)
+          FROM A_RENSEIGNER WHERE A_RENSEIGNER <= :date_arrete)
+      fonds_propres:
+        capacite: prudentiel.fonds_propres
+        parametres: [{nom: depuis}]
+        max_lignes: 500
+        requete: >-
+          SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS fonds_propres_base, A_RENSEIGNER AS fonds_propres_nets,
+          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER

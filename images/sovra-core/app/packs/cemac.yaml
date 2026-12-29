@@ -97,6 +97,7 @@ domaines:
       - "Les établissements d'importance systémique supportent des exigences supplémentaires (R-2018/03)."
     apport_sovra:
       - "Mission de concentration des risques paramétrable : la limite est saisie par la direction des risques à partir du texte en vigueur."
+      - "Grands risques (docs/grands-risques.md) : expositions retenues agrégées par groupe de clients liés, limite individuelle de 25 % et limite globale de 800 % des fonds propres nets (R-2010/02 modifié par R-2020/01), grands risques à partir de 10 %, engagements sur les parties liées ; mesures à quatre yeux."
       - "Liquidité réglementaire (docs/liquidite-reglementaire.md) : rapport de liquidité (R-93/06) et coefficient de transformation (R-93/07) suivis chaque jour ; réserves obligatoires suivies sur le compte courant à la BEAC selon le calendrier de constitution saisi par la banque."
     vigilance:
       - "Normes chiffrées non préremplies dans ce pack : elles ont évolué par paliers et doivent être confirmées par la direction des risques."
