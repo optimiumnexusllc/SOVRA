@@ -1,0 +1,40 @@
+# Tableau de bord prudentiel
+
+Une vue unique, pour la direction et le comité des risques, des quatre contrôles prudentiels de SOVRA, filiale par filiale :
+
+| Domaine | Contrôle | Indicateur clé affiché |
+|---|---|---|
+| Solvabilité | [docs/solvabilite.md](solvabilite.md) | ratio de fonds propres le plus proche de son minimum |
+| Liquidité réglementaire | [docs/liquidite-reglementaire.md](liquidite-reglementaire.md) | ratio de liquidité le plus proche de son minimum et état de la constitution des réserves |
+| Grands risques | [docs/grands-risques.md](grands-risques.md) | plus forte exposition rapportée aux fonds propres, limite, nombre de grands risques |
+| Créances en souffrance | [docs/creances-en-souffrance.md](creances-en-souffrance.md) | taux de créances en souffrance et insuffisance de dépréciation (devise du plus gros encours) |
+
+Le tableau **ne recalcule rien** : il reprend les résultats des contrôles, tels qu'ils s'affichent sur leurs pages.
+
+## États
+
+| État | Signification |
+|---|---|
+| Alerte | au moins un écart de gravité élevée (ou critique) |
+| Indisponible | le contrôle n'a pas pu tourner (en échec, plus de 2 minutes, ou désactivé par la configuration), n'a lu aucune donnée ou n'a calculé aucun indicateur — **jamais présenté comme conforme** |
+| Vigilance | des écarts de gravité normale seulement, ou une **lecture partielle** (lecture tronquée ou en échec pour une source de la filiale) — jamais présentée comme conforme |
+| Conforme | aucun écart et un indicateur calculé |
+
+L'état d'une filiale est le plus grave de ses domaines (alerte, puis indisponible, puis vigilance). Pour chaque domaine : écarts, dont élevés, dossiers ouverts et dossiers en retard de la chaîne correspondante, et un lien vers la page du contrôle.
+
+## Historique
+
+À chaque calcul, SOVRA conserve un instantané par filiale et par jour (état d'ensemble et état de chaque domaine) ; les instantanés de plus de 30 jours sont supprimés. La console montre les 30 derniers jours.
+
+## Note pour le comité des risques
+
+`GET /api/prudentiel/note` (bouton « Note pour le comité des risques ») renvoie un **projet de note** en Markdown : synthèse, tableau par filiale, écarts de gravité élevée, rappel que les mesures sont décidées à quatre yeux. Elle ne contient que les éléments calculés par les contrôles, aucun chiffre ajouté ; les textes venus des systèmes de la banque (noms de groupes, explications) y sont neutralisés pour ne pas altérer sa mise en forme. Elle se relit avant diffusion. Chaque téléchargement est inscrit au journal d'audit.
+
+## Accès et périmètre
+
+Rôles : direction, conformité, responsable, analyste risques. Dans un groupe, chaque personne voit toutes les filiales de son périmètre, y compris celles sans aucun résultat (« indisponible ») ; indicateurs, écarts, dossiers, historique et note sont filtrés de la même façon. Les pages de détail montrent la filiale active : le lien « Détail » n'est proposé que pour elle.
+
+## Limites connues
+
+- Le tableau est aussi à jour que les contrôles qu'il reprend (mêmes données, mise en cache de 10 minutes ; les quatre contrôles tournent en parallèle, chacun borné à 2 minutes).
+- Un domaine dont le connecteur n'est pas raccordé apparaît « indisponible » : c'est voulu.

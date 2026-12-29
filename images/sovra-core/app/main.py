@@ -2513,6 +2513,106 @@ async def solvabilite_etat(force: bool = False, user=Depends(auth.require(*SOLVA
             "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
 
 
+PRUDENTIEL_ROLES = ("direction", "conformite", "responsable", "analyste-risque")
+_PRUD_CACHE, _PRUD_VERROU = {}, asyncio.Lock()
+
+
+async def _prudentiel_resultats(force=False):
+    """Résultats des quatre contrôles prudentiels pour TOUTES les filiales de l'instance (filtrés ensuite selon le
+    périmètre de chaque personne) ; un contrôle en échec, trop lent ou désactivé est rendu comme tel, jamais comme
+    conforme. Les quatre contrôles tournent en parallèle, chacun borné dans le temps."""
+    import time as _t
+    async with _PRUD_VERROU:
+        r = _PRUD_CACHE.get("*")
+        if r and not (force and _t.time() - r["_t"] > 60) and _t.time() - r["_t"] <= _CONTROLE_CACHE_S:
+            return r
+        appels = {"solvabilite": lambda: S["solvabilite"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "liquidite": lambda: S["liquidite"].executer(tools.REGISTRY, None, zone_de=_zone_de,
+                                                               cal=None, cal_de=_cal_de),
+                  "grands_risques": lambda: S["grands_risques"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "creances": lambda: S["creances"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+        actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
+        sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
+                                       return_exceptions=True)
+        res = {d: "desactive" for d in appels if d not in actifs}
+        for d, x in zip(actifs, sorties):
+            if isinstance(x, BaseException):
+                logging.getLogger("sovra").warning("tableau prudentiel : %s indisponible : %r", d, x)
+                x = x if isinstance(x, Exception) else RuntimeError(type(x).__name__)
+            res[d] = x
+        dossiers = []
+        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances"):
+            dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
+                         if d.get("did") and not d.get("illisible")]
+        r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
+        _PRUD_CACHE["*"] = r
+        nouveau = True
+    if nouveau:
+        await _prudentiel_instantanes(r)
+    return r
+
+
+_PRUD_DELAI_S = 120
+
+
+def _normaliser_filiale(f):
+    return (f or groupe.siege()) if groupe.actif() else f
+
+
+def _attendues():
+    return groupe.locales() if groupe.actif() else []
+
+
+async def _prudentiel_instantanes(r):
+    """Un instantané par filiale et par jour ; ceux de plus de 30 jours sont supprimés (hors du verrou)."""
+    from . import prudentiel
+    auj = prudentiel.aujourdhui()
+    try:
+        tout = prudentiel.synthese(r["resultats"], r["dossiers"], auj, lambda f: True, _normaliser_filiale,
+                                   _attendues())
+        for oid, obj in prudentiel.instantanes(tout):
+            await S["store"].put_object(prudentiel.KIND_INSTANTANE, oid, obj)
+        anciens = await S["store"].list_objects_filtre(prudentiel.KIND_INSTANTANE,
+                                                       au_plus=("date", str(auj - timedelta(days=prudentiel.HISTORIQUE_JOURS))))
+        for oid in prudentiel.obsoletes(anciens, auj):
+            await S["store"].delete_object(prudentiel.KIND_INSTANTANE, oid)
+    except Exception as e:
+        logging.getLogger("sovra").warning("tableau prudentiel : instantané non conservé : %s", e)
+
+
+def _voir(user):
+    return lambda f: groupe.peut_voir(user, f)
+
+
+@app.get("/api/prudentiel")
+async def prudentiel_etat(force: bool = False, user=Depends(auth.require(*PRUDENTIEL_ROLES))):
+    """Tableau de bord prudentiel : état de chaque domaine par filiale visible, indicateurs clés, écarts, dossiers,
+    historique des 30 derniers jours."""
+    from . import prudentiel
+    r = await _prudentiel_resultats(force)
+    auj = prudentiel.aujourdhui()
+    s = prudentiel.synthese(r["resultats"], r["dossiers"], auj, _voir(user), _normaliser_filiale, _attendues())
+    hist = prudentiel.historique(await S["store"].list_objects_filtre(prudentiel.KIND_INSTANTANE), auj, _voir(user),
+                                 _normaliser_filiale)
+    await audit.record("prudentiel.consultation", user.get("name"), None, filiales=s["totaux"]["filiales"],
+                       alertes=s["totaux"]["domaines_en_alerte"])
+    return {**s, "historique": hist, "le": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+@app.get("/api/prudentiel/note")
+async def prudentiel_note(user=Depends(auth.require(*PRUDENTIEL_ROLES))):
+    """Note de situation prudentielle (Markdown) pour le comité des risques : projet à relire, sans chiffre ajouté."""
+    from . import prudentiel
+    r = await _prudentiel_resultats()
+    s = prudentiel.synthese(r["resultats"], r["dossiers"], prudentiel.aujourdhui(), _voir(user), _normaliser_filiale,
+                            _attendues())
+    banque = (settings.platform().get("brand") or {}).get("name") or "la banque"
+    texte = prudentiel.note(s, banque)
+    await audit.record("prudentiel.note", user.get("name"), None, filiales=s["totaux"]["filiales"])
+    return Response(texte, media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="situation-prudentielle-{s["date"]}.md"'})
+
+
 COURRIELS_ROLES = ("conseiller", "responsable", "conformite", "direction")
 _COURRIELS_AUDIT = {}
 

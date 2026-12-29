@@ -31,6 +31,7 @@ import Creances from './pages/Creances'
 import Liquidite from './pages/Liquidite'
 import GrandsRisques from './pages/GrandsRisques'
 import Solvabilite from './pages/Solvabilite'
+import Prudentiel from './pages/Prudentiel'
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
 export type Me = { sub: string; name: string; email?: string; roles: string[]; espaces: string[]; demo?: boolean
@@ -43,6 +44,7 @@ const NAV = [
   { id: 'accueil', label: "Vue d'ensemble", icon: LayoutDashboard, section: 'Pilotage' },
   { id: 'assistant', label: 'Assistants IA', icon: Bot, section: 'Pilotage' },
   { id: 'agents', label: 'Agents & missions', icon: Rocket, section: 'Pilotage' },
+  { id: 'prudentiel', label: 'Tableau prudentiel', icon: Gauge, section: 'Pilotage' },
   { id: 'operations', label: 'Opérations', icon: Factory, section: 'Métier' },
   { id: 'tresorerie', label: 'Trésorerie', icon: Landmark, section: 'Métier' },
   { id: 'controle', label: 'Contrôle comptable', icon: ScanSearch, section: 'Métier' },
@@ -101,7 +103,9 @@ export default function App({ config }: { config: Config }) {
     && (n.id !== 'controle' || !!me?.demo || !!me?.roles.includes('conformite'))
     // états réglementaires : production (responsable), conformité et direction
     && (n.id !== 'etats' || !!me?.demo || !!me?.roles.some(r => ['responsable', 'conformite', 'direction'].includes(r)))
-    && (n.id !== 'courriels' || !!me?.demo || !!me?.roles.some(r => ['conseiller', 'responsable', 'conformite', 'direction'].includes(r))))
+    && (n.id !== 'courriels' || !!me?.demo || !!me?.roles.some(r => ['conseiller', 'responsable', 'conformite', 'direction'].includes(r)))
+    // tableau prudentiel : direction, conformité, responsables, analystes risques
+    && (n.id !== 'prudentiel' || !!me?.demo || !!me?.roles.some(r => ['direction', 'conformite', 'responsable', 'analyste-risque'].includes(r))))
   const commands: Cmd[] = useMemo(() => [
     ...nav.map(n => ({ id: n.id, label: n.label, hint: 'Aller à', icon: n.icon, run: () => go(n.id) })),
     ...((assts?.assistants || []) as any[]).map(a => ({
@@ -125,6 +129,7 @@ export default function App({ config }: { config: Config }) {
       case 'liquidite': return <Liquidite />
       case 'grands-risques': return <GrandsRisques />
       case 'solvabilite': return <Solvabilite />
+      case 'prudentiel': return <Prudentiel />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

@@ -612,6 +612,11 @@ class Liquidite:
         """« cal_de » : fonction asynchrone filiale → calendrier des jours ouvrés de SON pays (sinon « cal »)."""
         auj = auj or datetime.now(timezone.utc).date()
         par_f, erreurs = {}, []
+        erreurs_f = []      # les mêmes erreurs, rattachées à leur filiale (tableau prudentiel)
+
+        def _err(f, message):
+            erreurs.append(message)
+            erreurs_f.append({"filiale": f, "message": message})
         # historique : au moins le début de la période close précédente de chaque zone (calendrier BEAC : périodes
         # jusqu'à 62 jours), plus une marge pour le solde qui précède la période
         jours = HISTORIQUE_JOURS
@@ -643,16 +648,16 @@ class Liquidite:
                     if not isinstance(ls, list):
                         raise TypeError("réponse qui n'est pas une liste de lignes")
                 except Exception as e:
-                    erreurs.append(f"lecture « {nom} » impossible ({type(e).__name__})")
+                    _err(f_c, f"lecture « {nom} » impossible ({type(e).__name__})")
                     log.warning("liquidité : lecture de %s.%s impossible : %s", cid, op, e)
                     continue
                 plafond = min(int(spec.get("max_lignes") or self.p["max_lignes"]), self.p["max_lignes"])
                 if len(ls) >= plafond:
-                    erreurs.append(f"lecture « {nom} » tronquée au plafond de {plafond} lignes")
+                    _err(f_c, f"lecture « {nom} » tronquée au plafond de {plafond} lignes")
                 b = par_f.setdefault(f_c, {"soldes": [], "assiettes": [], "ratios": [], "sources": set()})
                 lignes = [x for x in ls if isinstance(x, dict)]
                 if len(lignes) < len(ls):
-                    erreurs.append(f"lecture « {nom} » : {len(ls) - len(lignes)} ligne(s) mal formée(s) écartée(s)")
+                    _err(f_c, f"lecture « {nom} » : {len(ls) - len(lignes)} ligne(s) mal formée(s) écartée(s)")
                 b[nom].extend(lignes)
                 b["sources"].add(nom)
         resultats = []
@@ -672,7 +677,7 @@ class Liquidite:
                            "tresorerie.assiette_reserves, prudentiel.liquidite)")
         zones = sorted({r["zone"] for r in resultats}) or ["umoa"]
         return {"le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "date": str(auj), "zones": zones,
-                "erreurs": erreurs, "filiales": resultats,
+                "erreurs_filiales": erreurs_f, "erreurs": erreurs, "filiales": resultats,
                 "anomalies": [a for r in resultats for a in r["anomalies"]],
                 "parametres": [self.parametres_publics(z) for z in zones]}
 

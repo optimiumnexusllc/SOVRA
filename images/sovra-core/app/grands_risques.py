@@ -404,6 +404,11 @@ class GrandsRisques:
     async def executer(self, registre, filiale=None, auj=None, zone_de=None):
         auj = auj or datetime.now(timezone.utc).date()
         par_f, erreurs = {}, []
+        erreurs_f = []      # les mêmes erreurs, rattachées à leur filiale (tableau prudentiel)
+
+        def _err(f, message):
+            erreurs.append(message)
+            erreurs_f.append({"filiale": f, "message": message})
         depuis = str(auj - timedelta(days=self.p["perime_jours"] + 60))
         caps = {"risques.expositions": ("expositions", {"date_arrete": str(auj)}),
                 "prudentiel.fonds_propres": ("fonds", {"depuis": depuis})}
@@ -427,18 +432,18 @@ class GrandsRisques:
                     if not isinstance(ls, list):
                         raise TypeError("réponse qui n'est pas une liste de lignes")
                 except Exception as e:
-                    erreurs.append(f"lecture « {nom} » impossible ({type(e).__name__})")
+                    _err(f_c, f"lecture « {nom} » impossible ({type(e).__name__})")
                     log.warning("grands risques : lecture de %s.%s impossible : %s", cid, op, e)
                     continue
                 plafond = min(int(spec.get("max_lignes") or self.p["max_lignes"]), self.p["max_lignes"])
                 b = par_f.setdefault(f_c, {"expositions": [], "fonds": [], "sources": set(), "tronque": False})
                 if nom == "expositions" and len(ls) >= plafond:
                     b["tronque"] = True
-                    erreurs.append(f"expositions tronquées au plafond de {plafond} lignes : les montants sont des "
+                    _err(f_c, f"expositions tronquées au plafond de {plafond} lignes : les montants sont des "
                                    "minorants ; seuls les dépassements (certains) ouvrent un dossier")
                 lignes = [x for x in ls if isinstance(x, dict)]
                 if len(lignes) < len(ls):
-                    erreurs.append(f"lecture « {nom} » : {len(ls) - len(lignes)} ligne(s) mal formée(s) écartée(s)")
+                    _err(f_c, f"lecture « {nom} » : {len(ls) - len(lignes)} ligne(s) mal formée(s) écartée(s)")
                 b[nom].extend(lignes)
                 b["sources"].add(nom)
         resultats = []
@@ -466,7 +471,7 @@ class GrandsRisques:
             erreurs.append("aucune source de division des risques (capacités risques.expositions, "
                            "prudentiel.fonds_propres)")
         return {"le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "date": str(auj),
-                "zones": sorted({r["zone"] for r in resultats}) or ["umoa"], "erreurs": erreurs, "filiales": resultats,
+                "zones": sorted({r["zone"] for r in resultats}) or ["umoa"], "erreurs_filiales": erreurs_f, "erreurs": erreurs, "filiales": resultats,
                 "anomalies": [a for r in resultats for a in r["anomalies"]]}
 
 

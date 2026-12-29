@@ -2,6 +2,33 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.51.0 — Tableau de bord prudentiel
+
+Nouveau chantier. Documentation : [docs/tableau-prudentiel.md](docs/tableau-prudentiel.md).
+
+### Ce qui est livré
+- **Vue unique de la direction**, filiale par filiale : solvabilité, liquidité réglementaire, grands risques et créances en souffrance. Pour chaque domaine : état (conforme, vigilance, alerte, indisponible), indicateur clé tel que le contrôle l'a calculé, écarts, dossiers ouverts et en retard, lien vers la page du contrôle. **Rien n'est recalculé.**
+- **Jamais « conforme » sans données** : un contrôle en échec, trop lent, désactivé ou sans lecture est « indisponible » ; une lecture partielle est au moins en « vigilance ».
+- **Historique** des états sur 30 jours (un instantané par filiale et par jour, conservation bornée).
+- **Note pour le comité des risques** (`GET /api/prudentiel/note`) : projet en Markdown, uniquement les éléments des contrôles, à relire ; téléchargement journalisé.
+- **Console** : page « Tableau prudentiel » dans « Pilotage », réservée à la direction, la conformité, les responsables et les analystes risques.
+- Les erreurs de lecture des quatre contrôles sont désormais rattachées à leur filiale.
+
+### Corrigé après relecture indépendante
+- **« Conforme » sur une lecture tronquée ou en échec** : les erreurs de lecture n'étaient prises en compte que si aucune filiale n'avait de données. Elles sont rattachées à leur filiale, et une lecture partielle met le domaine au moins en vigilance.
+- **Liquidité sans rien de mesurable** : affichée en vigilance au lieu d'indisponible.
+- **Siège en double** : dossiers sans filiale et résultats du siège sur deux lignes. Les filiales sont normalisées.
+- **Note pour le comité** : un nom de groupe ou une explication venus des systèmes de la banque pouvaient altérer la mise en forme. Ils sont neutralisés.
+- **Divers** : filiale du périmètre sans aucun résultat montrée « indisponible » au lieu de disparaître ; instantanés de plus de 30 jours supprimés ; quatre contrôles en parallèle, chacun borné à 2 minutes, instantanés écrits hors du verrou ; contrôle désactivé montré comme tel ; seuils affichés exactement (102,5 %, pas 102 %) ; la limite des grands risques n'est plus nommée « minimum » ; lien « Détail » proposé seulement pour la filiale active ; entrée du menu réservée aux rôles habilités.
+
+### Vérifié
+- 11 tests dédiés ; suite SOVRA Core complète.
+- Console compilée ; accessibilité WCAG 2.2 AA de la nouvelle page en thèmes sombre et clair.
+
+### Limites
+- Le tableau est aussi à jour que les contrôles qu'il reprend (cache de 10 minutes).
+- Les pages de détail montrent la filiale active : changer de filiale active pour voir le détail d'une autre.
+
 ## 3.50.0 — Solvabilité : ratios de fonds propres et de levier (UMOA, CEMAC)
 
 Nouveau chantier. Documentation : [docs/solvabilite.md](docs/solvabilite.md). Contenu réglementaire paraphrasé, pas un avis juridique : la banque vérifie chaque minimum à la recette et ajoute les coussins qui la concernent.

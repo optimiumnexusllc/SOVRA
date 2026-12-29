@@ -554,6 +554,11 @@ class Creances:
         from datetime import datetime, timezone
         auj = auj or datetime.now(timezone.utc).date()
         resultats, erreurs, sources = [], [], 0
+        erreurs_f = []      # les mêmes erreurs, rattachées à leur filiale (tableau prudentiel)
+
+        def _err(f, message):
+            erreurs.append(message)
+            erreurs_f.append({"filiale": f, "message": message})
         for cid, c in sorted((getattr(registre, "connectors", None) or {}).items()):
             if not c.cfg.get("actif"):
                 continue
@@ -571,14 +576,14 @@ class Creances:
                     ls, _ = await registre.call_meta(cid, op, {"date_arrete": str(auj), "limite": int(self.p["max_credits"])},
                                                      user)
                 except Exception as e:
-                    erreurs.append(f"lecture du portefeuille de crédits ({type(e).__name__})")
+                    _err(f_c, f"lecture du portefeuille de crédits ({type(e).__name__})")
                     log.warning("créances : lecture de %s impossible : %s", cid, e)
                     continue
                 sources += 1
                 plafond = min(int(spec.get("max_lignes") or self.p["max_credits"]), int(self.p["max_credits"]))
                 tronque = len(ls) >= plafond
                 if tronque:
-                    erreurs.append("portefeuille tronqué au plafond de lignes : la contagion ne peut pas être jugée, "
+                    _err(f_c, "portefeuille tronqué au plafond de lignes : la contagion ne peut pas être jugée, "
                                    "ses écarts ne sont pas ouverts en dossier")
                 zone = (await zone_de(f_c)) if zone_de else "umoa"
                 zone = zone if zone in self.regs else "umoa"
@@ -595,7 +600,7 @@ class Creances:
             erreurs.append("aucune source du portefeuille de crédits (capacité credit.portefeuille)")
         zones = sorted({r["zone"] for r in resultats}) or ["umoa"]
         return {"le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "date_arrete": str(auj), "zones": zones, "textes": [self.regs[z]["texte"] for z in zones], "sources": sources,
-                "erreurs": erreurs, "credits": sum(r["credits"] for r in resultats),
+                "erreurs_filiales": erreurs_f, "erreurs": erreurs, "credits": sum(r["credits"] for r in resultats),
                 "illisibles": sum(r["illisibles"] for r in resultats),
                 "anomalies": [a for r in resultats for a in r["anomalies"]],
                 "par_devise": [s for r in resultats for s in r["par_devise"]],

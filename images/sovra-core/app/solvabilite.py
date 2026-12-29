@@ -411,6 +411,11 @@ class Solvabilite:
     async def executer(self, registre, filiale=None, auj=None, zone_de=None):
         auj = auj or datetime.now(timezone.utc).date()
         par_f, erreurs, tronques = {}, [], set()
+        erreurs_f = []      # les mêmes erreurs, rattachées à leur filiale (tableau prudentiel)
+
+        def _err(f, message):
+            erreurs.append(message)
+            erreurs_f.append({"filiale": f, "message": message})
         depuis = str(auj - timedelta(days=400))      # un peu plus d'un an d'arrêtés pour la tendance
         for cid, c in sorted((getattr(registre, "connectors", None) or {}).items()):
             if not c.cfg.get("actif"):
@@ -430,15 +435,15 @@ class Solvabilite:
                     if not isinstance(ls, list):
                         raise TypeError("réponse qui n'est pas une liste de lignes")
                 except Exception as e:
-                    erreurs.append(f"lecture de la solvabilité impossible ({type(e).__name__})")
+                    _err(f_c, f"lecture de la solvabilité impossible ({type(e).__name__})")
                     log.warning("solvabilité : lecture de %s.%s impossible : %s", cid, op, e)
                     continue
                 lignes = [x for x in ls if isinstance(x, dict)]
                 if len(lignes) < len(ls):
-                    erreurs.append(f"solvabilité : {len(ls) - len(lignes)} ligne(s) mal formée(s) écartée(s)")
+                    _err(f_c, f"solvabilité : {len(ls) - len(lignes)} ligne(s) mal formée(s) écartée(s)")
                 if spec.get("max_lignes") and len(ls) >= int(spec["max_lignes"]):
                     tronques.add(f_c)
-                    erreurs.append(f"solvabilité : lecture arrêtée au plafond de {spec['max_lignes']} lignes")
+                    _err(f_c, f"solvabilité : lecture arrêtée au plafond de {spec['max_lignes']} lignes")
                 par_f.setdefault(f_c, []).extend(lignes)
         resultats = []
         for f_c, lignes in par_f.items():
@@ -462,7 +467,7 @@ class Solvabilite:
         if not resultats:
             erreurs.append("aucune source de solvabilité (capacité prudentiel.solvabilite)")
         return {"le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "date": str(auj),
-                "zones": sorted({r["zone"] for r in resultats}) or ["umoa"], "erreurs": erreurs, "filiales": resultats,
+                "zones": sorted({r["zone"] for r in resultats}) or ["umoa"], "erreurs_filiales": erreurs_f, "erreurs": erreurs, "filiales": resultats,
                 "anomalies": [a for r in resultats for a in r["anomalies"]]}
 
 
