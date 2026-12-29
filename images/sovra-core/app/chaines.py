@@ -2263,9 +2263,149 @@ SOLVABILITE = {
     ],
 }
 
+# ══ Chaîne 14 : tests de résistance (scénario de choc non tenu) ═══════════════════════════════════════════════
+MESURES_RESISTANCE = ["renforcement_fonds_propres", "reduction_concentration", "renforcement_liquidite",
+                      "revision_limites_internes", "mise_a_jour_plan_redressement", "recalibrage_scenario",
+                      "aucune_mesure"]
+MESURES_RES_ENGAGEANTES = ("renforcement_fonds_propres", "reduction_concentration", "renforcement_liquidite",
+                           "revision_limites_internes", "mise_a_jour_plan_redressement")
+LIBELLES_MESURES_RES = {"renforcement_fonds_propres": "Renforcement des fonds propres (plan de capital)",
+                        "reduction_concentration": "Réduction de la concentration des risques",
+                        "renforcement_liquidite": "Renforcement du coussin de liquidité",
+                        "revision_limites_internes": "Révision des limites internes et de l'appétit pour le risque",
+                        "mise_a_jour_plan_redressement": "Mise à jour du plan préventif de redressement",
+                        "recalibrage_scenario": "Scénario jugé non plausible : recalibrage",
+                        "aucune_mesure": "Aucune mesure face à un scénario non tenu"}
+
+
+async def _res_note(ch, d):
+    x = d["donnees"]
+    gabarit = "\n".join([
+        f"## Note de test de résistance — {x['titre_dossier']}",
+        f"Scénario : {x.get('scenario') or 'non précisé'}"
+        + (f" ; perte simulée : {montant(x['perte_totale'], x.get('devise') or '')}" if float(x.get("perte_totale") or 0) > 0
+           else "") + ".",
+        "",
+        "### Résultat du scénario",
+        x["constat"],
+        "",
+        "### Analyse de la direction des risques",
+        x["analyse"],
+        f"Vulnérabilité retenue : {x['vulnerabilite']} ; mesure proposée : {x['mesure_proposee']}.",
+        "",
+        "### À décider",
+        "- Avis du comité des risques sur la mesure ; la mesure retenue est décidée à quatre yeux puis mise en œuvre "
+        "par la banque (et, le cas échéant, par ses organes sociaux), sa référence attestée dans le dossier.",
+        "- Rappel : scénario hypothétique, paramètres fixés par la banque ; ce n'est pas l'exercice du superviseur.",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "scenario", "constat", "analyse", "vulnerabilite",
+                                               "mesure_proposee", "perte_totale", "devise")},
+                       ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note de test de résistance pour le comité des "
+                                        "risques, sans conclure à sa place ; n'invente aucun chiffre.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _res_apres_revue(ch, d):
+    x = d["donnees"]
+    if x["avis"] in ("aucune_mesure", "recalibrage_scenario") and len((x.get("motif") or "").strip()) < 40:
+        raise ChaineError("aucune mesure (ou recalibrage du scénario) face à un scénario non tenu : motif écrit "
+                          "obligatoire (40 caractères au moins), engageant la revue, puis décision à quatre yeux")
+
+
+def _res_demande(ch, d):
+    x = d["donnees"]
+    return {"kind": "decision_resistance",
+            "risk": "eleve" if x["avis"] in ("aucune_mesure", "recalibrage_scenario", "renforcement_fonds_propres")
+            else "modere",
+            "title": f"{LIBELLES_MESURES_RES[x['avis']]} — {x.get('scenario') or 'scénario'} — {d['reference']}",
+            "summary": f"Scénario {x.get('scenario')} non tenu ; vulnérabilité retenue : {x['vulnerabilite']} ; "
+                       f"mesure proposée : {x['mesure_proposee']} ; avis de la revue : {x['avis']}. Une fois "
+                       "approuvée, la mesure est mise en œuvre par la banque (organes sociaux compris) puis attestée "
+                       "dans le dossier." + DETAIL}
+
+
+def _res_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if dec.get("decision") != "approuvee":
+        raise ChaineError("scénario non tenu : clôture seulement après une décision approuvée à quatre yeux")
+    if x["issue"] == "mesure_executee":
+        if x.get("avis") not in MESURES_RES_ENGAGEANTES:
+            raise ChaineError("issue « mesure mise en œuvre » : l'avis de la revue doit retenir une mesure")
+        if len(x.get("reference_operation") or "") < 3:
+            raise ChaineError("référence de l'opération ou de la délibération obligatoire")
+    if x["issue"] == "scenario_recalibre" and x.get("avis") != "recalibrage_scenario":
+        raise ChaineError("issue « scénario recalibré » : l'avis de la revue doit être « recalibrage »")
+    if x["issue"] == "sans_suite" and x.get("avis") != "aucune_mesure":
+        raise ChaineError("issue « sans suite » : l'avis de la revue doit être « aucune mesure »")
+
+
+RESISTANCE = {
+    "id": "resistance", "nom": "Tests de résistance", "titre": "Scénario de choc non tenu", "prefixe": "RES",
+    "description": "Scénario de choc sous lequel un minimum prudentiel n'est plus tenu : analyse de la direction des "
+                   "risques, note rédigée, revue, mesure décidée à quatre yeux et mise en œuvre par la banque.",
+    "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 30,
+    "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure mise en œuvre",
+               "scenario_recalibre": "Scénario recalibré"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "scenario", "libelle": "Scénario", "obligatoire": True, "min_car": 3, "max_car": 120},
+             {"id": "constat", "libelle": "Résultat du scénario", "obligatoire": True, "min_car": 10, "max_car": 3000},
+             {"id": "perte_totale", "libelle": "Perte simulée", "type": "nombre", "min": 0},
+             {"id": "fonds_propres_manquants", "libelle": "Fonds propres manquants après choc", "type": "nombre",
+              "min": 0},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence du résultat", "max_car": 200}]},
+        {"id": "analyse", "titre": "Analyse de la direction des risques", "type": "saisie",
+         "roles": ["responsable", "analyste-risque"], "sla_jours": 10, "autre_que": ["signalement"], "champs": [
+             {"id": "analyse", "libelle": "Analyse (plausibilité du scénario, vulnérabilités, leviers)",
+              "obligatoire": True, "min_car": 40, "max_car": 4000},
+             {"id": "vulnerabilite", "libelle": "Vulnérabilité principale", "type": "choix", "obligatoire": True,
+              "choix": ["fonds_propres", "concentration", "qualite_portefeuille", "liquidite", "multiple", "autre"]},
+             {"id": "mesure_proposee", "libelle": "Mesure proposée", "type": "choix", "obligatoire": True,
+              "choix": MESURES_RESISTANCE}]},
+        {"id": "note", "titre": "Note de test de résistance (brouillon IA)", "type": "ia", "fn": _res_note},
+        {"id": "revue", "titre": "Revue du comité des risques", "type": "saisie", "roles": ["conformite", "analyste-risque"],
+         "sla_jours": 10, "relit": "note", "autre_que": ["analyse"], "apres": _res_apres_revue, "champs": [
+             {"id": "note_validee", "libelle": "Note relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Mesure retenue", "type": "choix", "obligatoire": True,
+              "choix": MESURES_RESISTANCE},
+             {"id": "motif", "libelle": "Motif (obligatoire si aucune mesure ou recalibrage du scénario)",
+              "max_car": 2000}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 5,
+         "demande": _res_demande, "si_refus": {"retour": "analyse"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 10,
+         "termine": "sans_suite", "apres": _res_apres_cloture, "autre_que": ["analyse", "revue"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["sans_suite", "mesure_executee", "scenario_recalibre"]},
+             {"id": "reference_operation", "libelle": "Référence de l'opération ou de la délibération",
+              "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10,
+              "max_car": 2000}]},
+    ],
+}
+
 DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT,
                                     CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER, CREANCES,
-                                    LIQUIDITE, GRANDS_RISQUES, SOLVABILITE)}
+                                    LIQUIDITE, GRANDS_RISQUES, SOLVABILITE, RESISTANCE)}
+
+
+def donnees_resistance(fi, sc):
+    """Données d'un dossier « resistance » préparées par le SERVEUR à partir d'un scénario calculé non tenu."""
+    dev = str(fi.get("devise") or "").upper() or None
+    from .resistance import _pct
+    ratios = " ; ".join(f"{r['libelle']} {_pct(r['avant'])} → {_pct(r['apres'])}" for r in sc.get("ratios") or [])
+    constat = (f"Scénario « {sc['libelle']} » appliqué à l'arrêté du {sc.get('date_arrete') or 'inconnu'} : "
+               + ("; ".join(sc.get("franchis") or []) or "aucun minimum franchi") + "."
+               + (f" Ratios : {ratios}." if ratios else "")
+               + (f" Données manquantes : {'; '.join(sc['donnees_manquantes'])}." if sc.get("donnees_manquantes") else ""))
+    return {"titre_dossier": f"Scénario non tenu — {sc['libelle']}"[:160], "scenario": sc["libelle"][:120],
+            "constat": constat[:3000], "perte_totale": round(float(sc.get("perte_totale") or 0), 2),
+            "fonds_propres_manquants": round(float(sc.get("fonds_propres_manquants") or 0), 2),
+            "devise": dev if dev in DEVISES else None, "reference_anomalie": sc["cle"][:200]}
 
 
 def donnees_solvabilite(a):
@@ -2539,7 +2679,7 @@ class Chaines:
         c = DEFINITIONS.get(chaine)
         if not c:
             raise ChaineError("chaîne inconnue")
-        if chaine in ("creances", "liquidite", "grands_risques", "solvabilite") and not confiance:
+        if chaine in ("creances", "liquidite", "grands_risques", "solvabilite", "resistance") and not confiance:
             # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
             # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
             donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
@@ -3289,6 +3429,7 @@ class Chaines:
                   "liquidite": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "grands_risques": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "solvabilite": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
+                  "resistance": x.get("reference_anomalie") or f"manuel:{x.get('scenario')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -3303,7 +3444,7 @@ class Chaines:
     async def _deja_suivi(self, chaine, filiale, donnees):
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
                           "revue_etat", "creances", "liquidite", "grands_risques",
-                          "solvabilite"):
+                          "solvabilite", "resistance"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -3596,7 +3737,7 @@ class Chaines:
     async def _terminer(self, d, issue, par, statut="termine"):
         c = DEFINITIONS[d["chaine"]]
         if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances",
-                           "liquidite", "grands_risques", "solvabilite") \
+                           "liquidite", "grands_risques", "solvabilite", "resistance") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

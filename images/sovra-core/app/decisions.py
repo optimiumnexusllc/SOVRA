@@ -89,6 +89,9 @@ DEFAUT = {
         # solvabilité (capital, mise en réserve, réduction des actifs pondérés, dette subordonnée, ou aucune mesure
         # face à un minimum franchi ou menacé) : une personne hors du dossier, puis la direction
         "decision_solvabilite": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # test de résistance non tenu (plan de capital, concentration, liquidité, limites internes, plan de
+        # redressement, ou aucune mesure / recalibrage du scénario) : une personne hors du dossier, puis la direction
+        "decision_resistance": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -112,6 +115,7 @@ LIBELLES_TYPES = {
     "decision_liquidite": "Mesure de liquidité réglementaire",
     "decision_grand_risque": "Mesure de division des risques",
     "decision_solvabilite": "Mesure de solvabilité",
+    "decision_resistance": "Mesure issue d'un test de résistance",
     "autre": "Action", "*": "Autres demandes"}
 
 

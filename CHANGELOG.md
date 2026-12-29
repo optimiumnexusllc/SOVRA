@@ -2,6 +2,44 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.52.0 — Tests de résistance
+
+Nouveau chantier. Documentation : [docs/tests-de-resistance.md](docs/tests-de-resistance.md). Contenu réglementaire paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Scénarios de choc appliqués ensemble** aux derniers résultats de solvabilité, de grands risques, de liquidité et de créances en souffrance, filiale par filiale. Aucune donnée nouvelle n'est lue et rien n'est modifié.
+- **Six chocs paramétrés** : défaut des groupes les plus exposés, dégradation de l'encours sain, passage en perte de l'insuffisance de dépréciation, perte directe, hausse des actifs pondérés, baisse des actifs liquides et du solde à la banque centrale.
+- **Résultats** : pertes par choc, ratios après choc comparés aux minima du contrôle, fonds propres manquants, perte absorbable avant le premier minimum, grands risques après choc (limite individuelle ; limites globale et des parties liées quand le régime en fixe), ratio de liquidité à court terme et réserves de la période en cours.
+- **Verdict** : « ne résiste pas », « résiste » seulement si tout a été recalculé, sinon « données incomplètes ». Un minimum déjà franchi avant le choc est signalé comme tel.
+- **Scénarios** : trois scénarios **illustratifs**, présentés comme tels, tant que la banque ne configure pas les siens (section `resistance` de `banque.yaml`, 12 au plus, bornes validées au démarrage, `actif: false` pour désactiver).
+- **Scénario libre** dans la console (`POST /api/resistance/simuler`), sans rien enregistrer ; **rapport pour le comité des risques** en Markdown (`GET /api/resistance/note`), journalisé.
+- **Dossier « Tests de résistance » (RES)** pour un scénario non tenu : analyse de la direction des risques, note rédigée par l'IA, revue du comité des risques, mesure toujours décidée à quatre yeux (une personne hors du dossier, puis la direction), clôture avec la référence de l'opération ou de la délibération.
+- **Console** : page « Tests de résistance » dans « Pilotage », réservée à la direction, à la conformité, aux responsables et aux analystes risques.
+
+### Corrigé après relecture indépendante
+- **« Résiste » sans vérification complète** dans plusieurs cas, désormais « données incomplètes » :
+  - contrôle des grands risques indisponible ou sans fonds propres de référence ;
+  - ratio de solvabilité doté d'un minimum mais non calculable ;
+  - lecture partielle de la liquidité (ratio à court terme ou réserves de la période non jugeables) ;
+  - données périmées selon le contrôle.
+- **Portefeuille de crédits** : seule la plus grosse source était prise. Toutes les sources dans la devise des fonds propres comptent désormais.
+- **Limites CEMAC** : la limite globale et celle des parties liées sont maintenant rejugées après choc.
+- **Devises** : sans devise de solvabilité, celle des grands risques sert de référence ; un portefeuille d'une autre devise n'est jamais imputé.
+- **Divers** :
+  - `resistance.actif` est respecté ;
+  - les pourcentages du dossier sont tronqués, comme dans la console ;
+  - un ratio sans minimum (levier CEMAC) n'est plus affiché en vert.
+
+### Vérifié
+- 23 tests dédiés ; suite SOVRA Core complète.
+- Console compilée ; accessibilité WCAG 2.2 AA de la nouvelle page en thèmes sombre et clair.
+
+### Limites
+- Chocs statiques à une date : ni projection pluriannuelle, ni effet de second tour.
+- Pertes cumulées par prudence : un crédit d'un groupe en défaut peut aussi entrer dans la dégradation de l'encours sain.
+- Liquidité approchée : seul le numérateur du ratio à court terme est choqué.
+- Test interne : ce n'est pas l'exercice de la banque centrale ni de la commission bancaire.
+
 ## 3.51.0 — Tableau de bord prudentiel
 
 Nouveau chantier. Documentation : [docs/tableau-prudentiel.md](docs/tableau-prudentiel.md).

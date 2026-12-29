@@ -215,6 +215,9 @@ async def lifespan(app):
     STATE["grands_risques"] = STATE["chaines"].grands_risques = GrandsRisques(bank.get("grands_risques"))
     from .solvabilite import Solvabilite
     STATE["solvabilite"] = STATE["chaines"].solvabilite = Solvabilite(bank.get("solvabilite"))
+    from . import resistance as _resistance
+    (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
+     STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
 
     async def chaine_hook(phase, a):
         # seules les demandes créées par le moteur des chaînes (jamais une proposition de l'IA qui imiterait le payload)
@@ -226,7 +229,7 @@ async def lifespan(app):
                            commande_fonds=chaine_hook, regularisation_comptable=chaine_hook,
                            depot_etat=chaine_hook, decision_creance=chaine_hook,
                            decision_liquidite=chaine_hook, decision_grand_risque=chaine_hook,
-                           decision_solvabilite=chaine_hook)
+                           decision_solvabilite=chaine_hook, decision_resistance=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2611,6 +2614,112 @@ async def prudentiel_note(user=Depends(auth.require(*PRUDENTIEL_ROLES))):
     await audit.record("prudentiel.note", user.get("name"), None, filiales=s["totaux"]["filiales"])
     return Response(texte, media_type="text/markdown; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="situation-prudentielle-{s["date"]}.md"'})
+
+
+# ── Tests de résistance (scénarios de choc sur les résultats des contrôles prudentiels) ─────────────────────────
+RESISTANCE_ROLES = PRUDENTIEL_ROLES
+
+
+async def _resistance_calcul(user, scenarios=None, force=False):
+    from . import resistance
+    if not S["resistance_actif"]:
+        raise HTTPException(409, "tests de résistance désactivés par la configuration de la banque (resistance.actif)")
+    r = await _prudentiel_resultats(force)
+    base = resistance.blocs(r["resultats"], _voir(user), _normaliser_filiale)
+    for f in _attendues():
+        if _voir(user)(f):
+            base.setdefault(f, {})
+    indispo = sorted(d for d, x in r["resultats"].items() if not isinstance(x, dict))
+    return resistance.executer(scenarios or S["resistance_scenarios"], base), indispo
+
+
+async def _resistance_dossiers(user):
+    """Dossier le plus actif par (filiale, scénario) : en cours, sinon terminé, sinon abandonné."""
+    out, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "resistance"}):
+        f = _normaliser_filiale(d.get("filiale"))
+        ref = (d.get("donnees") or {}).get("reference_anomalie")
+        if not d.get("did") or d.get("illisible") or not ref or not groupe.peut_voir(user, f):
+            continue
+        k = (f, ref)
+        if k not in out or rang.get(d["statut"], 3) < rang.get(out[k]["statut"], 3):
+            out[k] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    return out
+
+
+@app.get("/api/resistance")
+async def resistance_etat(force: bool = False, user=Depends(auth.require(*RESISTANCE_ROLES))):
+    """Scénarios de choc appliqués aux derniers résultats de solvabilité, grands risques, liquidité et créances, par
+    filiale visible. Ne modifie rien."""
+    from . import resistance
+    if not S["resistance_actif"]:
+        return {"le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "actif": False, "filiales": [],
+                "illustratifs": False, "controles_indisponibles": [], "chocs": {}}
+    filiales, indispo = await _resistance_calcul(user, force=force)
+    dossiers = await _resistance_dossiers(user)
+    for fi in filiales:
+        for sc in fi["scenarios"]:
+            sc["dossier"] = dossiers.get((fi["filiale"], sc["cle"]))
+    await audit.record("resistance.consultation", user.get("name"), None, filiales=len(filiales),
+                       non_tenus=sum(sc["verdict"] == "ne_resiste_pas" for fi in filiales for sc in fi["scenarios"]))
+    return {"le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "actif": True, "filiales": filiales,
+            "illustratifs": S["resistance_illustratifs"], "controles_indisponibles": indispo,
+            "chocs": {k: {p: {"min": lo, "max": hi, "type": t.__name__} for p, (lo, hi, t) in v.items()}
+                      for k, v in resistance.CHOCS.items()}}
+
+
+class _SimulerResistance(BaseModel):
+    libelle: str = Field(default="Scénario simulé", min_length=3, max_length=120)
+    chocs: dict
+
+
+@app.post("/api/resistance/simuler")
+async def resistance_simuler(body: _SimulerResistance, user=Depends(auth.require(*RESISTANCE_ROLES))):
+    """Scénario libre (mêmes chocs et mêmes bornes que la configuration) : rien n'est enregistré ni ouvert."""
+    from . import resistance
+    try:
+        chocs = resistance.valider_chocs(body.chocs)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    filiales, indispo = await _resistance_calcul(user, {"simule": {"libelle": body.libelle, "chocs": chocs}})
+    await audit.record("resistance.simulation", user.get("name"), None, chocs=sorted(chocs),
+                       non_tenus=sum(sc["verdict"] == "ne_resiste_pas" for fi in filiales for sc in fi["scenarios"]))
+    return {"filiales": filiales, "controles_indisponibles": indispo}
+
+
+class _OuvrirResistance(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+    filiale: str | None = Field(default=None, max_length=80)
+
+
+@app.post("/api/resistance/ouvrir")
+async def resistance_ouvrir(body: _OuvrirResistance, user=Depends(auth.require("conformite", "responsable",
+                                                                               "analyste-risque"))):
+    """Dossier d'un scénario NON TENU de la configuration : les données viennent du calcul du serveur."""
+    filiales, _ = await _resistance_calcul(user)
+    trouve = next(((fi, sc) for fi in filiales if fi["filiale"] == _normaliser_filiale(body.filiale)
+                   and groupe.dans_filiale_active(user, fi["filiale"])
+                   for sc in fi["scenarios"] if sc["cle"] == body.cle and sc["verdict"] == "ne_resiste_pas"), None)
+    if trouve is None:
+        raise HTTPException(404, "scénario introuvable, tenu, ou hors de votre filiale active : actualisez la page")
+    from .chaines import donnees_resistance
+    try:
+        d = await (await _chaines()).creer("resistance", donnees_resistance(*trouve), user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+@app.get("/api/resistance/note")
+async def resistance_note(user=Depends(auth.require(*RESISTANCE_ROLES))):
+    """Rapport des tests de résistance (Markdown) pour le comité des risques : projet à relire."""
+    from . import resistance
+    filiales, _ = await _resistance_calcul(user)
+    banque = (settings.platform().get("brand") or {}).get("name") or "la banque"
+    texte = resistance.note(filiales, banque, S["resistance_illustratifs"])
+    await audit.record("resistance.note", user.get("name"), None, filiales=len(filiales))
+    return Response(texte, media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="tests-de-resistance.md"'})
 
 
 COURRIELS_ROLES = ("conseiller", "responsable", "conformite", "direction")
