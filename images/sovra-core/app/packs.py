@@ -110,6 +110,16 @@ def check(p):
             err.append(f"obligation {o['id']} : références inconnues {sorted(unknown)}")
         if o.get("periodicite") not in obligations.PERIODICITES:
             err.append(f"obligation {o['id']} : périodicité inconnue")
+        else:
+            try:
+                if obligations.valider_regle(o["periodicite"], o.get("regle") or {}) != (o.get("regle") or {}):
+                    err.append(f"obligation {o['id']} : règle d'échéance non normalisée")
+            except ValueError as e:
+                err.append(f"obligation {o['id']} : {e}")
+        if o.get("preparation_jours") is not None and (isinstance(o["preparation_jours"], bool)
+                                                      or not isinstance(o["preparation_jours"], int)
+                                                      or not 0 <= o["preparation_jours"] <= 120):
+            err.append(f"obligation {o['id']} : preparation_jours entre 0 et 120")
     for k, v in (p.get("parametres_prudentiels") or {}).items():
         if not isinstance(v, dict) or not v.get("libelle") or v.get("unite") not in UNITES or v.get("statut") not in STATUTS:
             err.append(f"paramètre {k} : libellé, unité ({'/'.join(UNITES)}) et statut requis")

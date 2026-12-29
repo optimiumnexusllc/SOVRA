@@ -68,9 +68,13 @@ def test_calendar_tracking_reminders_and_proof(monkeypatch):
         with pytest.raises(ValueError, match="preuve"):
             await obligations.mark_done(st, oid, "2026-11", "", {"name": "C"})
         monkeypatch.setattr(obligations, "today", lambda: date(2026, 12, 16))
-        await obligations.mark_done(st, oid, "2026-11", "Envoyé le 12/12, réf. CR-2026-11", {"name": "Conformité"})
+        with pytest.raises(ValueError, match="motif du retard"):     # 3.53 : remise après l'échéance du 14/12
+            await obligations.mark_done(st, oid, "2026-11", "Envoyé le 16/12, réf. CR-2026-11", {"name": "Conformité"})
+        await obligations.mark_done(st, oid, "2026-11", "Envoyé le 16/12, réf. CR-2026-11", {"name": "Conformité"},
+                                    motif_retard="Indisponibilité de la plateforme du 14 au 15 décembre.")
         o = await st.get_object("obligation", oid)
-        assert obligations.periods(o, date(2026, 12, 16))[0]["statut"] == "fait"
+        p0 = obligations.periods(o, date(2026, 12, 16))[0]
+        assert p0["statut"] == "fait" and p0["tardive"] and p0["jours_retard"] == 2
         await obligations.install(st, "umoa", item, "2")  # mise à jour du pack : réalisations conservées
         assert (await st.get_object("obligation", oid))["realisations"]["2026-11"]["par"] == "Conformité"
         # obligation « à paramétrer » : aucune échéance inventée, puis paramétrage par la banque

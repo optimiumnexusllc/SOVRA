@@ -92,6 +92,9 @@ DEFAUT = {
         # test de résistance non tenu (plan de capital, concentration, liquidité, limites internes, plan de
         # redressement, ou aucune mesure / recalibrage du scénario) : une personne hors du dossier, puis la direction
         "decision_resistance": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # transmission d'un rapport ou d'une déclaration réglementaire : une personne hors du dossier, puis la
+        # direction (comme le dépôt d'un état)
+        "decision_transmission": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -116,6 +119,7 @@ LIBELLES_TYPES = {
     "decision_grand_risque": "Mesure de division des risques",
     "decision_solvabilite": "Mesure de solvabilité",
     "decision_resistance": "Mesure issue d'un test de résistance",
+    "decision_transmission": "Transmission d'un rapport réglementaire",
     "autre": "Action", "*": "Autres demandes"}
 
 

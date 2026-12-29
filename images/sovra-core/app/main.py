@@ -229,7 +229,8 @@ async def lifespan(app):
                            commande_fonds=chaine_hook, regularisation_comptable=chaine_hook,
                            depot_etat=chaine_hook, decision_creance=chaine_hook,
                            decision_liquidite=chaine_hook, decision_grand_risque=chaine_hook,
-                           decision_solvabilite=chaine_hook, decision_resistance=chaine_hook)
+                           decision_solvabilite=chaine_hook, decision_resistance=chaine_hook,
+                           decision_transmission=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -241,6 +242,9 @@ async def lifespan(app):
         from .demo_seed import seed_chaines
         await _calendriers(STATE["chaines"])
         await _safe(seed_chaines(STATE["chaines"]), "jeu de démonstration des chaînes")
+        from .demo_seed import seed_obligations
+        await _safe(seed_obligations(store, settings.DEMO_ZONE if settings.DEMO_ZONE in ("umoa", "cemac") else "umoa"),
+                    "calendrier réglementaire (démonstration)")
         await _safe(STATE["chaines"].ouvertures_automatiques(tools.REGISTRY, par="Démonstration"),
                     "ouvertures automatiques (démonstration)")
         from .demo_seed import seed_etats
@@ -419,7 +423,8 @@ async def _housekeeping(store):
             logging.getLogger("sovra").exception("tâches périodiques")
         try:
             from . import obligations
-            await obligations.remind(store, cal=await _cal())  # échéances réglementaires : J-15, J-5, J, retard
+            # échéances réglementaires : J-15, J-5, J, retard — par filiale, sur le calendrier de son pays
+            await obligations.remind(store, cal=await _cal(), cibles=await _obligation_cibles() if groupe.actif() else None)
         except Exception:
             logging.getLogger("sovra").exception("rappels des obligations")
         try:
@@ -725,6 +730,8 @@ async def packs_install(pid: str, body: PackInstall, user=Depends(auth.require("
 class ObligationDone(BaseModel):
     periode: str
     commentaire: str
+    motif_retard: str | None = Field(default=None, max_length=500)
+    date_remise: str | None = Field(default=None, max_length=10)
 
 
 class ObligationRule(BaseModel):
@@ -770,10 +777,15 @@ async def _normes_etats(filiale=None):
     return out
 
 
+def _filiale_active(user):
+    return (groupe.filiale_de(user) or groupe.siege()) if groupe.actif() else None
+
+
 @app.get("/api/obligations")
 async def obligations_list(user=Depends(auth.require(*PACK_ROLES))):
     from . import obligations
-    return {"obligations": await obligations.list_all(S["store"], await _cal())}
+    f = _filiale_active(user)
+    return {"obligations": await obligations.list_all(S["store"], await _cal_de(f), f)}
 
 
 @app.post("/api/obligations/{oid}/realisation")
@@ -787,11 +799,16 @@ async def obligations_done(oid: str, body: ObligationDone, user=Depends(auth.req
             raise HTTPException(409, "attestation impossible : l'obligation couvre des états contrôlés par SOVRA dont la "
                                      f"revue n'est pas terminée pour {body.periode} ({', '.join(manquants)}) ; le dépôt "
                                      "s'atteste dans le dossier de revue (menu Opérations)")
+    f = _filiale_active(user)
+    await _sans_dossier_ouvert(oid, body.periode, f)
     try:
-        await obligations.mark_done(S["store"], oid, body.periode, body.commentaire, user, await _cal())
+        await obligations.mark_done(S["store"], oid, body.periode, body.commentaire, user, await _cal_de(f), filiale=f,
+                                    motif_retard=body.motif_retard, date_remise=body.date_remise)
+    except obligations.DejaAttestee as e:
+        raise HTTPException(409, str(e))
     except ValueError as e:
         raise HTTPException(422, str(e))
-    return {"obligations": await obligations.list_all(S["store"], await _cal())}
+    return {"obligations": await obligations.list_all(S["store"], await _cal_de(f), f)}
 
 
 @app.put("/api/obligations/{oid}/regle")
@@ -802,6 +819,167 @@ async def obligations_rule(oid: str, body: ObligationRule, user=Depends(auth.req
     except ValueError as e:
         raise HTTPException(422, str(e))
     return {"obligations": await obligations.list_all(S["store"], await _cal())}
+
+
+# ── Calendrier réglementaire (échéances par filiale, remises, dossiers de production) ─────────────────────────
+CALENDRIER_ROLES = PACK_ROLES + ("direction",)
+
+
+async def _obligation_cibles(voir=None):
+    """[(filiale, zone, calendrier de son pays)] : chaque filiale du groupe (hors groupe : l'établissement seul)."""
+    if not groupe.actif():
+        return [(None, None, await _cal())]
+    return [(f, groupe.zone(f), await _cal_de(f)) for f in groupe.perimetre({"service": True}) if voir is None or voir(f)]
+
+
+def _jour(v, defaut):
+    if not v:
+        return defaut
+    try:
+        return date.fromisoformat(v)
+    except ValueError:
+        raise HTTPException(422, f"date illisible : {v} (AAAA-MM-JJ)")
+
+
+@app.get("/api/calendrier")
+async def calendrier_vue(debut: str | None = None, fin: str | None = None,
+                         user=Depends(auth.require(*CALENDRIER_ROLES))):
+    """Échéances réglementaires de la fenêtre (par défaut : -30 → +90 jours) et retards non soldés, pour
+    chaque filiale visible ; ponctualité sur 12 mois ; obligations encore à paramétrer."""
+    from . import obligations
+    auj = obligations.today()
+    d0, d1 = _jour(debut, auj - timedelta(days=30)), _jour(fin, auj + timedelta(days=90))
+    if d1 < d0 or (d1 - d0).days > 400:
+        raise HTTPException(422, "fenêtre de 0 à 400 jours")
+    objets = [o for o in await S["store"].list_objects(obligations.KIND, 500) if o.get("actif", True)]
+    cibles = await _obligation_cibles(_voir(user))
+    evts = obligations.evenements(objets, cibles, d0, d1, groupe.actif(), auj)
+    proches = obligations.evenements(objets, cibles, auj, auj + timedelta(days=30), groupe.actif(), auj)
+    lies = {e.get("obligation") for e in (S["etats"].etats if S.get("etats") else []) if e.get("obligation")}
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "production_obligation"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and not d.get("illisible") and d.get("statut") != "abandonne":
+            ouverts[(x.get("obligation_id"), x.get("periode"), _normaliser_filiale(d.get("filiale")) if groupe.actif()
+                     else None)] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"]}
+    for e in evts:
+        e["par_etats"] = e["code"] in lies
+        e["dossier"] = ouverts.get((e["obligation"], e["periode"], e["filiale"]))
+    indicateurs = []
+    for f, zone, cal_f in cibles:
+        ponct = [obligations.ponctualite(o, auj, cal_f, f if groupe.actif() else None) for o in objets
+                 if obligations.applicable(o, zone, groupe.actif())]
+        mes = [e for e in proches if e["filiale"] == f]        # indépendant de la fenêtre affichée
+        indicateurs.append({"filiale": f, "zone": zone,
+                            "en_retard": sum(e["statut"] == "en_retard" for e in mes),
+                            "a_venir_30j": sum(e["statut"] == "a_faire" and e["echeance"] <= (auj + timedelta(days=30)).isoformat()
+                                               for e in mes),
+                            "echues_12m": sum(x["echues"] for x in ponct),
+                            "a_l_heure_12m": sum(x["a_l_heure"] for x in ponct),
+                            "tardives_12m": sum(x["tardives"] for x in ponct),
+                            "manquantes_12m": sum(x["manquantes"] for x in ponct)})
+    a_parametrer = [{"id": o.get("id"), "libelle": o.get("libelle"), "pack": o.get("pack"), "note": o.get("note")}
+                    for o in objets if o.get("periodicite") not in obligations.MOIS_PAR_PERIODE or not o.get("regle")]
+    await audit.record("calendrier.consultation", user.get("name"), None, evenements=len(evts))
+    return {"le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "aujourdhui": auj.isoformat(),
+            "debut": d0.isoformat(), "fin": d1.isoformat(), "groupe": groupe.actif(), "evenements": evts,
+            "indicateurs": indicateurs, "a_parametrer": a_parametrer}
+
+
+@app.get("/api/calendrier.ics")
+async def calendrier_ics(user=Depends(auth.require(*CALENDRIER_ROLES))):
+    """Échéances des 30 derniers jours et des 365 prochains, au format iCalendar (import dans la messagerie)."""
+    from . import obligations
+    auj = obligations.today()
+    objets = await S["store"].list_objects(obligations.KIND, 500)
+    evts = obligations.evenements(objets, await _obligation_cibles(_voir(user)), auj - timedelta(days=30),
+                                  auj + timedelta(days=365), groupe.actif(), auj)
+    banque = (settings.platform().get("brand") or {}).get("name") or "SOVRA"
+    await audit.record("calendrier.export", user.get("name"), None, evenements=len(evts))
+    return Response(obligations.ics(evts, f"Calendrier réglementaire — {banque}"), media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="calendrier-reglementaire.ics"'})
+
+
+class _RealisationCalendrier(BaseModel):
+    obligation: str = Field(min_length=3, max_length=120)
+    periode: str = Field(min_length=4, max_length=7)
+    filiale: str | None = Field(default=None, max_length=80)
+    commentaire: str = Field(default="", max_length=500)
+    motif_retard: str | None = Field(default=None, max_length=500)
+    date_remise: str | None = Field(default=None, max_length=10)
+
+
+def _filiale_calendrier(user, filiale):
+    """Filiale normalisée ; on n'atteste ou ne prépare que dans sa filiale ACTIVE."""
+    if not groupe.actif():
+        return None
+    f = _normaliser_filiale(filiale)
+    if not groupe.dans_filiale_active(user, f):
+        raise HTTPException(403, "hors de votre filiale active : choisissez cette filiale pour agir sur son échéance")
+    return f
+
+
+async def _sans_dossier_ouvert(oid, periode, f):
+    """Une échéance dont le dossier de production est en cours se solde par ce dossier (transmission à quatre yeux),
+    jamais par une attestation manuelle qui le contournerait."""
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "production_obligation"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and x.get("obligation_id") == oid and x.get("periode") == periode \
+                and (_normaliser_filiale(d.get("filiale")) if groupe.actif() else None) == f:
+            raise HTTPException(409, f"dossier de production {d.get('reference')} en cours : la remise s'atteste dans ce "
+                                     "dossier, après la transmission approuvée à quatre yeux")
+
+
+@app.post("/api/calendrier/realisation")
+async def calendrier_realisation(body: _RealisationCalendrier, user=Depends(auth.require("conformite", "responsable",
+                                                                                        "analyste-risque"))):
+    """Attestation de la remise d'une échéance par une personne (motif obligatoire si tardive)."""
+    from . import obligations
+    f = _filiale_calendrier(user, body.filiale)
+    code = body.obligation.split(":", 1)[-1]
+    if S.get("etats") and any(e.get("obligation") == code for e in S["etats"].etats):
+        raise HTTPException(409, "obligation couverte par des états contrôlés par SOVRA : le dépôt s'atteste dans le "
+                                 "dossier de revue de chaque état (menu Opérations), qui solde l'échéance")
+    await _sans_dossier_ouvert(body.obligation, body.periode, f)
+    try:
+        await obligations.mark_done(S["store"], body.obligation, body.periode, body.commentaire, user, await _cal_de(f),
+                                    filiale=f, motif_retard=body.motif_retard, date_remise=body.date_remise)
+    except obligations.DejaAttestee as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return {"ok": True}
+
+
+class _PreparerCalendrier(BaseModel):
+    obligation: str = Field(min_length=3, max_length=120)
+    periode: str = Field(min_length=4, max_length=7)
+    filiale: str | None = Field(default=None, max_length=80)
+
+
+@app.post("/api/calendrier/preparer")
+async def calendrier_preparer(body: _PreparerCalendrier, user=Depends(auth.require("conformite", "responsable",
+                                                                                   "analyste-risque"))):
+    """Ouverture anticipée du dossier de production d'une échéance (données du calendrier, préparées ici)."""
+    from . import obligations
+    from .chaines import donnees_production
+    f = _filiale_calendrier(user, body.filiale)
+    o = await S["store"].get_object(obligations.KIND, body.obligation)
+    if not o or not o.get("actif", True):
+        raise HTTPException(404, "obligation inconnue")
+    if S.get("etats") and any(e.get("obligation") == o.get("code") for e in S["etats"].etats):
+        raise HTTPException(409, "obligation couverte par des états : sa production passe par la revue de chaque état")
+    p = next((x for x in obligations.periods(o, back=12, cal=await _cal_de(f), filiale=f, ahead=2)
+              if x["periode"] == body.periode), None)
+    if p is None or p["statut"] == "fait":
+        raise HTTPException(409, "période inconnue ou déjà remise")
+    try:
+        d = await (await _chaines()).creer("production_obligation", donnees_production(o, p["periode"], p["echeance"]),
+                                           user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
 
 
 # ── Profil réglementaire de l'établissement (quatre yeux) ─────────────────────

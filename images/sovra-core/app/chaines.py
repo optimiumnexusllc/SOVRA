@@ -2388,9 +2388,118 @@ RESISTANCE = {
     ],
 }
 
+# ══ Chaîne 15 : production d'une obligation réglementaire (rapports et déclarations sans état produit) ═══════
+PREPARATION_JOURS = {"mensuelle": 7, "trimestrielle": 15, "semestrielle": 20, "annuelle": 30}
+
+
+def _obl_demande(ch, d):
+    x = d["donnees"]
+    return {"kind": "decision_transmission", "risk": "modere",
+            "title": f"Transmission — {x['libelle_obligation'][:90]} — {x['periode']} — {d['reference']}",
+            "summary": f"Document {x.get('reference_document')} préparé pour la période {x['periode']} (échéance du "
+                       f"{x['echeance']}) et relu par une autre personne. Une fois approuvée, la transmission est faite "
+                       "par une personne sur le canal du régulateur, puis attestée dans le dossier." + DETAIL}
+
+
+def _obl_apres_remise(ch, d):
+    x = d["donnees"]
+    remise = str(x["date_remise"])
+    if remise > _aujourdhui().isoformat():
+        raise ChaineError("date de remise dans le futur")
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if remise < str(dec.get("fin") or "")[:10]:
+        raise ChaineError(f"date de remise antérieure à l'approbation de la transmission ({str(dec.get('fin'))[:10]})")
+    if x.get("fin_periode") and remise <= str(x["fin_periode"]):
+        raise ChaineError(f"remise avant la fin de la période ({x['fin_periode']}) : attendre la clôture de la période")
+    if remise > str(x["echeance"]) and len((x.get("motif_retard") or "").strip()) < 20:
+        raise ChaineError(f"remise après l'échéance du {x['echeance']} : motif du retard obligatoire (20 caractères au "
+                          "moins)")
+    x["issue"] = "remise"
+
+
+async def _obl_attester(ch, d):
+    """La remise attestée solde l'échéance de la filiale dans le calendrier (tardive si après l'échéance)."""
+    from . import obligations
+    x = d["donnees"]
+    par = next((e.get("par") for e in d["etapes"] if e["id"] == "remise"), None) or SYSTEME_NOM
+    o = await ch.store.get_object(obligations.KIND, x["obligation_id"])
+    if not o:
+        return {"statut": "absente", "note": "obligation retirée du calendrier : rien à attester"}
+    f = d.get("filiale") if groupe.actif() else None
+    deja = obligations._realisations(o, f).get(x["periode"])
+    if deja:
+        return {"statut": "deja_attestee", "le": deja.get("le"), "par": deja.get("par")}
+    try:
+        # le dossier a déjà justifié le retard ; une remise saisie à J+n se justifie aussi par le dossier
+        await obligations.mark_done(ch.store, x["obligation_id"], x["periode"],
+                                    f"Remise attestée dans le dossier {d['reference']} : accusé "
+                                    f"{x['reference_accuse']} ({x.get('canal') or 'canal non précisé'})",
+                                    {"name": par}, ch._cal_f(d.get("filiale")), filiale=f,
+                                    motif_retard=x.get("motif_retard") or f"remise tracée dans le dossier {d['reference']}",
+                                    date_remise=x["date_remise"])
+    except ValueError as e:
+        return {"statut": "a_attester", "note": f"{e} : attestation à faire dans le calendrier"}
+    return {"statut": "attestee", "tardive": str(x["date_remise"]) > str(x["echeance"])}
+
+
+PRODUCTION_OBLIGATION = {
+    "id": "production_obligation", "nom": "Production d'une obligation", "prefixe": "OBL",
+    "titre": "Rapport ou déclaration réglementaire à remettre",
+    "description": "Ouvert par le calendrier avant l'échéance : préparation du document, relecture par une autre "
+                   "personne, transmission approuvée à quatre yeux, remise attestée (motif obligatoire si tardive) "
+                   "et échéance soldée dans le calendrier de la filiale.",
+    "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 20,
+    "issues": {"remise": "Remis"},
+    "etapes": [
+        {"id": "ouverture", "titre": "Ouverture par le calendrier", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 200},
+             {"id": "obligation_id", "libelle": "Obligation", "obligatoire": True, "min_car": 3, "max_car": 120},
+             {"id": "libelle_obligation", "libelle": "Libellé de l'obligation", "obligatoire": True, "min_car": 3,
+              "max_car": 400},
+             {"id": "periode", "libelle": "Période", "obligatoire": True, "min_car": 4, "max_car": 7},
+             {"id": "echeance", "libelle": "Échéance", "type": "date", "obligatoire": True},
+             {"id": "fin_periode", "libelle": "Fin de la période", "type": "date"},
+             {"id": "references", "libelle": "Textes de référence", "max_car": 400}]},
+        {"id": "preparation", "titre": "Préparation du document", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 5, "champs": [
+             {"id": "reference_document", "libelle": "Référence du document produit (GED, version)",
+              "obligatoire": True, "min_car": 3, "max_car": 200},
+             {"id": "resume", "libelle": "Résumé du contenu et des points d'attention", "obligatoire": True,
+              "min_car": 20, "max_car": 4000},
+             {"id": "validation_organe", "libelle": "Validation par l'organe délibérant (référence), si requise",
+              "max_car": 200}]},
+        {"id": "relecture", "titre": "Relecture", "type": "saisie", "roles": ["conformite", "responsable"],
+         "sla_jours": 3, "autre_que": ["preparation"], "champs": [
+             {"id": "observations", "libelle": "Observations de la relecture", "obligatoire": True, "min_car": 10,
+              "max_car": 4000}]},
+        {"id": "decision", "titre": "Transmission (quatre yeux)", "type": "validation", "sla_jours": 2,
+         "demande": _obl_demande, "si_refus": {"retour": "preparation"}},
+        {"id": "remise", "titre": "Attestation de la remise", "type": "saisie", "roles": ["conformite", "responsable"],
+         "sla_jours": 2, "apres": _obl_apres_remise, "champs": [
+             {"id": "reference_accuse", "libelle": "Référence de l'accusé de réception", "obligatoire": True,
+              "min_car": 3, "max_car": 80},
+             {"id": "date_remise", "libelle": "Date de la remise", "type": "date", "obligatoire": True},
+             {"id": "canal", "libelle": "Canal de remise", "max_car": 120},
+             {"id": "motif_retard", "libelle": "Motif du retard (obligatoire après l'échéance)", "max_car": 2000}]},
+        {"id": "attestation", "titre": "Échéance soldée dans le calendrier", "type": "auto", "fn": _obl_attester,
+         "termine": "remise"},
+    ],
+}
+
 DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT,
                                     CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER, CREANCES,
-                                    LIQUIDITE, GRANDS_RISQUES, SOLVABILITE, RESISTANCE)}
+                                    LIQUIDITE, GRANDS_RISQUES, SOLVABILITE, RESISTANCE,
+                                    PRODUCTION_OBLIGATION)}
+
+
+def donnees_production(o, periode, echeance):
+    """Données d'un dossier « production_obligation » préparées par le SERVEUR à partir du calendrier."""
+    from .obligations import _period_end
+    return {"titre_dossier": f"{o['libelle']} — {periode}"[:200], "obligation_id": o["id"][:120],
+            "libelle_obligation": o["libelle"][:400], "periode": periode, "echeance": echeance,
+            "fin_periode": _period_end(periode, o["periodicite"]).isoformat(),
+            "references": ", ".join(o.get("references") or [])[:400] or None}
 
 
 def donnees_resistance(fi, sc):
@@ -2537,7 +2646,7 @@ class Chaines:
         from . import tools
         return tools.REGISTRY
 
-    async def etats_non_deposes(self, code_obligation, periode, courant=None, pack=None):
+    async def etats_non_deposes(self, code_obligation, periode, courant=None, pack=None, filiale_seule=False):
         """États couverts par l'obligation dont la revue n'est pas terminée pour la période ; l'obligation du calendrier
         est commune à l'établissement : dans un groupe, CHAQUE filiale du périmètre doit avoir déposé chaque état."""
         from . import groupe
@@ -2549,6 +2658,8 @@ class Chaines:
                            for _, c, _ in self._sources(reg, "reporting.cellules")}
             filiales = [f for f in groupe.perimetre({"service": True})
                         if (not pack or groupe.zone(f) == pack) and self._filiale_effective(f) in avec_source]
+            if filiale_seule and courant is not None:      # 3.53 : chaque filiale solde SA propre échéance
+                filiales = [self._filiale_effective(courant.get("filiale"))]
         faits = {}
         if courant is not None:
             faits[(self._filiale_effective(courant.get("filiale")), courant["donnees"]["code_etat"])] = courant["reference"]
@@ -2568,14 +2679,20 @@ class Chaines:
         from . import groupe
         zone = groupe.zone(self._filiale_effective(d.get("filiale"))) if groupe.actif() else None
         cibles = [o for o in await self.store.list_objects(obligations.KIND, 500)
-                  if o.get("code") == code_obligation and o.get("actif", True) and (not zone or o.get("pack") == zone)]
+                  if o.get("code") == code_obligation and o.get("actif", True)
+                  and obligations.applicable(o, zone, groupe.actif())]
         if not cibles:
             return {"statut": "absente", "note": "obligation absente du calendrier (pack non installé)"}
         res, attente = [], []
+        f = self._filiale_effective(d.get("filiale")) if groupe.actif() else None
         for o in cibles:
-            manquants, faits = await self.etats_non_deposes(code_obligation, periode, d, o.get("pack"))
+            manquants, faits = await self.etats_non_deposes(code_obligation, periode, d, o.get("pack"),
+                                                            filiale_seule=True)
             if manquants:
                 attente += manquants
+                continue
+            if obligations._realisations(o, f).get(periode):
+                res.append(o["id"])                      # déjà soldée (attestation antérieure) : rien à réécrire
                 continue
             # texte sans référence ni nom d'une autre filiale : le calendrier est visible de tout le périmètre
             texte = (f"Dépôt attesté dans SOVRA ({len(faits)} état(s) revu(s), version déposée contrôlée par empreinte)"
@@ -2583,7 +2700,8 @@ class Chaines:
                      f"{d['donnees'].get('date_depot')}")
             try:
                 await obligations.mark_done(self.store, o["id"], periode, texte,
-                                            {"name": "SOVRA, au vu des dépôts attestés"}, self.cal)
+                                            {"name": "SOVRA, au vu des dépôts attestés"}, self._cal_f(d.get("filiale")),
+                                            filiale=f, date_remise=d["donnees"].get("date_depot"), systeme=True)
                 res.append(o["id"])
             except ValueError as e:
                 return {"statut": "a_attester", "note": f"{e} : attestation à faire par une personne"}
@@ -2683,6 +2801,8 @@ class Chaines:
             # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
             # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
             donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
+        if chaine == "production_obligation" and not confiance:
+            raise ChaineError("dossier ouvert par le calendrier réglementaire seulement (données du calendrier)")
         self._personne(user)
         roles = set(user.get("roles") or [])
         if not roles & set(c["createurs"]):    # rôles métier seulement : l'administration technique n'instruit pas
@@ -2749,7 +2869,7 @@ class Chaines:
         cfg = self.params["ouverture_auto"]
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
                    "controles": 0, "etats": 0, "courriels": 0, "creances": 0, "liquidite": 0,
-                   "grands_risques": 0, "solvabilite": 0,
+                   "grands_risques": 0, "solvabilite": 0, "obligations": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -2868,6 +2988,7 @@ class Chaines:
         reste = await self._ouvrir_grands_risques(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_solvabilite(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_etats(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_obligations(cfg, rapport, dans, reste, renouveler)
         reste = await self._ouvrir_courriels(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
         if rapport["erreurs"]:
@@ -2877,7 +2998,7 @@ class Chaines:
                            commandes=rapport["commandes"], controles=rapport["controles"], etats=rapport["etats"],
                            courriels=rapport["courriels"], creances=rapport["creances"],
                            liquidite=rapport["liquidite"], grands_risques=rapport["grands_risques"],
-                           solvabilite=rapport["solvabilite"],
+                           solvabilite=rapport["solvabilite"], obligations=rapport["obligations"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -3303,6 +3424,54 @@ class Chaines:
                     rapport["erreurs"].append(f"revue d'état non ouverte ({type(ex).__name__}) : {self._sans_valeur(ex)}")
         return reste
 
+    async def _ouvrir_obligations(self, cfg, rapport, dans, reste, renouveler):
+        """Dossier de production de chaque obligation du calendrier qui ne passe pas par un état du jeu (rapports,
+        déclarations), ouvert « preparation_jours » jours avant l'échéance (retards compris), pour chaque filiale
+        concernée. Jamais deux dossiers pour une même obligation, période et filiale ; un dossier abandonné n'est
+        pas rouvert automatiquement ; une échéance déjà soldée n'ouvre rien."""
+        if not cfg.get("obligations_actif", True) or reste <= 0:
+            return reste
+        from . import obligations
+        lies = {e.get("obligation") for e in (self.etats.etats if self.etats else []) if e.get("obligation")}
+        deja = set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "production_obligation"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+        auj = _aujourdhui()
+        filiales = list(groupe.perimetre({"service": True})) if groupe.actif() else [None]
+        for ob in await self.store.list_objects(obligations.KIND, 500):
+            if not ob.get("actif", True) or ob.get("code") in lies:
+                continue
+            avant = int(ob["preparation_jours"] if ob.get("preparation_jours") is not None
+                        else PREPARATION_JOURS.get(ob.get("periodicite"), 0))
+            for f in filiales:
+                if not dans(f) or not obligations.applicable(ob, groupe.zone(f) if f else None, groupe.actif()):
+                    continue
+                f_e = self._filiale_effective(f)
+                for p in obligations.periods(ob, auj, back=1, cal=self._cal_f(f_e), filiale=f_e if groupe.actif() else None,
+                                             ahead=1):
+                    if reste <= 0:
+                        return reste
+                    if p["statut"] == "fait" or (date.fromisoformat(p["echeance"]) - auj).days > avant:
+                        continue
+                    donnees = donnees_production(ob, p["periode"], p["echeance"])
+                    k = self._cle(None, "production_obligation", f_e, donnees)
+                    if k in deja:
+                        rapport["ignores"] += 1
+                        continue
+                    try:
+                        await self.creer_systeme("production_obligation", donnees, f_e, {
+                            "type": "echeance_reglementaire",
+                            "libelle": f"échéance du {p['echeance']} ({p['periode']})"}, k)
+                        deja.add(k)
+                        rapport["obligations"] += 1
+                        reste -= 1
+                        await renouveler()
+                    except Exception as ex:
+                        rapport["erreurs"].append(f"dossier de production non ouvert ({type(ex).__name__}) : "
+                                                  f"{self._sans_valeur(ex)}")
+        return reste
+
     async def _ouvrir_courriels(self, cfg, rapport, registre, dans, reste, renouveler):
         """Un dossier « courrier » par courriel reçu, une seule fois : marque aveugle de l'identifiant du message ET
         d'une empreinte du contenu (un identifiant réutilisé avec un autre contenu ouvre quand même un dossier). Un
@@ -3430,6 +3599,7 @@ class Chaines:
                   "grands_risques": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "solvabilite": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "resistance": x.get("reference_anomalie") or f"manuel:{x.get('scenario')}",
+                  "production_obligation": f"{x.get('obligation_id')}:{x.get('periode')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -3444,7 +3614,7 @@ class Chaines:
     async def _deja_suivi(self, chaine, filiale, donnees):
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
                           "revue_etat", "creances", "liquidite", "grands_risques",
-                          "solvabilite", "resistance"):
+                          "solvabilite", "resistance", "production_obligation"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -3737,7 +3907,8 @@ class Chaines:
     async def _terminer(self, d, issue, par, statut="termine"):
         c = DEFINITIONS[d["chaine"]]
         if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances",
-                           "liquidite", "grands_risques", "solvabilite", "resistance") \
+                           "liquidite", "grands_risques", "solvabilite", "resistance",
+                           "production_obligation") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

@@ -379,3 +379,35 @@ async def seed_courriels(ch):
                 await ch.avancer(d["did"], "cloture", {"issue": "fraude_confirmee"}, P["aicha"])
         except Exception:      # démonstration : un dossier non avancé reste à traiter
             continue
+
+
+async def seed_obligations(store, zone="umoa", today=None):
+    """Démonstration : obligations du pack de la zone suivies depuis 12 mois, avec un historique FICTIF de remises —
+    la plupart à l'heure, une remise tardive (motif écrit) et la dernière échéance mensuelle échue laissée en retard."""
+    from datetime import date as _date, timedelta as _td
+    from . import obligations, packs
+    today = today or obligations.today()
+    p = packs.load(zone)
+    for item in p.get("obligations") or []:
+        oid = await obligations.install(store, zone, item, "demo")
+        o = await store.get_object(obligations.KIND, oid)
+        if o.get("realisations") or o.get("realisations_filiales"):
+            continue                                       # jamais d'écrasement d'attestations existantes
+        data = {k: v for k, v in o.items() if k not in ("id", "owner", "created_at", "updated_at")}
+        data["suivi_depuis"] = (today - _td(days=366)).isoformat()
+        o = {**o, **data}
+        reals = {}
+        passees = [x for x in obligations.periods(o, today, back=14) if x["echeance"] < today.isoformat()]
+        for i, x in enumerate(passees):
+            ech = _date.fromisoformat(x["echeance"])
+            if x is passees[-1] and o.get("periodicite") == "mensuelle":
+                continue                                   # dernière échéance mensuelle : en retard
+            tardive = i == 1 and o.get("periodicite") == "mensuelle"
+            remise = ech + _td(days=3) if tardive else ech - _td(days=2)
+            reals[x["periode"]] = {"le": f"{remise.isoformat()}T10:00:00+00:00", "par": "Ibrahim Konaté (fictif)",
+                                   "commentaire": f"Remis, accusé de réception DEMO-{x['periode']}",
+                                   "date_remise": remise.isoformat(),
+                                   **({"motif_retard": "Plateforme du régulateur indisponible deux jours (fictif)."}
+                                      if tardive else {})}
+        data["realisations"] = reals
+        await store.put_object(obligations.KIND, oid, data)

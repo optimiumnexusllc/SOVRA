@@ -337,10 +337,26 @@ obligations:
     statut_source: a_parametrer
     note: "Les périodicités varient selon les états : à paramétrer par la banque à partir du cadre de déclaration de la BCEAO."
   - id: etats-financiers
-    libelle: "États financiers individuels et consolidés (déclaration automatisée)"
+    libelle: "États financiers annuels individuels et consolidés transmis à la BCEAO et à la Commission Bancaire"
     references: [I-035-11-2016, AVIS-002-03-2026]
     roles: [responsable]
-    periodicite: a_parametrer
-    regle: {}
-    statut_source: a_parametrer
-    note: "Échéances à paramétrer selon l'instruction n°035-11-2016 (états annuels et de fin de premier semestre)."
+    periodicite: annuelle
+    regle: {mois: 6, jour: 30}
+    statut_source: en_vigueur
+    note: "Article 6 de l'instruction n°035-11-2016 : dans le mois suivant l'approbation des comptes par l'assemblée générale, et avant le 30 juin de l'année suivante ; déclaration automatisée (CRAEF) en plus de la transmission physique (avis n°002-03-2026). L'échéance retenue est le 30 juin : si l'assemblée se tient plus tôt, la banque avance l'échéance par paramétrage local."
+  - id: etats-financiers-semestriels
+    libelle: "États financiers individuels de fin de premier semestre transmis à la BCEAO et à la Commission Bancaire"
+    references: [I-035-11-2016]
+    roles: [responsable]
+    periodicite: semestrielle
+    regle: {fin_de_mois_apres: 2, seulement: [1]}
+    statut_source: en_vigueur
+    note: "Instruction n°035-11-2016 : états individuels arrêtés à la fin du premier semestre, transmis dans les deux mois suivant la fin du semestre (31 août)."
+  - id: etats-financiers-consolides-semestriels
+    libelle: "États financiers consolidés de fin de premier semestre transmis à la BCEAO et à la Commission Bancaire"
+    references: [I-035-11-2016]
+    roles: [responsable]
+    periodicite: semestrielle
+    regle: {fin_de_mois_apres: 3, seulement: [1]}
+    statut_source: en_vigueur
+    note: "Instruction n°035-11-2016 : états consolidés arrêtés à la fin du premier semestre, transmis dans les trois mois suivant la fin du semestre (30 septembre) ; seulement pour les établissements qui consolident."

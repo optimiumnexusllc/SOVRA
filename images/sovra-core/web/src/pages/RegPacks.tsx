@@ -182,11 +182,12 @@ export function Obligations() {
   const { data, reload } = usePoll<any>('/api/obligations', 30000)
   const [done, setDone] = useState<{ o: any; p: any } | null>(null)
   const [preuve, setPreuve] = useState('')
+  const [motif, setMotif] = useState('')
   const [param, setParam] = useState<any>(null)
   const rows: any[] = data?.obligations || []
   if (data && !rows.length) return <Card className="p-8"><Empty icon={CalendarClock} title="Aucune obligation suivie">Installez un pack réglementaire pour alimenter le calendrier.</Empty></Card>
   async function submit() {
-    try { await api(`/api/obligations/${encodeURIComponent(done!.o.id)}/realisation`, { method: 'POST', json: { periode: done!.p.periode, commentaire: preuve } }); toast('ok', 'Réalisation attestée et tracée'); setDone(null); setPreuve(''); reload() }
+    try { await api(`/api/obligations/${encodeURIComponent(done!.o.id)}/realisation`, { method: 'POST', json: { periode: done!.p.periode, commentaire: preuve, ...(done!.p.statut === 'en_retard' ? { motif_retard: motif } : {}) } }); toast('ok', 'Réalisation attestée et tracée'); setDone(null); setPreuve(''); setMotif(''); reload() }
     catch (e) { toast('err', (e as Error).message) }
   }
   async function saveParam() {
@@ -218,6 +219,7 @@ export function Obligations() {
       <Modal open={!!done} onClose={() => setDone(null)} title={done ? `Attester la réalisation — ${done.p.periode}` : ''}>
         {done && <div className="space-y-3 text-sm"><div className="text-muted">{done.o.libelle}</div>
           <textarea aria-label="Preuve ou référence de la remise" className="input h-20 w-full" placeholder="Preuve ou référence de la remise (date, numéro d'envoi, accusé de réception…)" value={preuve} onChange={e => setPreuve(e.target.value)} />
+          {done.p.statut === 'en_retard' && <textarea aria-label="Motif du retard" className="input h-16 w-full" placeholder="Motif du retard (obligatoire : échéance dépassée, 20 caractères au moins)" value={motif} onChange={e => setMotif(e.target.value)} />}
           <button className="btn-primary w-full" onClick={submit}>Attester (tracé dans le journal d'audit)</button></div>}
       </Modal>
       <Modal open={!!param} onClose={() => setParam(null)} title="Paramétrer l'échéance">

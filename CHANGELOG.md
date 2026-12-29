@@ -2,6 +2,56 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.53.0 — Calendrier réglementaire
+
+Nouveau chantier. Documentation : [docs/calendrier-reglementaire.md](docs/calendrier-reglementaire.md). Contenu réglementaire paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Échéances par filiale** : chaque filiale d'un groupe suit les obligations du pack de sa zone, sur le calendrier de jours fériés de son pays. Ses remises sont rangées à part ; les attestations antérieures, communes à l'établissement, restent valables pour toutes.
+- **Remises tardives** :
+  - jours de retard comptés en jours ouvrés ;
+  - motif écrit obligatoire pour une attestation faite par une personne ;
+  - entrée dédiée au journal d'audit.
+- **Ponctualité sur 12 mois** par filiale : remises à l'heure, tardives, manquantes.
+- **Dossier « Production d'une obligation » (OBL)** pour les rapports et déclarations qui ne passent pas par un état :
+  - ouverture automatique avant l'échéance (7, 15, 20 ou 30 jours selon la périodicité, ou `preparation_jours`) ;
+  - préparation, relecture par une autre personne, transmission à quatre yeux, remise attestée ;
+  - échéance soldée dans le calendrier de la filiale.
+- **Dépôt des états** : il solde désormais l'échéance de la filiale qui a déposé tous ses états, à la date du dépôt (tardive si après l'échéance), sans attendre les autres filiales.
+- **Pack UMOA** : échéances des états financiers fixées par l'instruction n° 035-11-2016, article 6 (annuels avant le 30 juin ; individuels du premier semestre au 31 août ; consolidés au 30 septembre). Nouvelle règle `seulement` pour viser certaines périodes d'une périodicité.
+- **Règles d'échéance contrôlées** au chargement des packs et au paramétrage : bornes, date existante, mois et jour ensemble.
+- **Console** : page « Calendrier réglementaire » (Pilotage), avec grille du mois, échéances et retards, indicateurs par filiale, obligations à paramétrer, ouverture anticipée d'un dossier, attestation et export iCalendar (RFC 5545).
+- **Rappels J-15, J-5, J et retard** envoyés par filiale.
+
+### Corrigé après relecture indépendante
+- **Rappels** : ceux d'une filiale partaient aux équipes du siège. Ils sont désormais adressés à la filiale.
+- **Attestations** :
+  - une attestation existante ne peut plus être remplacée ;
+  - une attestation manuelle est refusée tant qu'un dossier de production est en cours, ce qui empêchait de contourner la transmission à quatre yeux.
+- **Date de remise** :
+  - elle doit suivre la fin de la période ;
+  - déclarée plus de 5 jours avant son attestation, elle exige un motif (sinon une date antidatée effaçait un retard) ;
+  - la console prend la date du jour du serveur.
+- **Écran « Packs réglementaires »** : il montre les remises de la filiale active.
+- **Paramétrage** : une règle « premier semestre seulement » était refusée pendant le second semestre.
+- **Divers** :
+  - ponctualité annuelle complète toute l'année ;
+  - règle « mois sans jour » refusée au lieu de faire échouer le calendrier ;
+  - lignes iCalendar jamais au-delà de 75 octets ;
+  - données de démonstration qui n'écrasent plus d'attestations ;
+  - `preparation_jours: 0` respecté ;
+  - attestation manuelle réservée aux rôles métier ;
+  - réalisation à la date illisible tolérée.
+
+### Vérifié
+- 19 tests dédiés ; suite SOVRA Core complète.
+- Console compilée ; accessibilité WCAG 2.2 AA de la nouvelle page en thèmes sombre et clair.
+
+### Limites
+- Les échéances sont celles des packs et du paramétrage de la banque, à vérifier à la recette, en particulier celles « à confirmer ».
+- L'export iCalendar est un fichier à réimporter, pas un abonnement.
+- Après la mise à jour, une période ouverte au siège peut recevoir un rappel de plus (nouvelle clé par filiale).
+
 ## 3.52.0 — Tests de résistance
 
 Nouveau chantier. Documentation : [docs/tests-de-resistance.md](docs/tests-de-resistance.md). Contenu réglementaire paraphrasé, pas un avis juridique.
