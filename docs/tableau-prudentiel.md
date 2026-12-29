@@ -1,6 +1,6 @@
 # Tableau de bord prudentiel
 
-Une vue unique, pour la direction et le comité des risques, des quatre contrôles prudentiels de SOVRA, filiale par filiale :
+Une vue unique, pour la direction et le comité des risques, des cinq contrôles prudentiels de SOVRA, filiale par filiale :
 
 | Domaine | Contrôle | Indicateur clé affiché |
 |---|---|---|
@@ -8,6 +8,7 @@ Une vue unique, pour la direction et le comité des risques, des quatre contrôl
 | Liquidité réglementaire | [docs/liquidite-reglementaire.md](liquidite-reglementaire.md) | ratio de liquidité le plus proche de son minimum et état de la constitution des réserves |
 | Grands risques | [docs/grands-risques.md](grands-risques.md) | plus forte exposition rapportée aux fonds propres, limite, nombre de grands risques |
 | Créances en souffrance | [docs/creances-en-souffrance.md](creances-en-souffrance.md) | taux de créances en souffrance et insuffisance de dépréciation (devise du plus gros encours) |
+| Risque de change | [docs/risque-de-change.md](risque-de-change.md) | position globale rapportée aux fonds propres, limite globale et plus forte position par devise |
 
 Le tableau **ne recalcule rien** : il reprend les résultats des contrôles, tels qu'ils s'affichent sur leurs pages.
 
@@ -36,5 +37,5 @@ Rôles : direction, conformité, responsable, analyste risques. Dans un groupe, 
 
 ## Limites connues
 
-- Le tableau est aussi à jour que les contrôles qu'il reprend (mêmes données, mise en cache de 10 minutes ; les quatre contrôles tournent en parallèle, chacun borné à 2 minutes).
+- Le tableau est aussi à jour que les contrôles qu'il reprend (mêmes données, mise en cache de 10 minutes ; les cinq contrôles tournent en parallèle, chacun borné à 2 minutes).
 - Un domaine dont le connecteur n'est pas raccordé apparaît « indisponible » : c'est voulu.

@@ -2,6 +2,49 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.54.0 — Risque de change
+
+Nouveau chantier. Documentation : [docs/risque-de-change.md](docs/risque-de-change.md). Contenu réglementaire paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Nouvelle opération `positions_change`** du profil `expositions_risques` (capacité `risques.positions_change`), en lecture seule : positions de bilan et de hors-bilan signées par devise et par jour, et cours retenu par la banque.
+- **Mesure** :
+  - contre-valeur, pondération et rapport aux fonds propres de chaque devise ;
+  - position globale : la plus élevée des sommes des positions pondérées longues ou courtes ;
+  - historique de la position globale.
+- **Limites** :
+  - **CEMAC** (règlement COBAC R-2003/02) : 15 % des fonds propres nets par devise, 45 % pour la position globale. Pondérations : 100 % hors zone franc, euro 15 %, franc CFA de l'UMOA et franc comorien 10 %. Les sources divergent sur le franc CFA de l'UMOA : la lecture la plus prudente est retenue et signalée à confirmer.
+  - **UMOA** : aucune limite de position dans les textes repris. SOVRA applique les **limites internes** de la banque et signale toute dimension non jugée.
+  - Plus strict seulement : limites plus basses, pondérations plus hautes.
+- **Écarts** : limite par devise ou globale dépassée, position illisible, limite proche, limites non paramétrées, données manquantes ou périmées. Il n'y a qu'un dossier par épisode de dépassement.
+- **Dossier « Risque de change » (CHG)** : analyse de la trésorerie, note rédigée par l'IA, revue des risques, mesure décidée à quatre yeux (couverture à terme, cession ou achat de devises, limite interne), clôture avec la référence de l'opération.
+- **Simulation** d'un achat ou d'une vente de devises sur les rapports, sans rien modifier.
+- **Tableau de bord prudentiel** : le risque de change devient son cinquième domaine (non affiché tant que les positions ne sont pas raccordées).
+- **Console** : page « Risque de change » (Métier), avec positions et jauges par devise, position globale et historique, simulation, écarts.
+
+### Corrigé après relecture indépendante
+- **Ligne datée dans le futur** : elle devenait la date de référence et masquait toutes les autres positions (un dépassement disparaissait). Elle est maintenant écartée et signalée.
+- **Lignes sans devise ou sans date lisible** : elles étaient écartées sans alerte. Elles sont signalées en gravité élevée.
+- **Montant illisible ou ambigu** : il pouvait être lu comme zéro (« N/A ») ou de travers (« 12.500 »). Il rend désormais la position illisible.
+- **Un dossier par épisode** : même quand le début de l'épisode sort de l'historique lu ou que la lecture est tronquée, un seul dossier reste ouvert pour une même règle et une même devise. Il n'y a jamais d'ouverture automatique sur une lecture tronquée. Les fonds propres sont lus sur toute la période utile, et la démonstration est ancrée sur une date fixe.
+- **Limites internes partielles** : elles affichaient « conforme » sans rien juger. Elles signalent maintenant les devises et la position globale non jugées.
+- **Devise disparue d'un jour à l'autre** : elle est signalée.
+- **Fonds propres** : nuls ou négatifs au dernier arrêté, ils ne sont plus remplacés par un montant ancien ; un arrêté de plus de 100 jours est signalé.
+- **Console et simulation** :
+  - une position illisible apparaît comme telle et rend la position globale « incomplète » ;
+  - la simulation est refusée tant qu'une devise est illisible ;
+  - aucun badge vert sans limite.
+
+### Vérifié
+- 20 tests dédiés ; suite SOVRA Core complète.
+- Console compilée ; accessibilité WCAG 2.2 AA de la nouvelle page en thèmes sombre et clair.
+
+### Limites
+- **Cours** : SOVRA prend ceux que la banque retient ; ils doivent être transmis au format décimal, sans séparateur de milliers.
+- **Options de change** : elles sont comprises dans la position de hors-bilan telle que la banque la déclare.
+- **Exigence en fonds propres** : celle du risque de marché (UMOA) n'est pas recalculée ici.
+- **Démonstration UMOA** : limites internes fictives (10 % par devise, 30 % au total).
+
 ## 3.53.0 — Calendrier réglementaire
 
 Nouveau chantier. Documentation : [docs/calendrier-reglementaire.md](docs/calendrier-reglementaire.md). Contenu réglementaire paraphrasé, pas un avis juridique.

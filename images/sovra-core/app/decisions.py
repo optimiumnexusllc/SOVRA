@@ -95,6 +95,9 @@ DEFAUT = {
         # transmission d'un rapport ou d'une déclaration réglementaire : une personne hors du dossier, puis la
         # direction (comme le dépôt d'un état)
         "decision_transmission": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # risque de change (couverture, cession ou achat de devises, limite interne, ou aucune mesure face à une
+        # limite dépassée) : une personne hors du dossier, puis la direction
+        "decision_change": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -120,6 +123,7 @@ LIBELLES_TYPES = {
     "decision_solvabilite": "Mesure de solvabilité",
     "decision_resistance": "Mesure issue d'un test de résistance",
     "decision_transmission": "Transmission d'un rapport réglementaire",
+    "decision_change": "Mesure de risque de change",
     "autre": "Action", "*": "Autres demandes"}
 
 

@@ -62,6 +62,7 @@ ENTITIES = {
     "fonds_propres": ["date_arrete", "fonds_propres_base", "fonds_propres_nets", "devise"],
     "solvabilite_arrete": ["date_arrete", "capitaux_propres_base", "fonds_propres_base", "fonds_propres_total",
                            "actifs_ponderes", "apr_credit", "apr_operationnel", "apr_marche", "exposition_levier", "devise"],
+    "position_change": ["date_arrete", "devise", "position_bilan", "position_hors_bilan", "cours", "devise_locale"],
     "impaye_credit": ["reference_credit", "client_id", "client", "encours", "impaye", "devise", "jours_retard",
                       "nb_echeances_impayees", "date_arrete", "agence"],
 }
@@ -75,6 +76,9 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
            "denominateur", "exposition_brute", "exposition_retenue", "fonds_propres_base", "fonds_propres_nets",
            "capitaux_propres_base", "fonds_propres_total", "actifs_ponderes", "apr_credit", "apr_operationnel",
            "apr_marche", "exposition_levier"}
+# positions de change et « cours » NE SONT PAS normalisés ici : « 655.957 » (euro) serait lu 655 957, et un montant
+# illisible (« N/A ») deviendrait vide ; le module du change les lit lui-même et signale tout ce qui est ambigu
+# ou illisible (app/change.py)
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -130,6 +134,8 @@ CAPABILITIES = {
                                                   "propres nets (depuis)"),
     "prudentiel.solvabilite": ("solvabilite_arrete", "Éléments de solvabilité par arrêté : fonds propres (CET1, T1, "
                                                      "total ou nets), actifs pondérés, exposition de levier (depuis)"),
+    "risques.positions_change": ("position_change", "Positions de change par devise et par jour : bilan et hors-bilan "
+                                                    "signés (longue > 0), cours contre la monnaie locale (depuis)"),
     "credit.impayes": ("impaye_credit", "Crédits en retard de paiement à la date d'arrêté (jours_min, limite)"),
 }
 

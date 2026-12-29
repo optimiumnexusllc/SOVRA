@@ -1,6 +1,6 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des quatre contrôles prudentiels de SOVRA :
+Assemble, SANS RIEN RECALCULER, les résultats des cinq contrôles prudentiels de SOVRA (risque de change compris, 3.54) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -23,6 +23,7 @@ DOMAINES = {
     "liquidite": {"libelle": "Liquidité réglementaire", "page": "liquidite", "chaine": "liquidite"},
     "grands_risques": {"libelle": "Grands risques", "page": "grands-risques", "chaine": "grands_risques"},
     "creances": {"libelle": "Créances en souffrance", "page": "creances", "chaine": "creances"},
+    "change": {"libelle": "Risque de change", "page": "change", "chaine": "change"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -118,6 +119,16 @@ def indicateur(dom, bloc):
         return {"libelle": "Plus forte exposition", "valeur": _fp(gs[0]["ratio"]),
                 "detail": f"{gs[0].get('groupe')} ; limite {_seuil(lim)} ; {s.get('grands_risques', 0)} grand(s) risque(s)",
                 "brut": gs[0]["ratio"], "limite": lim}
+    if dom == "change":
+        if bloc.get("ratio_global") is None:
+            return None
+        lim = (bloc.get("limites") or {}).get("globale")
+        pire = (bloc.get("devises") or [None])[0]
+        return {"libelle": "Position globale de change", "valeur": _fp(bloc["ratio_global"]),
+                "detail": (f"limite {_seuil(lim)}" if lim is not None else "aucune limite globale")
+                + (f" ; plus forte : {pire['devise']} {_fp(pire['ratio'])}" if pire and pire.get("ratio") is not None
+                   else "") + f" ; au {bloc.get('date_arrete') or '—'}",
+                "brut": bloc["ratio_global"], "limite": lim}
     if dom == "creances":
         pd = [x for x in bloc.get("par_devise") or [] if x.get("encours_brut")]
         if not pd:
@@ -196,6 +207,8 @@ def synthese(resultats, dossiers, auj, voir, normaliser=None, attendues=()):
     for f, x in sorted(par_f.items(), key=lambda t: str(t[0] or "")):
         doms = {}
         for dom, meta in DOMAINES.items():
+            if dom not in resultats:
+                continue              # domaine non suivi par cette instance (ni calculé, ni désactivé)
             src = x["domaines"].get(dom)
             anoms = src["anomalies"] if src else []
             ind = indicateur(dom, src["bloc"]) if src else None

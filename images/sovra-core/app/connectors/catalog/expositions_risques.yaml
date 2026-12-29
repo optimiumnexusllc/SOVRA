@@ -8,7 +8,11 @@
 #     devise des fonds propres (SOVRA ne convertit rien) ;
 #   • fonds_propres : fonds propres de base (T1, UMOA) et fonds propres nets (CEMAC) à chaque arrêté ;
 #   • solvabilite : pour chaque arrêté, fonds propres de base durs (CET1 / capitaux propres), de base (T1), totaux
-#     (UMOA) ou nets (CEMAC), actifs pondérés (total et détail crédit, opérationnel, marché), exposition de levier.
+#     (UMOA) ou nets (CEMAC), actifs pondérés (total et détail crédit, opérationnel, marché), exposition de levier ;
+#   • positions_change : pour chaque jour et chaque devise, position de bilan et de hors-bilan SIGNÉES (longue > 0,
+#     courte < 0) exprimées dans la devise, et cours de la devise contre la monnaie locale retenu par la banque
+#     (comptes de position de change 3757 / 937 du plan comptable bancaire, ou état de position de la salle des
+#     marchés) ; plusieurs lignes d'une même devise et d'un même jour s'additionnent.
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
 # Lecture seule : aucune ligne de crédit n'est modifiée par ce connecteur (chaîne « grands_risques », humaine).
 nom: Expositions, fonds propres et solvabilité
@@ -50,6 +54,13 @@ modes:
                          fonds_propres_total: A_RENSEIGNER, actifs_ponderes: A_RENSEIGNER, apr_credit: A_RENSEIGNER,
                          apr_operationnel: A_RENSEIGNER, apr_marche: A_RENSEIGNER, exposition_levier: A_RENSEIGNER,
                          devise: A_RENSEIGNER}
+      positions_change:
+        capacite: risques.positions_change
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date_arrete: A_RENSEIGNER, devise: A_RENSEIGNER, position_bilan: A_RENSEIGNER,
+                         position_hors_bilan: A_RENSEIGNER, cours: A_RENSEIGNER, devise_locale: A_RENSEIGNER}
   sql:
     connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
                 utilisateur: "${env:EXPOSITIONS_DB_USER}", mot_de_passe: "${env:EXPOSITIONS_DB_PASSWORD}"}
@@ -80,3 +91,11 @@ modes:
           A_RENSEIGNER AS fonds_propres_total, A_RENSEIGNER AS actifs_ponderes, A_RENSEIGNER AS apr_credit,
           A_RENSEIGNER AS apr_operationnel, A_RENSEIGNER AS apr_marche, A_RENSEIGNER AS exposition_levier,
           A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      positions_change:
+        capacite: risques.positions_change
+        parametres: [{nom: depuis}]
+        max_lignes: 20000
+        requete: >-
+          SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS devise, A_RENSEIGNER AS position_bilan,
+          A_RENSEIGNER AS position_hors_bilan, A_RENSEIGNER AS cours, A_RENSEIGNER AS devise_locale
+          FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC

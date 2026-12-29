@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, ArrowLeftRight, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -34,11 +34,12 @@ import Solvabilite from './pages/Solvabilite'
 import Prudentiel from './pages/Prudentiel'
 import Resistance from './pages/Resistance'
 import Calendrier from './pages/Calendrier'
+import Change from './pages/Change'
 
 // pages de pilotage : rôles qui les voient (les mêmes que l'API)
 const PRUDENTIEL: readonly string[] = ['direction', 'conformite', 'responsable', 'analyste-risque']
 const ROLES_PILOTAGE: Readonly<Record<string, readonly string[]>> = {
-  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'],
+  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL,
 }
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
@@ -64,6 +65,7 @@ const NAV = [
   { id: 'liquidite', label: 'Liquidité réglementaire', icon: Droplets, section: 'Métier' },
   { id: 'grands-risques', label: 'Grands risques', icon: Network, section: 'Métier' },
   { id: 'solvabilite', label: 'Solvabilité', icon: ShieldCheck, section: 'Métier' },
+  { id: 'change', label: 'Risque de change', icon: ArrowLeftRight, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -142,6 +144,7 @@ export default function App({ config }: { config: Config }) {
       case 'prudentiel': return <Prudentiel />
       case 'resistance': return <Resistance />
       case 'calendrier': return <Calendrier />
+      case 'change': return <Change />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

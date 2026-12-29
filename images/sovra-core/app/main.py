@@ -215,6 +215,11 @@ async def lifespan(app):
     STATE["grands_risques"] = STATE["chaines"].grands_risques = GrandsRisques(bank.get("grands_risques"))
     from .solvabilite import Solvabilite
     STATE["solvabilite"] = STATE["chaines"].solvabilite = Solvabilite(bank.get("solvabilite"))
+    from .change import Change
+    # démonstration UMOA : limites internes FICTIVES (aucune limite de position dans les textes repris pour l'UMOA)
+    STATE["change"] = STATE["chaines"].change = Change(
+        bank.get("change") if bank.get("change") is not None else
+        ({"umoa": {"limite_devise": 0.10, "limite_globale": 0.30}} if settings.DEMO else None))
     from . import resistance as _resistance
     (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
      STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
@@ -230,7 +235,7 @@ async def lifespan(app):
                            depot_etat=chaine_hook, decision_creance=chaine_hook,
                            decision_liquidite=chaine_hook, decision_grand_risque=chaine_hook,
                            decision_solvabilite=chaine_hook, decision_resistance=chaine_hook,
-                           decision_transmission=chaine_hook)
+                           decision_transmission=chaine_hook, decision_change=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2711,7 +2716,8 @@ async def _prudentiel_resultats(force=False):
                   "liquidite": lambda: S["liquidite"].executer(tools.REGISTRY, None, zone_de=_zone_de,
                                                                cal=None, cal_de=_cal_de),
                   "grands_risques": lambda: S["grands_risques"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "creances": lambda: S["creances"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "creances": lambda: S["creances"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "change": lambda: S["change"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2721,8 +2727,15 @@ async def _prudentiel_resultats(force=False):
                 logging.getLogger("sovra").warning("tableau prudentiel : %s indisponible : %r", d, x)
                 x = x if isinstance(x, Exception) else RuntimeError(type(x).__name__)
             res[d] = x
+        # risque de change NON RACCORDÉ (aucune source de positions) : domaine non suivi par cette instance, plutôt
+        # qu'« indisponible » sur chaque filiale après la mise à jour
+        c = res.get("change")
+        if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
+                                                               for e in c.get("erreurs") or []) \
+                and not c.get("erreurs_filiales"):
+            res.pop("change")
         dossiers = []
-        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances"):
+        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
@@ -2792,6 +2805,83 @@ async def prudentiel_note(user=Depends(auth.require(*PRUDENTIEL_ROLES))):
     await audit.record("prudentiel.note", user.get("name"), None, filiales=s["totaux"]["filiales"])
     return Response(texte, media_type="text/markdown; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="situation-prudentielle-{s["date"]}.md"'})
+
+
+# ── Risque de change (positions par devise et position globale) ───────────────────────────────────────────────
+CHANGE_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_CHG_CACHE, _CHG_VERROU = {}, asyncio.Lock()
+
+
+async def _change_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _CHG_VERROU:
+        r = _CHG_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["change"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _CHG_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/change")
+async def change_etat(force: bool = False, user=Depends(auth.require(*CHANGE_ROLES))):
+    """Positions de change par devise, position globale, limites, historique, écarts et dossiers ouverts."""
+    r = await _change_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "change"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"],
+                                 "issue": d.get("issue")}
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("change.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "zones": r["zones"], "erreurs": r.get("erreurs") or [],
+            "actif": S["change"].actif, "gravite_ouverture": S["change"].p["gravite_min"],
+            "marge_alerte": S["change"].p["marge_alerte"],
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirChange(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/change/ouvrir")
+async def change_ouvrir(body: _OuvrirChange, user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _change_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_change
+    try:
+        d = await (await _chaines()).creer("change", donnees_change(a), user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerChange(BaseModel):
+    devise: str = Field(min_length=3, max_length=3)
+    montant: float = Field(ge=-1e15, le=1e15)
+
+
+@app.post("/api/change/simuler")
+async def change_simuler(body: _SimulerChange, user=Depends(auth.require(*CHANGE_ROLES))):
+    """Effet d'une opération de change (achat > 0, vente < 0, montant dans la devise) sur les rapports. Ne modifie
+    rien."""
+    from .change import simuler
+    r = await _change_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))), None)
+    if f is None:
+        raise HTTPException(404, "aucune position de change pour votre filiale")
+    res = simuler(f, S["change"].regs[f["zone"]], body.devise, body.montant)
+    await audit.record("change.simulation", user.get("name"), None, devise=body.devise.upper(), depasse=res.get("depasse"))
+    return res
 
 
 # ── Tests de résistance (scénarios de choc sur les résultats des contrôles prudentiels) ─────────────────────────
