@@ -213,6 +213,8 @@ async def lifespan(app):
         ({"cemac": {"calendrier": calendrier_demo()}} if settings.DEMO else None))
     from .grands_risques import GrandsRisques
     STATE["grands_risques"] = STATE["chaines"].grands_risques = GrandsRisques(bank.get("grands_risques"))
+    from .solvabilite import Solvabilite
+    STATE["solvabilite"] = STATE["chaines"].solvabilite = Solvabilite(bank.get("solvabilite"))
 
     async def chaine_hook(phase, a):
         # seules les demandes créées par le moteur des chaînes (jamais une proposition de l'IA qui imiterait le payload)
@@ -223,7 +225,8 @@ async def lifespan(app):
                            revue_kyc=chaine_hook, restructuration_credit=chaine_hook, geste_fidelisation=chaine_hook,
                            commande_fonds=chaine_hook, regularisation_comptable=chaine_hook,
                            depot_etat=chaine_hook, decision_creance=chaine_hook,
-                           decision_liquidite=chaine_hook, decision_grand_risque=chaine_hook)
+                           decision_liquidite=chaine_hook, decision_grand_risque=chaine_hook,
+                           decision_solvabilite=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2430,6 +2433,84 @@ async def grands_risques_etat(force: bool = False, user=Depends(auth.require(*GR
                          for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))],
             "anomalies": [{k: v for k, v in a.items() if k != "mis_en_cause"} | {"dossier": dossiers.get(a["cle"])}
                           for a in visibles]}
+
+
+SOLVABILITE_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_SOL_CACHE, _SOL_VERROU = {}, asyncio.Lock()
+
+
+async def _solvabilite_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _SOL_VERROU:
+        r = _SOL_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["solvabilite"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _SOL_CACHE[f or "*"] = r
+    return r
+
+
+class _OuvrirSolvabilite(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/solvabilite/ouvrir")
+async def solvabilite_ouvrir(body: _OuvrirSolvabilite, user=Depends(auth.require("conformite", "responsable",
+                                                                                 "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _solvabilite_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_solvabilite
+    try:
+        d = await (await _chaines()).creer("solvabilite", donnees_solvabilite(a), user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerSolvabilite(BaseModel):
+    apr_supplementaire: float = Field(default=0, ge=-1e16, le=1e16)
+    variation_fonds_propres: float = Field(default=0, ge=-1e16, le=1e16)
+    exposition_supplementaire: float | None = Field(default=None, ge=-1e16, le=1e16)
+
+
+@app.post("/api/solvabilite/simuler")
+async def solvabilite_simuler(body: _SimulerSolvabilite, user=Depends(auth.require(*SOLVABILITE_ROLES))):
+    """Effet d'un nouveau concours (actifs pondérés) ou d'une variation des fonds propres sur les ratios. Ne modifie
+    rien."""
+    from .solvabilite import simuler
+    r = await _solvabilite_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))), None)
+    if f is None:
+        raise HTTPException(404, "aucune donnée de solvabilité pour votre filiale")
+    res = simuler(f, body.apr_supplementaire, body.variation_fonds_propres, body.exposition_supplementaire)
+    await audit.record("solvabilite.simulation", user.get("name"), None, sous_minimum=res.get("sous_minimum"))
+    return res
+
+
+@app.get("/api/solvabilite")
+async def solvabilite_etat(force: bool = False, user=Depends(auth.require(*SOLVABILITE_ROLES))):
+    """Ratios de fonds propres et de levier, coussins, capacité de croissance, écarts et dossiers ouverts."""
+    r = await _solvabilite_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "solvabilite"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"],
+                                 "issue": d.get("issue")}
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("solvabilite.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "zones": r["zones"], "erreurs": r.get("erreurs") or [],
+            "actif": S["solvabilite"].actif, "gravite_ouverture": S["solvabilite"].p["gravite_min"],
+            "marge_points": S["solvabilite"].p["marge_points"], "horizon_jours": S["solvabilite"].p["horizon_jours"],
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
 
 
 COURRIELS_ROLES = ("conseiller", "responsable", "conformite", "direction")

@@ -2,6 +2,40 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.50.0 — Solvabilité : ratios de fonds propres et de levier (UMOA, CEMAC)
+
+Nouveau chantier. Documentation : [docs/solvabilite.md](docs/solvabilite.md). Contenu réglementaire paraphrasé, pas un avis juridique : la banque vérifie chaque minimum à la recette et ajoute les coussins qui la concernent.
+
+### Ce qui est livré
+- **Nouvelle opération `solvabilite`** du profil `expositions_risques` (capacité `prudentiel.solvabilite`), en lecture seule : fonds propres de base durs, de base, totaux ou nets, actifs pondérés et leur détail, exposition de levier, par arrêté.
+- **Ratios recalculés à chaque arrêté** et comparés aux minima de la zone, volant de conservation compris :
+  - UMOA : CET1 7,5 %, T1 8,5 %, solvabilité totale 11,5 %, levier 3 % (normes de la Commission Bancaire) ;
+  - CEMAC : capitaux propres 7 %, fonds propres de base 8,5 %, fonds propres nets 10,5 % (R-2016/03 et volant de conservation, tels que la COBAC les rapporte) ; levier à saisir.
+- **Coussin de chaque ratio**, **capacité de croissance** des actifs pondérés (ou actifs pondérés à réduire), **tendance projetée** jusqu'au minimum (indicative), contrôles de cohérence.
+- **Simulation** d'un nouveau concours ou d'une variation des fonds propres (`POST /api/solvabilite/simuler`, bloc de la console), sans rien modifier.
+- **Minima seulement plus stricts** : un minimum plus bas empêche SOVRA de démarrer.
+- **Nouvelle chaîne « Solvabilité »** (préfixe SOL) : analyse de la direction financière, note rédigée par l'IA, revue des risques, décision `decision_solvabilite` à quatre yeux (augmentation de capital, mise en réserve du résultat, réduction des actifs pondérés, dette subordonnée), clôture avec la référence de l'opération ou de la délibération.
+- **Console** : page « Solvabilité » (quatre ratios, tableau avec minima, coussins et courbes, éléments de l'arrêté, capacité, simulation, écarts et dossiers).
+- **Démonstration** cohérente avec les grands risques (mêmes fonds propres), UMOA ou CEMAC : ratio total en baisse jusque dans la marge d'alerte, franchissement projeté.
+- Packs UMOA et CEMAC complétés ; documentation des chaînes mise à jour (treize chaînes).
+
+### Corrigé après relecture indépendante
+- **Dernier arrêté écarté pour un détail illisible** : un seul champ facultatif illisible (détail des actifs pondérés) faisait écarter tout l'arrêté, et les ratios du mois précédent s'affichaient à sa place sans alerte. Le détail illisible est maintenant seulement ignoré, et un dernier arrêté illisible est signalé en gravité élevée.
+- **Levier simulé sur les actifs pondérés** : l'exposition de levier n'est pas pondérée. Elle se saisit désormais à part ; sans elle, le levier n'est pas simulé.
+- **Ratio non calculable** : traité comme une règle sévère (motif et quatre yeux pour « aucune mesure »).
+- **Fusion de déclarations** : détail repris de la ligne retenue ; déclarations en devises différentes écartées au lieu d'être mêlées.
+- **Clés** : un arrêté sans valeur ne rompt plus l'épisode ; un franchissement projeté garde sa clé tant que la baisse continue.
+- **Divers** : lecture tronquée signalée en gravité élevée et requête triée par date décroissante ; montant jamais négatif ; zone inconnue journalisée ; pourcentages tronqués à l'affichage (7,49 %, jamais 7,50 % sous un minimum de 7,5 %) ; console : ratio sous le minimum en rouge, actifs pondérés à réduire au lieu d'une capacité négative, espaces insécables acceptés dans la simulation.
+
+### Vérifié
+- 31 tests dédiés ; suite SOVRA Core complète.
+- Console compilée ; accessibilité WCAG 2.2 AA de la nouvelle page en thèmes sombre et clair.
+
+### Limites
+- SOVRA contrôle les ratios sur les montants de la banque ; il ne refait ni les déductions ni les pondérations.
+- La projection est linéaire et indicative ; la capacité de croissance suppose des fonds propres constants et ignore le levier.
+- Le levier CEMAC est à saisir d'après le texte applicable.
+
 ## 3.49.0 — Limites levées : jours ouvrés de chaque filiale, démonstration CEMAC
 
 Tour consacré aux limites documentées des versions précédentes.

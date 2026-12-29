@@ -2098,9 +2098,184 @@ GRANDS_RISQUES = {
     ],
 }
 
+# ══ Chaîne 13 : solvabilité (ratios de fonds propres et de levier) ═══════════════════════════
+REGLES_SOLVABILITE = ["ratio_sous_minimum", "ratio_franchissement_projete", "ratio_non_calculable", "arrete_illisible",
+                      "ratio_marge_faible", "incoherence", "donnee_manquante", "donnee_perimee", "autre"]
+# un ratio qu'on ne peut pas calculer peut cacher un minimum franchi : traité comme une règle sévère
+REGLES_SOL_SEVERES = ("ratio_sous_minimum", "ratio_franchissement_projete", "ratio_non_calculable", "arrete_illisible")
+MESURES_SOLVABILITE = ["augmentation_capital", "mise_en_reserve_resultat", "reduction_actifs_ponderes",
+                       "dette_subordonnee", "correction_donnees", "aucune_mesure"]
+MESURES_SOL_ENGAGEANTES = ("augmentation_capital", "mise_en_reserve_resultat", "reduction_actifs_ponderes",
+                           "dette_subordonnee")
+LIBELLES_MESURES_SOL = {"augmentation_capital": "Augmentation de capital",
+                        "mise_en_reserve_resultat": "Mise en réserve du résultat (dividende réduit ou suspendu)",
+                        "reduction_actifs_ponderes": "Réduction des actifs pondérés",
+                        "dette_subordonnee": "Émission de dette subordonnée",
+                        "aucune_mesure": "Aucune mesure face à un minimum de fonds propres franchi ou menacé",
+                        "correction_donnees": "Écart attribué aux données face à un minimum franchi ou menacé"}
+
+
+async def _sol_note(ch, d):
+    x = d["donnees"]
+    gabarit = "\n".join([
+        f"## Note de solvabilité — {x['titre_dossier']}",
+        f"Ratio : {x.get('objet') or 'non précisé'} ; règle « {x['regle']} »"
+        + (f" ; montant en cause : {montant(x['montant'], x.get('devise') or '')}" if float(x.get("montant") or 0) > 0
+           else "") + ".",
+        "",
+        "### Constat",
+        x["constat"],
+        "",
+        "### Analyse de la direction financière",
+        x["analyse"],
+        f"Cause retenue : {x['cause']} ; mesure proposée : {x['mesure_proposee']}"
+        + (f" ; montant : {montant(x['montant_propose'], x.get('devise') or '')}"
+           if float(x.get("montant_propose") or 0) > 0 else "") + ".",
+        "",
+        "### À décider",
+        "- Avis de la revue des risques : mesure retenue et montant ; toute mesure engageante est décidée à quatre yeux "
+        "puis mise en œuvre par la banque (et, le cas échéant, par ses organes sociaux), sa référence attestée dans le "
+        "dossier.",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "objet", "constat", "analyse", "cause",
+                                               "mesure_proposee", "montant_propose", "montant", "devise")},
+                       ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note de solvabilité pour la revue des risques, sans "
+                                        "conclure à sa place ; n'invente aucun chiffre.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _sol_apres_revue(ch, d):
+    x = d["donnees"]
+    x.pop("montant_decision", None)
+    if x["avis"] in MESURES_SOL_ENGAGEANTES:
+        m = float(x.get("montant_retenu") or 0)
+        if m <= 0:
+            raise ChaineError("mesure de fonds propres ou de réduction des actifs pondérés : la revue doit indiquer le "
+                              "montant retenu")
+        x["devise"] = x.get("devise_retenue") or x.get("devise")
+        if not x.get("devise"):
+            raise ChaineError("devise à retenir par la revue (elle fixe les signatures)")
+        x["montant_decision"] = m
+    if x["avis"] in ("aucune_mesure", "correction_donnees") and x.get("regle") in REGLES_SOL_SEVERES \
+            and len((x.get("motif") or "").strip()) < 40:
+        raise ChaineError("aucune mesure (ou simple correction des données) face à un minimum de fonds propres franchi "
+                          "ou menacé : motif écrit obligatoire (40 caractères au moins), engageant la revue, puis "
+                          "décision à quatre yeux")
+
+
+def _sol_decision_requise(d):
+    x = d["donnees"]
+    return x.get("avis") in MESURES_SOL_ENGAGEANTES or (x.get("avis") in ("aucune_mesure", "correction_donnees")
+                                                         and x.get("regle") in REGLES_SOL_SEVERES)
+
+
+def _sol_demande(ch, d):
+    x = d["donnees"]
+    m = float(x.get("montant_decision") or 0)
+    return {"kind": "decision_solvabilite",
+            "risk": "eleve" if x["avis"] in ("aucune_mesure", "correction_donnees", "augmentation_capital")
+            or x["regle"] == "ratio_sous_minimum" else "modere",
+            "title": f"{LIBELLES_MESURES_SOL[x['avis']]} — {x.get('objet') or x['regle']} — {d['reference']}"
+                     + (f" — {montant(m, x.get('devise') or '')}" if m > 0 else ""),
+            "summary": f"Règle {x['regle']} ; cause retenue par la direction financière : {x['cause']} ; mesure "
+                       f"proposée : {x['mesure_proposee']} ; avis de la revue : {x['avis']}. Une fois approuvée, la "
+                       f"mesure est mise en œuvre par la banque (organes sociaux compris) puis attestée dans le "
+                       f"dossier." + DETAIL,
+            **({"montant": m, "devise": x.get("devise"), "montant_source": "revue"} if m > 0 and x.get("devise") else {})}
+
+
+def _sol_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if x["issue"] == "mesure_executee":
+        if x.get("avis") not in MESURES_SOL_ENGAGEANTES:
+            raise ChaineError("issue « mesure exécutée » : l'avis de la revue doit retenir une mesure")
+        if dec.get("decision") != "approuvee":
+            raise ChaineError("mesure exécutée sans décision approuvée à quatre yeux")
+        if len(x.get("reference_operation") or "") < 3:
+            raise ChaineError("référence de l'opération ou de la délibération obligatoire")
+    if x["issue"] == "donnees_corrigees":
+        if x.get("avis") != "correction_donnees":
+            raise ChaineError("issue « données corrigées » : l'avis de la revue doit être « correction des données »")
+        if _sol_decision_requise(d) and dec.get("decision") != "approuvee":
+            raise ChaineError("écart attribué aux données face à un minimum franchi ou menacé : décision approuvée à "
+                              "quatre yeux obligatoire")
+    if x["issue"] == "sans_suite":
+        if x.get("avis") != "aucune_mesure":
+            raise ChaineError("issue « sans suite » : l'avis de la revue doit être « aucune mesure »")
+        if _sol_decision_requise(d) and dec.get("decision") != "approuvee":
+            raise ChaineError("aucune mesure face à un minimum franchi ou menacé : décision approuvée à quatre yeux "
+                              "obligatoire")
+
+
+SOLVABILITE = {
+    "id": "solvabilite", "nom": "Solvabilité", "titre": "Ratios de fonds propres et de levier", "prefixe": "SOL",
+    "description": "Ratio de fonds propres sous le minimum ou en voie de le franchir : analyse de la direction "
+                   "financière, note rédigée, revue des risques, mesure décidée à quatre yeux et mise en œuvre par la "
+                   "banque.",
+    "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 15,
+    "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure mise en œuvre",
+               "donnees_corrigees": "Données corrigées"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "regle", "libelle": "Règle", "type": "choix", "obligatoire": True, "choix": REGLES_SOLVABILITE},
+             {"id": "gravite", "libelle": "Gravité", "type": "choix", "obligatoire": True,
+              "choix": ["normale", "elevee", "critique"]},
+             {"id": "constat", "libelle": "Constat", "obligatoire": True, "min_car": 10, "max_car": 2000},
+             {"id": "objet", "libelle": "Ratio", "max_car": 120},
+             {"id": "montant", "libelle": "Montant en cause (fonds propres manquants ou coussin)", "type": "nombre",
+              "min": 0},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence de l'anomalie", "max_car": 200}]},
+        {"id": "analyse", "titre": "Analyse de la direction financière", "type": "saisie",
+         "roles": ["responsable", "analyste-risque"], "sla_jours": 5, "autre_que": ["signalement"], "champs": [
+             {"id": "analyse", "libelle": "Analyse (croissance des actifs pondérés, résultat, plan de capital)",
+              "obligatoire": True, "min_car": 40, "max_car": 4000},
+             {"id": "cause", "libelle": "Cause", "type": "choix", "obligatoire": True,
+              "choix": ["croissance_credits", "pertes", "distribution_dividendes", "deductions_fonds_propres",
+                        "erreur_donnees", "autre"]},
+             {"id": "mesure_proposee", "libelle": "Mesure proposée", "type": "choix", "obligatoire": True,
+              "choix": MESURES_SOLVABILITE},
+             {"id": "montant_propose", "libelle": "Montant proposé", "type": "nombre", "min": 0, "defaut": 0}]},
+        {"id": "note", "titre": "Note de solvabilité (brouillon IA)", "type": "ia", "fn": _sol_note},
+        {"id": "revue", "titre": "Revue des risques", "type": "saisie", "roles": ["conformite", "analyste-risque"],
+         "sla_jours": 3, "relit": "note", "autre_que": ["analyse"], "apres": _sol_apres_revue, "champs": [
+             {"id": "note_validee", "libelle": "Note relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Mesure retenue", "type": "choix", "obligatoire": True,
+              "choix": MESURES_SOLVABILITE},
+             {"id": "motif", "libelle": "Motif (obligatoire si aucune mesure ou correction des données face à un "
+              "minimum franchi ou menacé)", "max_car": 2000},
+             {"id": "montant_retenu", "libelle": "Montant retenu par la revue", "type": "nombre", "min": 0},
+             {"id": "devise_retenue", "libelle": "Devise retenue", "type": "choix", "choix": DEVISES}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 3,
+         "si": _sol_decision_requise, "demande": _sol_demande, "si_refus": {"retour": "analyse"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 5,
+         "termine": "sans_suite", "apres": _sol_apres_cloture, "autre_que": ["analyse", "revue"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["sans_suite", "mesure_executee", "donnees_corrigees"]},
+             {"id": "reference_operation", "libelle": "Référence de l'opération ou de la délibération",
+              "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10,
+              "max_car": 2000}]},
+    ],
+}
+
 DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT,
                                     CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER, CREANCES,
-                                    LIQUIDITE, GRANDS_RISQUES)}
+                                    LIQUIDITE, GRANDS_RISQUES, SOLVABILITE)}
+
+
+def donnees_solvabilite(a):
+    """Données d'un dossier « solvabilite » préparées par le SERVEUR à partir d'une anomalie calculée."""
+    objet = a.get("libelle_ratio") or a.get("ratio")
+    dev = str(a.get("devise") or "").upper() or None
+    return {"titre_dossier": (a["libelle"] + (f" — {objet}" if objet else ""))[:160],
+            "regle": a["regle"] if a["regle"] in REGLES_SOLVABILITE else "autre", "gravite": a["gravite"],
+            "constat": a["explication"][:2000], "objet": (objet or "")[:120] or None, "montant": a.get("montant"),
+            "devise": dev if dev in DEVISES else None, "reference_anomalie": a["cle"][:200]}
 
 
 def donnees_grands_risques(a):
@@ -2195,6 +2370,7 @@ class Chaines:
         self.creances = None     # classement des créances en souffrance (app/creances.py), branché par main
         self.liquidite = None    # liquidité réglementaire (app/liquidite.py), branchée par main
         self.grands_risques = None   # division des risques (app/grands_risques.py), branchée par main
+        self.solvabilite = None      # ratios de fonds propres (app/solvabilite.py), branchés par main
         self.zone_de = None      # filiale → zone réglementaire (umoa | cemac), fonction asynchrone branchée par main
         self.registre = None     # registre des connecteurs (lecture des états) ; par défaut celui des outils
         self.params = copy.deepcopy(PARAMETRES)
@@ -2363,7 +2539,7 @@ class Chaines:
         c = DEFINITIONS.get(chaine)
         if not c:
             raise ChaineError("chaîne inconnue")
-        if chaine in ("creances", "liquidite", "grands_risques") and not confiance:
+        if chaine in ("creances", "liquidite", "grands_risques", "solvabilite") and not confiance:
             # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
             # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
             donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
@@ -2433,7 +2609,7 @@ class Chaines:
         cfg = self.params["ouverture_auto"]
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
                    "controles": 0, "etats": 0, "courriels": 0, "creances": 0, "liquidite": 0,
-                   "grands_risques": 0,
+                   "grands_risques": 0, "solvabilite": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -2550,6 +2726,7 @@ class Chaines:
         reste = await self._ouvrir_creances(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_liquidite(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_grands_risques(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_solvabilite(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_etats(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_courriels(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
@@ -2560,6 +2737,7 @@ class Chaines:
                            commandes=rapport["commandes"], controles=rapport["controles"], etats=rapport["etats"],
                            courriels=rapport["courriels"], creances=rapport["creances"],
                            liquidite=rapport["liquidite"], grands_risques=rapport["grands_risques"],
+                           solvabilite=rapport["solvabilite"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -2905,6 +3083,47 @@ class Chaines:
                                           f"{self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_solvabilite(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Dossier pour chaque écart de solvabilité de gravité suffisante. Clé stable : règle, ratio, début de
+        l'épisode ou mois de l'arrêté."""
+        if self.solvabilite is None or not self.solvabilite.actif or reste <= 0:
+            return reste
+        gravites = ["normale", "elevee", "critique"]
+        seuil = gravites.index(self.solvabilite.p["gravite_min"])
+        await renouveler()
+        try:
+            r = await self.solvabilite.executer(registre, None, zone_de=self.zone_de)
+        except Exception as e:
+            rapport["erreurs"].append(f"suivi de la solvabilité indisponible ({type(e).__name__})")
+            return reste
+        await renouveler()
+        rapport["erreurs"].extend(e for e in r.get("erreurs") or [] if not e.startswith("aucune source"))
+        deja = set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "solvabilite"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+        for a in r["anomalies"]:
+            if reste <= 0:
+                break
+            if gravites.index(a["gravite"]) < seuil or not dans(a.get("filiale")):
+                continue
+            donnees = donnees_solvabilite(a)
+            k = self._cle(None, "solvabilite", a.get("filiale"), donnees)
+            if k in deja:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("solvabilite", donnees, a.get("filiale"), {
+                    "type": "suivi_solvabilite", "libelle": f"règle « {a['libelle']} »"}, k)
+                deja.add(k)
+                rapport["solvabilite"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"anomalie de solvabilité non ouverte ({type(e).__name__}) : "
+                                          f"{self._sans_valeur(e)}")
+        return reste
+
     async def _ouvrir_etats(self, cfg, rapport, registre, dans, reste, renouveler):
         """Revue de chaque état du jeu dès qu'il est produit pour la dernière période close (le plus tôt possible avant
         l'échéance). Jamais deux revues pour un même état, une même période et une même filiale ; une revue abandonnée
@@ -3069,6 +3288,7 @@ class Chaines:
                   "creances": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('credit_id')}",
                   "liquidite": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "grands_risques": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
+                  "solvabilite": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -3082,7 +3302,8 @@ class Chaines:
 
     async def _deja_suivi(self, chaine, filiale, donnees):
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
-                          "revue_etat", "creances", "liquidite", "grands_risques"):
+                          "revue_etat", "creances", "liquidite", "grands_risques",
+                          "solvabilite"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -3375,7 +3596,7 @@ class Chaines:
     async def _terminer(self, d, issue, par, statut="termine"):
         c = DEFINITIONS[d["chaine"]]
         if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances",
-                           "liquidite", "grands_risques") \
+                           "liquidite", "grands_risques", "solvabilite") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

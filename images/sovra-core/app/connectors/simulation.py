@@ -199,6 +199,10 @@ def generate(entity, params, solution):
         from ..liquidite import generer_demo as _liq_demo
         from .. import settings as _st
         return _liq_demo(entity, today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity == "solvabilite_arrete":   # banque FICTIVE (solvabilité), cohérente avec les grands risques
+        from ..solvabilite import generer_demo as _sol_demo
+        from .. import settings as _st
+        return _sol_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity in ("exposition_risque", "fonds_propres"):   # banque UMOA FICTIVE (division des risques)
         from ..grands_risques import generer_demo as _gr_demo
         from .. import settings as _st

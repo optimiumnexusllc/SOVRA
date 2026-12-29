@@ -6,10 +6,12 @@
 #     division des risques (pondérations, conversion du hors-bilan, atténuations admises, CALCULÉS PAR LA BANQUE),
 #     le groupe de clients liés, la qualité de partie liée et le gestionnaire de la relation ; montants dans la
 #     devise des fonds propres (SOVRA ne convertit rien) ;
-#   • fonds_propres : fonds propres de base (T1, UMOA) et fonds propres nets (CEMAC) à chaque arrêté.
+#   • fonds_propres : fonds propres de base (T1, UMOA) et fonds propres nets (CEMAC) à chaque arrêté ;
+#   • solvabilite : pour chaque arrêté, fonds propres de base durs (CET1 / capitaux propres), de base (T1), totaux
+#     (UMOA) ou nets (CEMAC), actifs pondérés (total et détail crédit, opérationnel, marché), exposition de levier.
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
 # Lecture seule : aucune ligne de crédit n'est modifiée par ce connecteur (chaîne « grands_risques », humaine).
-nom: Expositions et fonds propres (division des risques)
+nom: Expositions, fonds propres et solvabilité
 editeur: Système de la banque
 ressource: core_banking
 description: >-
@@ -39,6 +41,15 @@ modes:
         reponse: {racine: A_RENSEIGNER}
         correspondance: {date_arrete: A_RENSEIGNER, fonds_propres_base: A_RENSEIGNER,
                          fonds_propres_nets: A_RENSEIGNER, devise: A_RENSEIGNER}
+      solvabilite:
+        capacite: prudentiel.solvabilite
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date_arrete: A_RENSEIGNER, capitaux_propres_base: A_RENSEIGNER, fonds_propres_base: A_RENSEIGNER,
+                         fonds_propres_total: A_RENSEIGNER, actifs_ponderes: A_RENSEIGNER, apr_credit: A_RENSEIGNER,
+                         apr_operationnel: A_RENSEIGNER, apr_marche: A_RENSEIGNER, exposition_levier: A_RENSEIGNER,
+                         devise: A_RENSEIGNER}
   sql:
     connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
                 utilisateur: "${env:EXPOSITIONS_DB_USER}", mot_de_passe: "${env:EXPOSITIONS_DB_PASSWORD}"}
@@ -59,4 +70,13 @@ modes:
         max_lignes: 500
         requete: >-
           SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS fonds_propres_base, A_RENSEIGNER AS fonds_propres_nets,
-          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER
+          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      solvabilite:
+        capacite: prudentiel.solvabilite
+        parametres: [{nom: depuis}]
+        max_lignes: 500
+        requete: >-
+          SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS capitaux_propres_base, A_RENSEIGNER AS fonds_propres_base,
+          A_RENSEIGNER AS fonds_propres_total, A_RENSEIGNER AS actifs_ponderes, A_RENSEIGNER AS apr_credit,
+          A_RENSEIGNER AS apr_operationnel, A_RENSEIGNER AS apr_marche, A_RENSEIGNER AS exposition_levier,
+          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
