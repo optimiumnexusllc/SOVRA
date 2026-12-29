@@ -1,0 +1,74 @@
+# ═══ Profil NEXUS : liquidité réglementaire (réserves obligatoires et ratios de liquidité) ═══
+# Source : le système de la banque qui tient le compte courant à la banque centrale (trésorerie, core banking) et
+# celui qui produit le reporting prudentiel (outil réglementaire, entrepôt de données).
+# HONNÊTETÉ : aucune table n'est supposée ici. La DSI renseigne les requêtes (ou les API) qui restituent :
+#   • soldes : le solde de fin de journée du compte courant à la banque centrale (BCEAO ou BEAC), un par jour ouvré ;
+#   • assiettes : pour chaque période de constitution, l'assiette déclarée (UMOA : assiette ; CEMAC : assiette_vue
+#     et assiette_terme) et, si la banque la reçoit, l'exigence notifiée par la banque centrale ;
+#   • ratios : chaque ratio tel que la banque le calcule (UMOA : rlct, rllt ; CEMAC : rapport_liquidite,
+#     transformation ; plus les ratios internes déclarés dans la configuration), avec numérateur, dénominateur et
+#     valeur EN POURCENTAGE.
+# La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
+# Lecture seule : aucune opération de trésorerie n'est passée par ce connecteur (chaîne « liquidite », humaine).
+nom: Liquidité réglementaire
+editeur: Système de la banque
+ressource: core_banking
+description: >-
+  Compte courant à la banque centrale, assiette des réserves obligatoires et ratios de liquidité : suivi de la
+  constitution des réserves et du respect des minima prudentiels.
+mode_conseille: sql
+roles: [responsable, analyste-risque, conformite, direction]
+modes:
+  rest:
+    connexion:
+      url_base: A_RENSEIGNER
+      authentification: {type: A_RENSEIGNER, jeton: "${env:LIQUIDITE_TOKEN}"}
+    operations:
+      soldes:
+        capacite: tresorerie.banque_centrale
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date: A_RENSEIGNER, compte: A_RENSEIGNER, solde: A_RENSEIGNER, devise: A_RENSEIGNER}
+      assiettes:
+        capacite: tresorerie.assiette_reserves
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {periode_debut: A_RENSEIGNER, periode_fin: A_RENSEIGNER, assiette: A_RENSEIGNER,
+                         assiette_vue: A_RENSEIGNER, assiette_terme: A_RENSEIGNER, reserves_requises: A_RENSEIGNER,
+                         devise: A_RENSEIGNER}
+      ratios:
+        capacite: prudentiel.liquidite
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date: A_RENSEIGNER, ratio: A_RENSEIGNER, numerateur: A_RENSEIGNER,
+                         denominateur: A_RENSEIGNER, valeur: A_RENSEIGNER, devise: A_RENSEIGNER}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:LIQUIDITE_DB_USER}", mot_de_passe: "${env:LIQUIDITE_DB_PASSWORD}"}
+    operations:
+      soldes:
+        capacite: tresorerie.banque_centrale
+        parametres: [{nom: depuis}]
+        max_lignes: 5000
+        requete: >-
+          SELECT A_RENSEIGNER AS date, A_RENSEIGNER AS compte, A_RENSEIGNER AS solde, A_RENSEIGNER AS devise
+          FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER
+      assiettes:
+        capacite: tresorerie.assiette_reserves
+        parametres: [{nom: depuis}]
+        max_lignes: 500
+        requete: >-
+          SELECT A_RENSEIGNER AS periode_debut, A_RENSEIGNER AS periode_fin, A_RENSEIGNER AS assiette,
+          A_RENSEIGNER AS assiette_vue, A_RENSEIGNER AS assiette_terme, A_RENSEIGNER AS reserves_requises,
+          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER
+      ratios:
+        capacite: prudentiel.liquidite
+        parametres: [{nom: depuis}]
+        max_lignes: 5000
+        requete: >-
+          SELECT A_RENSEIGNER AS date, A_RENSEIGNER AS ratio, A_RENSEIGNER AS numerateur,
+          A_RENSEIGNER AS denominateur, A_RENSEIGNER AS valeur, A_RENSEIGNER AS devise FROM A_RENSEIGNER
+          WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER

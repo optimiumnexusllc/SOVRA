@@ -80,6 +80,9 @@ DEFAUT = {
         # créance en souffrance (déclassement, dotation, passage en pertes) : une personne hors du dossier, puis la
         # direction — toujours deux signatures, quel que soit le montant
         "decision_creance": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # mesure de liquidité (refinancement, emprunt, cession, ralentissement des crédits, ou aucune mesure face à
+        # un minimum franchi) : une personne hors du dossier, puis la direction
+        "decision_liquidite": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -100,6 +103,7 @@ LIBELLES_TYPES = {
     "restructuration_credit": "Rééchelonnement de crédit", "geste_fidelisation": "Geste de fidélisation",
     "commande_fonds": "Commande de fonds", "regularisation_comptable": "Régularisation comptable",
     "depot_etat": "Dépôt d'un état réglementaire", "decision_creance": "Décision sur une créance en souffrance",
+    "decision_liquidite": "Mesure de liquidité réglementaire",
     "autre": "Action", "*": "Autres demandes"}
 
 

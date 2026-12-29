@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-ROUTES = ["accueil", "assistant", "agents", "operations", "tresorerie", "controle", "etats", "courriels", "creances", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
+ROUTES = ["accueil", "assistant", "agents", "operations", "tresorerie", "controle", "etats", "courriels", "creances", "liquidite", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
           "connecteurs", "qualite", "conformite", "supervision", "sobriete", "groupe", "plateforme"]
 
 

@@ -27,6 +27,9 @@ references:
   - {code: COBAC-R-2025-02, titre: "Règlement COBAC R-2025/02 du 10 décembre 2025 portant fixation du capital social minimum des établissements de crédit", date: "2025-12-10", autorite: COBAC, domaine: prudentiel, statut: en_vigueur,
      note: "Porte le capital social minimum des banques de 10 à 25 milliards de FCFA, entrée en vigueur au 1er janvier 2026 ; vérifier les délais de mise en conformité accordés."}
   - {code: COBAC-R-2010-02, titre: "Règlement COBAC R-2010/02 relatif à la division des risques, modifié par le règlement COBAC R-2020/01 du 15 avril 2020", date: "2010-09-22", autorite: COBAC, domaine: prudentiel, statut: en_vigueur}
+  - {code: COBAC-R-93-06, titre: "Règlement COBAC R-93/06 relatif à la liquidité des établissements de crédit (rapport de liquidité, modifié par R-94/01)", date: "1993", autorite: COBAC, domaine: prudentiel, statut: en_vigueur, note: "Rapport minimum de 100 % entre disponibilités et exigibilités à moins d'un mois ; suivi par SOVRA (docs/liquidite-reglementaire.md). Vérifier qu'aucun règlement plus récent ne s'y substitue."}
+  - {code: COBAC-R-93-07, titre: "Règlement COBAC R-93/07 relatif au coefficient de transformation à long terme", date: "1993", autorite: COBAC, domaine: prudentiel, statut: en_vigueur, note: "Coefficient au moins égal à 50 % ; suivi par SOVRA."}
+  - {code: BEAC-D-02-CPM-2016, titre: "Décision n°02/CPM/2016 relative au dispositif des réserves obligatoires dans la CEMAC", date: "2016", autorite: BEAC, domaine: prudentiel, statut: en_vigueur, note: "Coefficients fixés par le Comité de Politique Monétaire : 6,50 % sur les exigibilités à vue et 4,00 % à terme, maintenus le 14 décembre 2026 ; calendrier des périodes de constitution publié chaque année par la BEAC."}
   - {code: COBAC-R-2018-01, titre: "Règlement COBAC R-2018/01 relatif à la classification, à la comptabilisation et au provisionnement des créances", date: "2018", autorite: COBAC, domaine: risques, statut: en_vigueur}
   - {code: COBAC-R-2018-03, titre: "Règlement COBAC R-2018/03 relatif à l'identification et à la surveillance des établissements d'importance systémique", date: "2018", autorite: COBAC, domaine: prudentiel, statut: en_vigueur}
   - {code: R-01-16-LBC, titre: "Règlement n°01/CEMAC/UMAC/CM du 11 avril 2016 portant prévention et répression du blanchiment des capitaux et du financement du terrorisme et de la prolifération en Afrique Centrale", date: "2016-04-11", autorite: "UMAC", domaine: lbcft, statut: en_vigueur}
@@ -86,13 +89,15 @@ domaines:
 
   - id: prudentiel
     titre: "Fonds propres et normes prudentielles"
-    references: [COBAC-R-2016-03, COBAC-R-2010-01, COBAC-R-2010-02, COBAC-R-2025-02, COBAC-R-2018-03]
+    references: [COBAC-R-2016-03, COBAC-R-2010-01, COBAC-R-2010-02, COBAC-R-2025-02, COBAC-R-2018-03, COBAC-R-93-06,
+                 COBAC-R-93-07, BEAC-D-02-CPM-2016]
     obligations:
       - "Les fonds propres nets sont déterminés selon le règlement COBAC R-2016/03, inspiré de Bâle II et Bâle III, avec des volants de conservation."
       - "Les risques sont couverts par les fonds propres nets (R-2010/01) et leur concentration est limitée par la division des risques (R-2010/02 modifié par R-2020/01)."
       - "Les établissements d'importance systémique supportent des exigences supplémentaires (R-2018/03)."
     apport_sovra:
       - "Mission de concentration des risques paramétrable : la limite est saisie par la direction des risques à partir du texte en vigueur."
+      - "Liquidité réglementaire (docs/liquidite-reglementaire.md) : rapport de liquidité (R-93/06) et coefficient de transformation (R-93/07) suivis chaque jour ; réserves obligatoires suivies sur le compte courant à la BEAC selon le calendrier de constitution saisi par la banque."
     vigilance:
       - "Normes chiffrées non préremplies dans ce pack : elles ont évolué par paliers et doivent être confirmées par la direction des risques."
 

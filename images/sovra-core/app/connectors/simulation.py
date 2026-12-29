@@ -180,6 +180,9 @@ def generate(entity, params, solution):
     if entity == "credit_portefeuille":   # portefeuille FICTIF : un cas de chaque situation de classement
         from ..creances import generer_portefeuille_demo
         return generer_portefeuille_demo(today)
+    if entity in ("solde_banque_centrale", "assiette_reserves", "ratio_liquidite"):   # banque UMOA FICTIVE
+        from ..liquidite import generer_demo as _liq_demo
+        return _liq_demo(entity, today)
     if entity == "impaye_credit":   # portefeuille fictif stable sur la journée : mêmes crédits d'un appel à l'autre
         rj = _rnd("impayes", solution, str(today))
         out = []

@@ -2,6 +2,49 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.47.0 — Liquidité réglementaire : réserves obligatoires et ratios de liquidité (UMOA, CEMAC)
+
+Nouveau chantier. Documentation : [docs/liquidite-reglementaire.md](docs/liquidite-reglementaire.md). Contenu réglementaire paraphrasé, pas un avis juridique : la banque vérifie chaque coefficient et chaque minimum contre le texte en vigueur à la recette.
+
+### Ce qui est livré
+- **Nouveau profil de connecteur `liquidite_reglementaire`**, en lecture seule, avec trois opérations (`soldes`, `assiettes`, `ratios`) et trois capacités (`tresorerie.banque_centrale`, `tresorerie.assiette_reserves`, `prudentiel.liquidite`). Aucune table n'est supposée : la DSI renseigne les requêtes.
+- **Réserves obligatoires**, suivies chaque jour sur le compte courant à la banque centrale :
+  - UMOA : coefficient unique de 3 % (maintenu par le Comité de Politique Monétaire de la BCEAO le 9 septembre 2026), période du 16 au 15 ;
+  - CEMAC : 6,50 % sur les exigibilités à vue et 4,00 % à terme (maintenus par le CPM de la BEAC le 14 décembre 2026), périodes du calendrier annuel de la BEAC, à saisir ;
+  - exigence recalculée à partir de l'assiette déclarée et comparée à l'exigence notifiée (la plus élevée est suivie) ;
+  - solde moyen constaté, **solde moyen à tenir sur les jours restants**, période close constituée ou en déficit.
+- **Ratios de liquidité** recalculés à partir du numérateur et du dénominateur de la banque :
+  - UMOA : RLCT et RLLT, au moins 100 % (dispositif prudentiel de 2016, § 582 et 583) ;
+  - CEMAC : rapport de liquidité, au moins 100 % (R-93/06), et coefficient de transformation à long terme, au moins 50 % (R-93/07) ;
+  - marge d'alerte interne et **projection linéaire indicative** du franchissement du minimum ;
+  - ratios internes supplémentaires possibles dans la configuration.
+- **Minima seulement plus stricts** : un coefficient ou un minimum plus bas empêche SOVRA de démarrer.
+- **Nouvelle chaîne « Liquidité réglementaire »** (préfixe LIQ) : analyse de la trésorerie, note rédigée par l'IA, revue des risques qui retient la mesure et son montant, décision `decision_liquidite` à quatre yeux (une personne hors du dossier, puis la direction), clôture avec la référence de l'opération passée par la banque. Ouverture automatique des écarts de gravité élevée, sans doublon.
+- **Console** : page « Liquidité réglementaire » (solde du compte à la banque centrale, exigence et solde à tenir, périodes, ratios et tendance, écarts et dossiers).
+- **Démonstration** : banque fictive de la zone UMOA (période précédente constituée, période en cours en danger, RLCT en baisse, RLLT dans la marge d'alerte).
+- Packs UMOA et CEMAC complétés (R-93/06, R-93/07, décision n°02/CPM/2016) ; documentation des chaînes mise à jour (onze chaînes).
+
+### Corrigé après relecture indépendante
+- **Solde nul ou ratio nul pris pour une donnée illisible** : le solde précédent était reporté sur un compte vidé, et un ratio tombé à 0 était ignoré au profit de la valeur précédente. Un zéro est désormais une valeur.
+- **Projection qui faisait tomber tout le suivi** : une baisse très lente donnait une date au-delà de l'an 9999. La date n'est plus calculée au-delà de 10 ans, et une pente de bruit d'arrondi vaut zéro.
+- **Report de solde trop généreux** : un jour ouvré sans solde au milieu de la période était comblé par la veille, et un compte qui cessait de remonter était reporté sans fin. Le report ne couvre plus que les jours de fermeture, et le délai de remontée s'apprécie compte par compte.
+- **Ligne datée dans le futur** : elle masquait une donnée périmée. Elle est écartée.
+- **Assiette illisible ou composante nulle** : la constitution n'était ni jugée ni signalée. Une composante nulle est acceptée ; une assiette illisible ouvre un écart de gravité élevée.
+- **Clés des écarts de ratio** : un même relevé mensuel rouvrait un dossier chaque mois, un écart persistant pouvait être masqué après la clôture d'un premier dossier du mois, et un ratio incohérent ouvrait un dossier par jour. La clé suit désormais l'épisode en cours (sous le minimum, marge) ou le mois de la valeur.
+- **Correction des données sans quatre yeux** : face à un minimum franchi ou menacé, attribuer l'écart aux données évitait la décision. Motif écrit et décision à quatre yeux sont exigés, comme pour « aucune mesure ».
+- **Console** : « aucun écart » ne s'affichait plus que si quelque chose a été évalué ; une moyenne absente s'affiche « — » au lieu de 0 ; le suivi désactivé est indiqué.
+- **Divers** : historique lu jusqu'au début de la période close précédente (calendrier BEAC long) ; opérations du connecteur avec une date de début ; « 105 % » lu, « 1,500.25 » refusé plutôt que deviné ; réponse mal formée d'un connecteur écartée sans faire tomber le suivi.
+
+### Vérifié
+- 55 tests dédiés (périodes, exigences, constitution, report et données manquantes, ratios, projection, clés, configuration, chaîne à quatre yeux, ouverture automatique) ; suite SOVRA Core complète.
+- Console compilée ; accessibilité WCAG 2.2 AA de la nouvelle page en thèmes sombre et clair.
+
+### Limites
+- Les ratios sont ceux que la banque calcule : SOVRA vérifie leur cohérence et leur niveau, pas leur construction.
+- La projection est linéaire et indicative.
+- Le calendrier BEAC est à saisir chaque année ; une baisse de coefficient exige une nouvelle version de SOVRA (d'ici là, l'exigence est surestimée, jamais sous-estimée).
+- Jours ouvrés du calendrier du siège pour toutes les filiales.
+
 ## 3.46.1 — Installation bornée dans le temps
 
 Republication de la 3.46.0, à contenu fonctionnel identique.

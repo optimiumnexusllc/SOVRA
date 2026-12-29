@@ -53,6 +53,10 @@ ENTITIES = {
                             "contentieux", "restructure", "sensible", "partie_liee", "date_restructuration",
                             "date_premiere_echeance_restructuree", "classe_banque", "date_declassement", "garantie_type",
                             "garantie_montant", "depreciation", "gestionnaire", "agence"],
+    "solde_banque_centrale": ["date", "compte", "solde", "devise"],
+    "assiette_reserves": ["periode_debut", "periode_fin", "assiette", "assiette_vue", "assiette_terme",
+                          "reserves_requises", "devise"],
+    "ratio_liquidite": ["date", "ratio", "numerateur", "denominateur", "valeur", "devise"],
     "impaye_credit": ["reference_credit", "client_id", "client", "encours", "impaye", "devise", "jours_retard",
                       "nb_echeances_impayees", "date_arrete", "agence"],
 }
@@ -62,7 +66,8 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
            "jours_depuis_derniere_operation", "reclamations_12m", "retraits", "depots", "solde_fin_journee",
            "capacite_max", "seuil_min", "debit", "credit", "valeur", "solde_debiteur", "solde_crediteur",
            "interets_impayes", "jours_depassement", "jours_sans_credit", "jours_decheance", "garantie_montant",
-           "depreciation"}
+           "depreciation", "assiette", "assiette_vue", "assiette_terme", "reserves_requises", "numerateur",
+           "denominateur"}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -106,6 +111,12 @@ CAPABILITIES = {
     "tresorerie.flux": ("flux_point", "Flux journaliers des agences et GAB : retraits, dépôts, solde de fin de journée (jours)"),
     "credit.portefeuille": ("credit_portefeuille", "Portefeuille de crédits à la date d'arrêté : encours, retards, "
                                                    "classement et dépréciation tenus par la banque (date_arrete, limite)"),
+    "tresorerie.banque_centrale": ("solde_banque_centrale", "Soldes de fin de journée du compte courant de la banque à "
+                                                            "la banque centrale (depuis)"),
+    "tresorerie.assiette_reserves": ("assiette_reserves", "Assiette des réserves obligatoires déclarée par période de "
+                                                          "constitution, exigence notifiée (depuis)"),
+    "prudentiel.liquidite": ("ratio_liquidite", "Ratios de liquidité calculés par la banque : numérateur, dénominateur, "
+                                                "valeur en pourcentage (depuis)"),
     "credit.impayes": ("impaye_credit", "Crédits en retard de paiement à la date d'arrêté (jours_min, limite)"),
 }
 

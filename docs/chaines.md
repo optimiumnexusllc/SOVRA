@@ -1,6 +1,6 @@
 # Chaînes de traitement (« Opérations »)
 
-Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte neuf chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
+Les chaînes de traitement industrialisent les processus de production de la banque, de bout en bout. Un moteur commun (`images/sovra-core/app/chaines.py`) porte onze chaînes métier. Dans la console, elles se trouvent sous **Métier → Opérations**.
 
 | Chaîne | Ce qu'elle couvre | Décision à quatre yeux |
 |---|---|---|
@@ -12,6 +12,8 @@ Les chaînes de traitement industrialisent les processus de production de la ban
 | **Contrôle comptable** | Anomalie relevée par une règle, justification du service, synthèse rédigée, revue par la conformité, régularisation ou escalade — voir [docs/controle-comptable.md](controle-comptable.md) | `regularisation_comptable`, seulement si une régularisation est décidée |
 | **Revue d'un état** | Contrôles de cohérence de l'état produit, justification des écarts, nouvelle lecture de l'état, note de revue rédigée et relue par la conformité, dépôt approuvé, attestation contrôlée par empreinte — voir [docs/etats-reglementaires.md](etats-reglementaires.md) | `depot_etat` |
 | **Courrier entrant** | Courriels des boîtes partagées : tri expliqué, signaux de fraude, résumé et brouillon relus, réclamation ouverte au besoin, levée de doute par la conformité ; SOVRA n'envoie rien — voir [docs/courriels-entrants.md](courriels-entrants.md) | — |
+| **Créances en souffrance** | Écart de classement ou de dépréciation avec le minimum réglementaire, analyse du service crédit (sans le gestionnaire du crédit), note rédigée, revue des risques, clôture avec la référence de l'opération — voir [docs/creances-en-souffrance.md](creances-en-souffrance.md) | `decision_creance`, pour un déclassement, une dotation, un passage en pertes ou un maintien moins sévère que le minimum |
+| **Liquidité réglementaire** | Réserves obligatoires non constituées ou en danger, ratio de liquidité sous le minimum ou en voie de le franchir : analyse de la trésorerie, note rédigée, revue des risques, clôture avec la référence de l'opération — voir [docs/liquidite-reglementaire.md](liquidite-reglementaire.md) | `decision_liquidite`, pour une mesure engageante ou l'absence de mesure face à un minimum franchi ou menacé |
 | **Recouvrement** | Signalement, priorisation expliquée, plan d'action et script d'appel rédigés, contact, rééchelonnement si nécessaire, clôture | `restructuration_credit`, seulement si un rééchelonnement est demandé |
 
 ## Principes garantis par le moteur
@@ -71,6 +73,8 @@ Certains dossiers ne doivent pas dépendre de la mémoire de quelqu'un. L'instan
   - SOVRA ne clôture jamais seul.
   - Il ne conclut rien d'une lecture vide, tronquée (au plafond effectif de l'opération), en erreur ou simulée.
   - Si le crédit réapparaît, le signalement est retiré.
+
+- **Créances en souffrance et liquidité réglementaire.** Les écarts de gravité « élevée » (seuil paramétrable) du contrôle des créances et du suivi de la liquidité ouvrent chacun un dossier, avec une clé stable (crédit et palier ; règle, ratio ou période de constitution et mois) : un écart déjà traité n'est pas rouvert pour la même période.
 
 Garanties :
 - **Jamais de doublon.** Un crédit ou un client déjà suivi par un dossier ouvert, à la main ou automatiquement, est ignoré. Un seul passage tourne à la fois sur toute la plateforme (verrou en base).
