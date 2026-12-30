@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, ArrowLeftRight, Waves, Siren, PieChart, Clock, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, ArrowLeftRight, Waves, Siren, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -39,11 +39,12 @@ import Taux from './pages/Taux'
 import Operationnel from './pages/Operationnel'
 import Concentration from './pages/Concentration'
 import Intrajournalier from './pages/Intrajournalier'
+import Levier from './pages/Levier'
 
 // pages de pilotage : rôles qui les voient (les mêmes que l'API)
 const PRUDENTIEL: readonly string[] = ['direction', 'conformite', 'responsable', 'analyste-risque']
 const ROLES_PILOTAGE: Readonly<Record<string, readonly string[]>> = {
-  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL,
+  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL,
 }
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
@@ -74,6 +75,7 @@ const NAV = [
   { id: 'operationnel', label: 'Risque opérationnel', icon: Siren, section: 'Métier' },
   { id: 'concentration', label: 'Concentration sectorielle', icon: PieChart, section: 'Métier' },
   { id: 'intrajournalier', label: 'Liquidité intrajournalière', icon: Clock, section: 'Métier' },
+  { id: 'levier', label: 'Ratio de levier', icon: Percent, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -157,6 +159,7 @@ export default function App({ config }: { config: Config }) {
       case 'operationnel': return <Operationnel />
       case 'concentration': return <Concentration />
       case 'intrajournalier': return <Intrajournalier />
+      case 'levier': return <Levier />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

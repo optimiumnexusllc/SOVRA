@@ -2,6 +2,45 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.60.0 — Ratio de levier recalculé
+
+Nouveau module prudentiel. Documentation : [docs/ratio-de-levier.md](docs/ratio-de-levier.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Exposition de levier reconstituée par composante** : bilan, dérivés, opérations sur titres, hors bilan × facteur de conversion (100 % s'il manque, 10 % au minimum), déductions.
+- **Contrôle de la déclaration** : l'exposition déclarée dans la solvabilité est comparée à l'exposition recalculée du même arrêté ; une sous-déclaration surestime le ratio.
+- **Ratio recalculé** jugé contre le minimum (UMOA : celui de la solvabilité, 3 % publié par la Commission Bancaire ; CEMAC : référence de Bâle indicative, ou minimum fixé par la banque), y compris quand le ratio déclaré le masque.
+- **Capacité de croissance** à fonds propres constants, croissance de l'exposition face aux fonds propres, historique du ratio, simulation.
+- **Dossier « Ratio de levier » (LEV)** : analyse de la direction financière, note rédigée par l'IA, revue, mesure décidée à quatre yeux (renforcement des fonds propres, réduction de l'exposition, déclaration rectificative…), ouverture automatique sans doublon.
+- **Tableau de bord prudentiel** : dixième domaine, masqué tant qu'il n'est pas raccordé.
+- **Console** : page « Ratio de levier ».
+- **Connecteur** : opération `exposition_levier` du profil `expositions_risques`.
+
+### Corrigé après relecture indépendante
+- **Page** : elle ne plante plus quand aucune exposition n'a pu être recalculée (réponse vide complète).
+- **Fausse sous-déclaration** : une solvabilité d'un autre arrêté n'est plus comparée aux composantes d'un arrêté plus récent.
+- **Facteurs de conversion** en pourcentage (« 50 % », « 50 ») convertis au lieu d'être portés à 100 %.
+- **Doublons** :
+  - les lignes identiques ne sont comptées qu'une fois ;
+  - plusieurs connecteurs de composantes : un seul est lu, et c'est signalé.
+- **Montants bruts préservés** : le connecteur ne normalisait plus seulement les champs prévus. « 12.500 » était lu comme un nombre pour les composantes de levier, les règlements intrajournaliers et les encours sectoriels ; il reste désormais brut et le module le rejette comme ambigu.
+- **Lignes illisibles** :
+  - écart élevé seulement au dernier arrêté ;
+  - une déduction écartée est signalée comme surestimant l'exposition.
+- **Minimum CEMAC fixé par la banque** : jugé comme contraignant, sans la mention « indicative ».
+- **Exposition nulle ou négative** après déductions : signalée.
+- **Console** :
+  - verdict de déclaration aligné sur la tolérance du serveur ;
+  - troncature des pourcentages identique au serveur ;
+  - capacité négative affichée en rouge.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité, captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- L'exposition sur dérivés et sur opérations sur titres est reprise de la banque, pas reconstituée.
+- Ni le coussin de levier des établissements d'importance systémique, ni la moyenne trimestrielle.
+
 ## 3.59.0 — Liquidité intrajournalière
 
 Nouveau module prudentiel. Documentation : [docs/liquidite-intrajournaliere.md](docs/liquidite-intrajournaliere.md). Contenu paraphrasé, pas un avis juridique.

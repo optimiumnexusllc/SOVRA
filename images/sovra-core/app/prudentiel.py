@@ -1,7 +1,7 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des neuf contrôles prudentiels de SOVRA (risques de change, de taux,
-opérationnel, de concentration et liquidité intrajournalière compris) :
+Assemble, SANS RIEN RECALCULER, les résultats des dix contrôles prudentiels de SOVRA (risques de change, de taux,
+opérationnel, de concentration, liquidité intrajournalière et levier recalculé compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -29,6 +29,7 @@ DOMAINES = {
     "operationnel": {"libelle": "Risque opérationnel", "page": "operationnel", "chaine": "operationnel"},
     "concentration": {"libelle": "Concentration sectorielle", "page": "concentration", "chaine": "concentration"},
     "intrajournalier": {"libelle": "Liquidité intrajournalière", "page": "intrajournalier", "chaine": "intrajournalier"},
+    "levier": {"libelle": "Ratio de levier recalculé", "page": "levier", "chaine": "levier"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -142,6 +143,14 @@ def indicateur(dom, bloc):
                 "detail": f"scénario « {pire.get('libelle') or '—'} » ; seuil {_seuil(bloc.get('seuil_eve') or 0.15)}"
                 + ("" if bloc.get("complet", True) else " ; mesure incomplète") + f" ; arrêté du {bloc.get('date_arrete')}",
                 "brut": bloc["ratio_eve"], "limite": bloc.get("seuil_eve")}
+    if dom == "levier":
+        if bloc.get("ratio") is None:
+            return None
+        return {"libelle": "Ratio de levier recalculé", "valeur": _fp(bloc["ratio"]),
+                "detail": f"exposition recalculée {_fm(bloc.get('exposition'))} {bloc.get('devise') or ''} ; minimum "
+                          f"{_seuil(bloc.get('minimum'))}" + (" (référence de Bâle, indicative)" if bloc.get("indicatif") else "")
+                          + (f" ; ratio déclaré {_fp(bloc['ratio_declare'])}" if bloc.get("ratio_declare") is not None else ""),
+                "brut": bloc["ratio"], "minimum": bloc.get("minimum")}
     if dom == "intrajournalier":
         o = bloc.get("outils") or {}
         r = (o.get("rapport") or {}).get("trois") or []

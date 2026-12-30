@@ -233,6 +233,10 @@ async def lifespan(app):
         ({"umoa": LIMITES_DEMO, "cemac": LIMITES_DEMO} if settings.DEMO else None))
     from .intrajournalier import Intrajournalier
     STATE["intrajournalier"] = STATE["chaines"].intrajournalier = Intrajournalier(bank.get("intrajournalier"))
+    from .levier import Levier
+    # minimum de levier : celui de la solvabilité (déjà « plus strict seulement »), pour ne jamais diverger
+    STATE["levier"] = STATE["chaines"].levier = Levier(
+        bank.get("levier"), {z: r["minima"].get("levier") for z, r in STATE["solvabilite"].regs.items()})
     from . import resistance as _resistance
     (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
      STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
@@ -250,7 +254,8 @@ async def lifespan(app):
                            decision_solvabilite=chaine_hook, decision_resistance=chaine_hook,
                            decision_transmission=chaine_hook, decision_change=chaine_hook,
                            decision_taux=chaine_hook, decision_operationnel=chaine_hook,
-                           decision_concentration=chaine_hook, decision_intrajournalier=chaine_hook)
+                           decision_concentration=chaine_hook, decision_intrajournalier=chaine_hook,
+                           decision_levier=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2736,7 +2741,8 @@ async def _prudentiel_resultats(force=False):
                   "taux": lambda: S["taux"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "operationnel": lambda: S["operationnel"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "concentration": lambda: S["concentration"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "intrajournalier": lambda: S["intrajournalier"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "intrajournalier": lambda: S["intrajournalier"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "levier": lambda: S["levier"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2748,7 +2754,7 @@ async def _prudentiel_resultats(force=False):
             res[d] = x
         # risques de change, de taux et opérationnel NON RACCORDÉS (aucune source) : domaines non suivis par cette
         # instance, plutôt qu'« indisponibles » sur chaque filiale après la mise à jour
-        for dom in ("change", "taux", "operationnel", "concentration", "intrajournalier"):
+        for dom in ("change", "taux", "operationnel", "concentration", "intrajournalier", "levier"):
             c = res.get(dom)
             if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
                                                                    for e in c.get("erreurs") or []) \
@@ -2756,7 +2762,7 @@ async def _prudentiel_resultats(force=False):
                 res.pop(dom)
         dossiers = []
         for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux", "operationnel",
-                      "concentration", "intrajournalier"):
+                      "concentration", "intrajournalier", "levier"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
@@ -3206,6 +3212,108 @@ async def concentration_simuler(body: _SimulerConcentration, user=Depends(auth.r
     res = simuler(f, S["concentration"].regs[f["zone"]], body.secteur, body.montant)
     await audit.record("concentration.simulation", user.get("name"), None, depasse=res.get("depasse"))
     return res
+
+# ── Ratio de levier (exposition recalculée par composante) ─────────────────────────────────────
+LEVIER_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_LEV_CACHE, _LEV_VERROU = {}, asyncio.Lock()
+
+
+async def _levier_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _LEV_VERROU:
+        r = _LEV_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["levier"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _LEV_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/levier")
+async def levier_etat(force: bool = False, user=Depends(auth.require(*LEVIER_ROLES))):
+    """Exposition de levier recalculée par composante, comparée à l'exposition déclarée, ratio recalculé, capacité de
+    croissance, historique, écarts et dossiers ouverts."""
+    r = await _levier_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "levier"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "levier"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_levier
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_levier(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("levier.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "erreurs": r.get("erreurs") or [], "actif": S["levier"].actif,
+            "parametres": {k: S["levier"].p[k] for k in ("marge_points", "tolerance", "croissance_ecart", "gravite_min")},
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirLevier(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/levier/ouvrir")
+async def levier_ouvrir(body: _OuvrirLevier,
+                              user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _levier_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_levier
+    donnees = donnees_levier(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "levier"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("levier", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerLevier(BaseModel):
+    filiale: str | None = Field(default=None, max_length=80)
+    exposition: float = Field(default=0.0, ge=0, le=1e16)
+    facteur_conversion: float = Field(default=1.0, ge=0, le=1)
+    variation_fonds_propres: float = Field(default=0.0, ge=-1e15, le=1e15)
+
+
+@app.post("/api/levier/simuler")
+async def levier_simuler(body: _SimulerLevier, user=Depends(auth.require(*LEVIER_ROLES))):
+    """Effet d'une exposition nouvelle et d'une variation des fonds propres de base sur le ratio de levier recalculé.
+    Ne modifie rien."""
+    from .levier import simuler
+    r = await _levier_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))
+              and (body.filiale is None or _normaliser_filiale(x.get("filiale")) == _normaliser_filiale(body.filiale))),
+             None)
+    if f is None:
+        raise HTTPException(404, "aucun contrôle du levier pour cette filiale")
+    res = simuler(f, body.exposition, body.facteur_conversion, body.variation_fonds_propres)
+    await audit.record("levier.simulation", user.get("name"), None, sous_minimum=res.get("sous_minimum"))
+    return res
+
 
 # ── Liquidité intrajournalière (STAR-UEMOA, SYGMA) ─────────────────────────────────────
 INTRAJOURNALIER_ROLES = ("conformite", "responsable", "analyste-risque", "direction")

@@ -10,11 +10,12 @@ Une vue unique, pour la direction et le comité des risques, des six contrôles 
 | Créances en souffrance | [docs/creances-en-souffrance.md](creances-en-souffrance.md) | taux de créances en souffrance et insuffisance de dépréciation (devise du plus gros encours) |
 | Risque de change | [docs/risque-de-change.md](risque-de-change.md) | position globale rapportée aux fonds propres, limite globale et plus forte position par devise |
 | Risque de taux | [docs/risque-de-taux.md](risque-de-taux.md) | plus forte perte de valeur économique sous les six chocs, rapportée au seuil |
+| Ratio de levier recalculé | [docs/ratio-de-levier.md](ratio-de-levier.md) | fonds propres de base rapportés à l'exposition reconstituée par composante, comparés au minimum (indicatif en CEMAC) |
 | Liquidité intrajournalière | [docs/liquidite-intrajournaliere.md](liquidite-intrajournaliere.md) | pic de l'utilisation maximale rapportée à la liquidité disponible au début de la journée, comparé au seuil interne |
 | Concentration sectorielle | [docs/concentration-sectorielle.md](concentration-sectorielle.md) | part du premier secteur du portefeuille, comparée à sa limite interne, et indice de Herfindahl-Hirschman |
 | Risque opérationnel | [docs/risque-operationnel.md](risque-operationnel.md) | pertes nettes des douze derniers mois rapportées à l'exigence de fonds propres, comparées au seuil interne |
 
-Les domaines de change, de taux, opérationnel, de concentration et de liquidité intrajournalière n'apparaissent que si leurs données sont raccordées.
+Les domaines de change, de taux, opérationnel, de concentration, de liquidité intrajournalière et de levier recalculé n'apparaissent que si leurs données sont raccordées.
 
 Le tableau **ne recalcule rien** : il reprend les résultats des contrôles, tels qu'ils s'affichent sur leurs pages.
 

@@ -211,6 +211,10 @@ def generate(entity, params, solution):
         from ..intrajournalier import generer_demo as _ij_demo
         from .. import settings as _st
         return _ij_demo(entity, today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity == "composante_levier":   # composantes FICTIVES, cohérentes avec la solvabilité de démonstration
+        from ..levier import generer_demo as _lev_demo
+        from .. import settings as _st
+        return _lev_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity == "encours_secteur":   # encours sectoriels FICTIFS (concentration progressive sur le commerce)
         from ..concentration import generer_demo as _con_demo
         from .. import settings as _st

@@ -110,6 +110,9 @@ DEFAUT = {
         # liquidité intrajournalière (titres à mobiliser, ordonnancement des paiements, ligne intrajournalière, seuil
         # interne, ou aucune mesure face à une insuffisance) : une personne hors du dossier, puis la direction
         "decision_intrajournalier": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # ratio de levier (renforcement des fonds propres, réduction de l'exposition, correction de la déclaration, ou
+        # aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
+        "decision_levier": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -140,6 +143,7 @@ LIBELLES_TYPES = {
     "decision_operationnel": "Mesure de risque opérationnel",
     "decision_concentration": "Mesure de concentration sectorielle",
     "decision_intrajournalier": "Mesure de liquidité intrajournalière",
+    "decision_levier": "Mesure de ratio de levier",
     "autre": "Action", "*": "Autres demandes"}
 
 
