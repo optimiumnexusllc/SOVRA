@@ -2,6 +2,54 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.57.0 — Risque opérationnel
+
+Nouveau module prudentiel. Documentation : [docs/risque-operationnel.md](docs/risque-operationnel.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Exigence de fonds propres recalculée** à partir du produit annuel brut des trois derniers exercices clos :
+  - approche de base : 15 % de la moyenne des années positives, une année négative ou nulle étant exclue ;
+  - approche standard (12 %, 15 % ou 18 % selon la ligne d'activité) quand le produit brut est ventilé ;
+  - conversion en actifs pondérés (× 12,5), comparée à la déclaration du dernier arrêté de solvabilité, avec le ratio total corrigé.
+- **Registre des incidents** (lecture seule, aucune description libre lue) :
+  - fraude interne quel que soit son montant ;
+  - perte significative (0,5 % des fonds propres de base par défaut, ou un montant plus strict) ;
+  - déclaration tardive, incident resté ouvert, lignes illisibles ;
+  - pertes nettes des douze derniers mois rapportées à l'exigence.
+- **CEMAC** : calcul présenté à titre indicatif ; les textes COBAC consultés ne citent pas d'exigence au titre du risque opérationnel.
+- **Dossier « Risque opérationnel » (OPE)** : analyse de la direction des risques, note rédigée par l'IA, revue, mesure décidée à quatre yeux, ouverture automatique sans doublon.
+- **Tableau de bord prudentiel** : septième domaine, masqué tant qu'il n'est pas raccordé.
+- **Tests de résistance** : choc `operationnel` (multiple de l'exigence) ; « Crise sévère » retient une fois l'exigence.
+- **Console** : page « Risque opérationnel » (exigence selon les deux approches, pertes par mois et par catégorie, principaux incidents, simulation d'une perte, écarts).
+- **Connecteur** : opérations `produit_brut` et `incidents_operationnels` du profil `expositions_risques`.
+
+### Corrigé après relecture indépendante
+- **Dossiers** : deux écarts d'ensemble différents (par exemple deux données manquantes) ne partagent plus un même dossier.
+- **Épisodes** : les clés des pertes cumulées et de l'exigence sous-estimée sont mensuelles ; un nouvel épisode dans l'année rouvre un dossier.
+- **Devises** :
+  - fonds propres dans une autre devise que les pertes : ni seuil de perte significative ni ratio simulé ;
+  - sans devise de référence, une seule devise d'incidents est retenue.
+- **Tests de résistance** : une exigence incomplète ou ancienne n'est plus appliquée comme si elle était sûre.
+- **Approche standard** : la part du total non ventilée par ligne est pondérée au coefficient le plus élevé.
+- **Incidents** :
+  - doublons combinés avec prudence et signalés ;
+  - incident jamais déclaré au-delà du délai compté comme tardif ;
+  - incident sans perte chiffrée signalé.
+- **Lecture** :
+  - un registre tronqué ne bloque plus l'ouverture des écarts tirés du produit brut ;
+  - un seuil non jugé est un écart élevé ;
+  - une lecture en échec n'est plus présentée comme « non raccordée ».
+- **Paramètres** : mois de clôture limité à septembre ; délai de clôture inférieur à l'historique lu.
+- **Console** : le badge de comparaison tient compte de la tolérance ; le graphique mensuel précise qu'il porte sur des mois civils.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité, captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- Ni l'approche standard de Bâle III (indicateur d'activité et historique des pertes), ni l'approche standard alternative, ni les approches avancées.
+- Le produit brut est repris de la banque, pas reconstitué depuis la comptabilité.
+- « Crise sévère » devient « incomplet » sur une instance qui n'a pas raccordé le risque opérationnel.
+
 ## 3.56.1 — Mise en service : recréation du masquage Presidio
 
 Version corrective. La 3.56.0 n'a **pas été publiée** : sa recette tout-en-un réelle a échoué, et la garde de publication l'a refusée comme prévu.

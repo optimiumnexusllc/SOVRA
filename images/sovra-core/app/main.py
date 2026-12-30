@@ -224,6 +224,8 @@ async def lifespan(app):
     # démonstration : chocs FICTIFS du franc CFA (la table de Bâle ne le cite pas)
     STATE["taux"] = STATE["chaines"].taux = Taux(
         bank.get("taux") if bank.get("taux") is not None else ({"chocs": CHOCS_DEMO} if settings.DEMO else None))
+    from .operationnel import Operationnel
+    STATE["operationnel"] = STATE["chaines"].operationnel = Operationnel(bank.get("operationnel"))
     from . import resistance as _resistance
     (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
      STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
@@ -240,7 +242,7 @@ async def lifespan(app):
                            decision_liquidite=chaine_hook, decision_grand_risque=chaine_hook,
                            decision_solvabilite=chaine_hook, decision_resistance=chaine_hook,
                            decision_transmission=chaine_hook, decision_change=chaine_hook,
-                           decision_taux=chaine_hook)
+                           decision_taux=chaine_hook, decision_operationnel=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2723,7 +2725,8 @@ async def _prudentiel_resultats(force=False):
                   "grands_risques": lambda: S["grands_risques"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "creances": lambda: S["creances"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "change": lambda: S["change"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "taux": lambda: S["taux"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "taux": lambda: S["taux"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "operationnel": lambda: S["operationnel"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2733,16 +2736,16 @@ async def _prudentiel_resultats(force=False):
                 logging.getLogger("sovra").warning("tableau prudentiel : %s indisponible : %r", d, x)
                 x = x if isinstance(x, Exception) else RuntimeError(type(x).__name__)
             res[d] = x
-        # risques de change et de taux NON RACCORDÉS (aucune source) : domaines non suivis par cette instance, plutôt
-        # qu'« indisponibles » sur chaque filiale après la mise à jour
-        for dom in ("change", "taux"):
+        # risques de change, de taux et opérationnel NON RACCORDÉS (aucune source) : domaines non suivis par cette
+        # instance, plutôt qu'« indisponibles » sur chaque filiale après la mise à jour
+        for dom in ("change", "taux", "operationnel"):
             c = res.get(dom)
             if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
                                                                    for e in c.get("erreurs") or []) \
                     and not c.get("erreurs_filiales"):
                 res.pop(dom)
         dossiers = []
-        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux"):
+        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux", "operationnel"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
@@ -2988,6 +2991,110 @@ async def taux_simuler(body: _SimulerTaux, user=Depends(auth.require(*TAUX_ROLES
         raise HTTPException(404, "aucune impasse de taux pour cette filiale")
     res = simuler(f, S["taux"].reg, body.devise, body.bande, body.montant)
     await audit.record("taux.simulation", user.get("name"), None, devise=body.devise.upper(), depasse=res.get("depasse"))
+    return res
+
+
+# ── Risque opérationnel (exigence de fonds propres, incidents et pertes) ─────────────────────────────────────
+OPERATIONNEL_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_OPE_CACHE, _OPE_VERROU = {}, asyncio.Lock()
+
+
+async def _operationnel_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _OPE_VERROU:
+        r = _OPE_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["operationnel"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _OPE_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/operationnel")
+async def operationnel_etat(force: bool = False, user=Depends(auth.require(*OPERATIONNEL_ROLES))):
+    """Exigence de fonds propres au titre du risque opérationnel (recalculée et comparée à la déclaration), incidents
+    et pertes des douze derniers mois, écarts et dossiers ouverts."""
+    from .operationnel import CATEGORIES, LIGNES
+    r = await _operationnel_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "operationnel"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "operationnel"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_operationnel
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_operationnel(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("operationnel.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "erreurs": r.get("erreurs") or [], "actif": S["operationnel"].actif,
+            "parametres": {k: S["operationnel"].p[k] for k in ("approche", "seuil_significatif", "seuil_montant",
+                                                               "part_exigence", "delai_declaration_jours",
+                                                               "delai_cloture_jours", "gravite_min")},
+            "categories": CATEGORIES, "lignes": {k: v[0] for k, v in LIGNES.items()},
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirOperationnel(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/operationnel/ouvrir")
+async def operationnel_ouvrir(body: _OuvrirOperationnel,
+                              user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _operationnel_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_operationnel
+    donnees = donnees_operationnel(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "operationnel"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("operationnel", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerOperationnel(BaseModel):
+    filiale: str | None = Field(default=None, max_length=80)
+    montant: float = Field(gt=0, le=1e15)
+
+
+@app.post("/api/operationnel/simuler")
+async def operationnel_simuler(body: _SimulerOperationnel, user=Depends(auth.require(*OPERATIONNEL_ROLES))):
+    """Effet d'une nouvelle perte opérationnelle sur les pertes des douze derniers mois rapportées à l'exigence et sur
+    le ratio de solvabilité total. Ne modifie rien."""
+    from .operationnel import simuler
+    r = await _operationnel_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))
+              and (body.filiale is None or _normaliser_filiale(x.get("filiale")) == _normaliser_filiale(body.filiale))),
+             None)
+    if f is None:
+        raise HTTPException(404, "aucun suivi du risque opérationnel pour cette filiale")
+    res = simuler(f, body.montant)
+    await audit.record("operationnel.simulation", user.get("name"), None, depasse=res.get("depasse"))
     return res
 
 

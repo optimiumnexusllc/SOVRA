@@ -207,6 +207,10 @@ def generate(entity, params, solution):
         from ..taux import generer_demo as _tx_demo
         from .. import settings as _st
         return _tx_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity in ("produit_brut", "incident_operationnel"):   # risque opérationnel FICTIF (produit brut, incidents)
+        from ..operationnel import generer_demo as _op_demo
+        from .. import settings as _st
+        return _op_demo(entity, today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity == "position_change":   # positions de change FICTIVES (cohérentes avec les fonds propres de démonstration)
         from ..change import generer_demo as _chg_demo
         from .. import settings as _st

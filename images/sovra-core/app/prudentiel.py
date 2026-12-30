@@ -1,6 +1,7 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des six contrôles prudentiels de SOVRA (risques de change et de taux compris) :
+Assemble, SANS RIEN RECALCULER, les résultats des sept contrôles prudentiels de SOVRA (risques de change, de taux et
+opérationnel compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -25,6 +26,7 @@ DOMAINES = {
     "creances": {"libelle": "Créances en souffrance", "page": "creances", "chaine": "creances"},
     "change": {"libelle": "Risque de change", "page": "change", "chaine": "change"},
     "taux": {"libelle": "Risque de taux", "page": "taux", "chaine": "taux"},
+    "operationnel": {"libelle": "Risque opérationnel", "page": "operationnel", "chaine": "operationnel"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -138,6 +140,15 @@ def indicateur(dom, bloc):
                 "detail": f"scénario « {pire.get('libelle') or '—'} » ; seuil {_seuil(bloc.get('seuil_eve') or 0.15)}"
                 + ("" if bloc.get("complet", True) else " ; mesure incomplète") + f" ; arrêté du {bloc.get('date_arrete')}",
                 "brut": bloc["ratio_eve"], "limite": bloc.get("seuil_eve")}
+    if dom == "operationnel":
+        inc, ex = bloc.get("incidents") or {}, (bloc.get("exigence") or {}).get("retenue")
+        if inc.get("ratio_exigence") is None or not ex:
+            return None
+        return {"libelle": "Pertes opérationnelles sur 12 mois", "valeur": _fp(inc["ratio_exigence"]),
+                "detail": f"de l'exigence ({_fm(ex)} {bloc.get('devise') or ''}) ; seuil interne "
+                          f"{_seuil(inc.get('part_exigence'))} ; {inc.get('nombre_12m', 0)} incident(s)"
+                          + ("" if (bloc.get("exigence") or {}).get("complet") else " ; exigence incomplète"),
+                "brut": inc["ratio_exigence"], "limite": inc.get("part_exigence")}
     if dom == "creances":
         pd = [x for x in bloc.get("par_devise") or [] if x.get("encours_brut")]
         if not pd:

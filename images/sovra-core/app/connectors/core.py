@@ -64,6 +64,10 @@ ENTITIES = {
                            "actifs_ponderes", "apr_credit", "apr_operationnel", "apr_marche", "exposition_levier", "devise"],
     "impasse_taux": ["date_arrete", "devise", "bande", "actifs", "passifs", "hors_bilan", "taux"],
     "position_change": ["date_arrete", "devise", "position_bilan", "position_hors_bilan", "cours", "devise_locale"],
+    "produit_brut": ["exercice", "ligne_metier", "produit_brut", "devise"],
+    "incident_operationnel": ["incident_id", "categorie", "ligne_metier", "date_survenance", "date_decouverte",
+                              "date_declaration", "date_cloture", "perte_brute", "recuperations", "statut", "devise",
+                              "agence"],
     "impaye_credit": ["reference_credit", "client_id", "client", "encours", "impaye", "devise", "jours_retard",
                       "nb_echeances_impayees", "date_arrete", "agence"],
 }
@@ -79,7 +83,7 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
            "apr_marche", "exposition_levier"}
 # positions de change et « cours » NE SONT PAS normalisés ici : « 655.957 » (euro) serait lu 655 957, et un montant
 # illisible (« N/A ») deviendrait vide ; le module du change les lit lui-même et signale tout ce qui est ambigu
-# ou illisible (app/change.py)
+# ou illisible (app/change.py) ; de même le produit brut (signé) et les pertes opérationnelles (app/operationnel.py)
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -139,6 +143,11 @@ CAPABILITIES = {
                                               "dérivés de taux, taux zéro-coupon (depuis)"),
     "risques.positions_change": ("position_change", "Positions de change par devise et par jour : bilan et hors-bilan "
                                                     "signés (longue > 0), cours contre la monnaie locale (depuis)"),
+    "prudentiel.produit_brut": ("produit_brut", "Produit annuel brut des exercices clos, au total ou par ligne "
+                                                "d'activité de Bâle (depuis)"),
+    "risques.incidents_operationnels": ("incident_operationnel", "Registre des incidents opérationnels : dates, "
+                                                                 "catégorie de Bâle, ligne, perte brute, récupérations, "
+                                                                 "statut (depuis)"),
     "credit.impayes": ("impaye_credit", "Crédits en retard de paiement à la date d'arrêté (jours_min, limite)"),
 }
 

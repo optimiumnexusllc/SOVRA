@@ -101,6 +101,9 @@ DEFAUT = {
         # risque de taux (swap, adossement, politique de taux, limite interne, chocs, ou aucune mesure face à un seuil
         # dépassé) : une personne hors du dossier, puis la direction
         "decision_taux": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # risque opérationnel (contrôles, plan d'action, assurance, action disciplinaire ou judiciaire, révision de
+        # l'exigence, ou aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
+        "decision_operationnel": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -128,6 +131,7 @@ LIBELLES_TYPES = {
     "decision_transmission": "Transmission d'un rapport réglementaire",
     "decision_change": "Mesure de risque de change",
     "decision_taux": "Mesure de risque de taux",
+    "decision_operationnel": "Mesure de risque opérationnel",
     "autre": "Action", "*": "Autres demandes"}
 
 

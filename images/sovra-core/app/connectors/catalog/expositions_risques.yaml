@@ -17,6 +17,15 @@
 #     (JJ, 1M, 3M, 6M, 9M, 1A, 18M, 2A, 3A … 10A, 15A, 20A, +20A), actifs et passifs dont le taux se refixe dans la
 #     bande (hypothèses de comportement de la banque comprises), position nette des dérivés de taux, taux
 #     zéro-coupon de la bande (décimal, 0.055 = 5,5 %) ; contre-valeurs en monnaie locale.
+#   • produit_brut : produit annuel brut de chaque exercice CLOS (produit net bancaire retraité selon le reporting
+#     prudentiel de la banque), au total (ligne_metier vide) ou par ligne d'activité de Bâle (financement_entreprises,
+#     negociation_vente, banque_detail, banque_commerciale, paiement_reglement, services_agence, gestion_actifs,
+#     courtage_detail), SIGNÉ (une année négative est exclue de l'approche de base) ;
+#   • incidents_operationnels : le registre des incidents de la banque, une ligne par incident : identifiant,
+#     catégorie d'événement de Bâle (fraude_interne, fraude_externe, pratiques_emploi, clients_produits,
+#     dommages_actifs, interruption_systemes, execution_processus), ligne d'activité, dates de survenance, de
+#     découverte, de déclaration et de clôture, perte brute et récupérations (assurance comprise), statut (ouvert ou
+#     clos) ; AUCUNE description libre n'est lue (elle peut contenir des données personnelles).
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
 # Lecture seule : aucune ligne de crédit n'est modifiée par ce connecteur (chaîne « grands_risques », humaine).
 nom: Expositions, fonds propres et solvabilité
@@ -72,6 +81,22 @@ modes:
         reponse: {racine: A_RENSEIGNER}
         correspondance: {date_arrete: A_RENSEIGNER, devise: A_RENSEIGNER, bande: A_RENSEIGNER, actifs: A_RENSEIGNER,
                          passifs: A_RENSEIGNER, hors_bilan: A_RENSEIGNER, taux: A_RENSEIGNER}
+      produit_brut:
+        capacite: prudentiel.produit_brut
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {exercice: A_RENSEIGNER, ligne_metier: A_RENSEIGNER, produit_brut: A_RENSEIGNER,
+                         devise: A_RENSEIGNER}
+      incidents_operationnels:
+        capacite: risques.incidents_operationnels
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {incident_id: A_RENSEIGNER, categorie: A_RENSEIGNER, ligne_metier: A_RENSEIGNER,
+                         date_survenance: A_RENSEIGNER, date_decouverte: A_RENSEIGNER, date_declaration: A_RENSEIGNER,
+                         date_cloture: A_RENSEIGNER, perte_brute: A_RENSEIGNER, recuperations: A_RENSEIGNER,
+                         statut: A_RENSEIGNER, devise: A_RENSEIGNER}
   sql:
     connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
                 utilisateur: "${env:EXPOSITIONS_DB_USER}", mot_de_passe: "${env:EXPOSITIONS_DB_PASSWORD}"}
@@ -118,3 +143,20 @@ modes:
           SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS devise, A_RENSEIGNER AS bande, A_RENSEIGNER AS actifs,
           A_RENSEIGNER AS passifs, A_RENSEIGNER AS hors_bilan, A_RENSEIGNER AS taux
           FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      produit_brut:
+        capacite: prudentiel.produit_brut
+        parametres: [{nom: depuis}]
+        max_lignes: 500
+        requete: >-
+          SELECT A_RENSEIGNER AS exercice, A_RENSEIGNER AS ligne_metier, A_RENSEIGNER AS produit_brut,
+          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      incidents_operationnels:
+        capacite: risques.incidents_operationnels
+        parametres: [{nom: depuis}]
+        max_lignes: 50000
+        requete: >-
+          SELECT A_RENSEIGNER AS incident_id, A_RENSEIGNER AS categorie, A_RENSEIGNER AS ligne_metier,
+          A_RENSEIGNER AS date_survenance, A_RENSEIGNER AS date_decouverte, A_RENSEIGNER AS date_declaration,
+          A_RENSEIGNER AS date_cloture, A_RENSEIGNER AS perte_brute, A_RENSEIGNER AS recuperations,
+          A_RENSEIGNER AS statut, A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis
+          ORDER BY A_RENSEIGNER DESC

@@ -36,6 +36,8 @@ CHOCS = {
     "taux": {"scenario": (("hausse_parallele", "baisse_parallele", "pentification", "aplatissement",
                            "hausse_courts", "baisse_courts", "pire"), None, str),
              "mesure": (("eve", "nii"), None, str)},
+    # 3.57 : perte opérationnelle exprimée en multiple de l'exigence de fonds propres au titre du risque opérationnel
+    "operationnel": {"multiple_exigence": (0.0, 5.0, float)},
 }
 DEVISES_ANCREES = ("EUR", "XOF", "XAF", "KMF")
 
@@ -55,7 +57,8 @@ SCENARIOS_ILLUSTRATIFS = {
                   "perte_directe": {"part_cet1": 0.05}, "hausse_apr": {"part": 0.10},
                   "retrait_liquidite": {"part": 0.20},
                   "change": {"variation": 0.20, "exclure_ancrees": True},
-                  "taux": {"scenario": "pire", "mesure": "eve"}}},
+                  "taux": {"scenario": "pire", "mesure": "eve"},
+                  "operationnel": {"multiple_exigence": 1.0}}},
 }
 SCENARIOS_MAX = 12
 
@@ -184,6 +187,21 @@ def appliquer(chocs, base):
                            "des fonds propres de base durs", "montant": e["cet1"] * chocs["perte_directe"]["part_cet1"]})
         else:
             manques.append("perte directe : fonds propres de base durs inconnus")
+    if "operationnel" in chocs:
+        op = base.get("operationnel") or {}
+        ex = (op.get("exigence") or {}).get("retenue")
+        m = chocs["operationnel"]["multiple_exigence"]
+        if not op:
+            manques.append("choc opérationnel : risque opérationnel non suivi (produit brut et incidents non raccordés)")
+        elif not _num(ex) or ex <= 0:
+            manques.append("choc opérationnel : exigence au titre du risque opérationnel non calculée")
+        elif not devise or op.get("devise") != devise:
+            manques.append("choc opérationnel : exigence dans une autre devise que les fonds propres : perte non imputée")
+        elif not (op.get("exigence") or {}).get("complet"):
+            manques.append("choc opérationnel : exigence incomplète ou ancienne (exercices manquants ou périmés)")
+        elif m > 0:
+            pertes.append({"choc": "operationnel", "libelle": f"Perte opérationnelle de {str(m).replace('.', ',')} fois "
+                           "l'exigence de fonds propres au titre du risque opérationnel", "montant": ex * m})
     chg_base = base.get("change") or {}
     tx = base.get("taux") or {}
     chg_ok = tx_ok = False          # les rejugements après choc n'ont lieu que sur des données cohérentes
@@ -378,7 +396,8 @@ def appliquer(chocs, base):
                              reserves_deja_en_danger=c["dernier_solde"] < c["moyenne_requise"])
         liq_apres = liq_apres or None
     doms = [("solvabilite", "solvabilité"), ("grands_risques", "grands risques"), ("liquidite", "liquidité")] + \
-        ([("change", "change")] if "change" in chocs else []) + ([("taux", "risque de taux")] if "taux" in chocs else [])
+        ([("change", "change")] if "change" in chocs else []) + ([("taux", "risque de taux")] if "taux" in chocs else []) + \
+        ([("operationnel", "risque opérationnel")] if "operationnel" in chocs else [])
     for dom, lib in doms:
         if any(a.get("regle") == "donnee_perimee" for a in (base.get(dom) or {}).get("anomalies") or []):
             manques.append(f"{lib} : données périmées selon le contrôle")
@@ -438,7 +457,7 @@ def blocs(resultats, voir, normaliser=None):
     un contrôle en échec ou désactivé n'apporte aucun bloc (ses chocs seront « données manquantes »)."""
     nf = normaliser or (lambda f: f)
     out = {}
-    for dom in ("solvabilite", "grands_risques", "liquidite", "change", "taux"):
+    for dom in ("solvabilite", "grands_risques", "liquidite", "change", "taux", "operationnel"):
         res = resultats.get(dom)
         if not isinstance(res, dict):
             continue
