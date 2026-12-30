@@ -325,3 +325,102 @@ def test_dossier_rouvrable_apres_cloture_et_api_desactivee(monkeypatch):
         assert c.get("/api/resistance").json()["actif"] is False
         assert c.post("/api/resistance/simuler", json={"chocs": {"hausse_apr": {"part": 0.1}}}).status_code == 409
         assert c.get("/api/resistance/note").status_code == 409
+
+
+# ── 3.56 : chocs de change et de taux ─────────────────────────────────────────
+def chg(devises=(("USD", 50.0, 1.0, 0.15), ("GBP", -30.0, 1.0, 0.15), ("EUR", -40.0, 0.15, 0.15)), fp=110.0):
+    return {"monnaie_locale": "XOF", "fonds_propres": fp, "devises_illisibles": [],
+            "devises": [{"devise": d, "contre_valeur": cv, "sens": "longue" if cv > 0 else "courte", "ponderation": w,
+                         "limite": lim, "ratio": abs(cv) * w / fp if fp else None} for d, cv, w, lim in devises],
+            "limites": {"globale": 0.45}}
+
+
+def tx(perte_pire=20.0, complet=True, nii=None):
+    sc = [{"scenario": "hausse_parallele", "libelle": "Hausse parallèle", "perte": perte_pire},
+          {"scenario": "pentification", "libelle": "Pentification", "perte": 5.0}]
+    return {"monnaie_locale": "XOF", "fonds_propres": 110.0, "complet": complet, "pire": sc[0], "scenarios": sc,
+            "ratio_eve": perte_pire / 110, "seuil_eve": 0.15,
+            "nii": nii if nii is not None else {"hausse_parallele": -3.0, "baisse_parallele": -1.0}}
+
+
+def test_choc_de_change_pertes_seules_et_devises_ancrees():
+    base = {**BASE, "change": chg()}
+    r = appliquer({"change": {"variation": 0.2, "exclure_ancrees": True}}, base)
+    pc = [p for p in r["pertes"] if p["choc"] == "change"]
+    assert len(pc) == 1 and pc[0]["montant"] == pytest.approx(6.0) and "GBP" in pc[0]["libelle"]   # EUR exclu, USD gagne
+    r = appliquer({"change": {"variation": 0.2, "exclure_ancrees": False}}, base)
+    assert sum(p["montant"] for p in r["pertes"] if p["choc"] == "change") == pytest.approx(14.0)
+    r = appliquer({"change": {"variation": -0.5, "exclure_ancrees": True}}, base)                 # appréciation
+    assert sum(p["montant"] for p in r["pertes"] if p["choc"] == "change") == pytest.approx(25.0)
+
+
+def test_fonds_propres_inconnus_ou_limites_absentes_jamais_resiste():
+    r = appliquer({"change": {"variation": 0.1, "exclure_ancrees": True}}, {**BASE, "change": chg(fp=None)})
+    assert r["verdict"] != "resiste" and any("non rejugées" in m for m in r["donnees_manquantes"])
+    sans = chg(devises=(("USD", 5.0, 1.0, None),))
+    sans["limites"] = {"globale": None}
+    r = appliquer({"change": {"variation": 0.1, "exclure_ancrees": True}}, {**BASE, "change": sans})
+    assert r["verdict"] != "resiste" and any("jamais jugées" in m for m in r["donnees_manquantes"])
+    r = appliquer({"taux": {"scenario": "pire", "mesure": "eve"}}, {**BASE, "taux": {**tx(), "fonds_propres": None}})
+    assert r["verdict"] != "resiste" and r["taux"] is None
+    r = appliquer({"change": {"variation": 0.1, "exclure_ancrees": True}}, {**BASE, "change": {**chg(), "monnaie_locale": "XAF"},
+                                                                          "taux": tx()})
+    assert r["change"] is None                                         # aucun rejugement sur des monnaies incohérentes
+
+
+def test_depassements_globaux_preexistants_et_donnees_perimees():
+    c = chg()
+    c["ratio_global"] = 0.6
+    r = appliquer({"change": {"variation": 0.0, "exclure_ancrees": True}}, {**BASE, "change": c})
+    assert any("globale de change" in f and "déjà avant" in f for f in r["franchis"])
+    t = {**tx(perte_pire=20.0), "ratio_eve": 0.18}
+    r = appliquer({"taux": {"scenario": "pire", "mesure": "eve"}}, {**BASE, "taux": t})
+    assert any("déjà avant" in f for f in r["franchis"] if "valeur économique" in f)
+    r = appliquer({"taux": {"scenario": "baisse_parallele", "mesure": "nii"}},
+                  {**BASE, "taux": {**tx(perte_pire=1.0), "anomalies": [{"regle": "donnee_perimee"}]}})
+    assert r["verdict"] != "resiste" and r["pertes"][0]["montant"] == pytest.approx(1.0)
+
+
+def test_limites_de_change_apres_choc():
+    base = {**BASE, "change": chg(devises=(("USD", 15.0, 1.0, 0.15),))}
+    r = appliquer({"change": {"variation": 0.3, "exclure_ancrees": True}}, base)
+    assert r["change"]["devises_au_dela"] == ["USD"] and r["change"]["devises_avant"] == []
+    assert any("limite de position de change" in f for f in r["franchis"])
+
+
+def test_choc_de_taux_valeur_economique_et_marge():
+    base = {**BASE, "taux": tx()}
+    r = appliquer({"taux": {"scenario": "pire", "mesure": "eve"}}, base)
+    assert [p["montant"] for p in r["pertes"]] == [20.0]
+    assert r["taux"]["ratio_eve"] == pytest.approx(20 / 110) and r["taux"]["franchi"]        # sans double compte
+    r = appliquer({"taux": {"scenario": "pentification", "mesure": "eve"}}, base)
+    assert r["pertes"][0]["montant"] == 5.0
+    r = appliquer({"taux": {"scenario": "pire", "mesure": "nii"}}, base)
+    assert r["pertes"][0]["montant"] == pytest.approx(3.0)
+    with pytest.raises(ValueError, match="parallèles"):
+        valider_chocs({"taux": {"scenario": "pentification", "mesure": "nii"}})
+    with pytest.raises(ValueError):
+        valider_chocs({"taux": {"scenario": "inconnu", "mesure": "eve"}})
+
+
+def test_chocs_de_change_et_taux_jamais_resiste_sans_donnees():
+    r = appliquer({"change": {"variation": 0.1, "exclure_ancrees": True}}, BASE)
+    assert r["verdict"] != "resiste" and any("change" in m for m in r["donnees_manquantes"])
+    r = appliquer({"taux": {"scenario": "pire", "mesure": "eve"}}, {**BASE, "taux": tx(complet=False)})
+    assert r["verdict"] != "resiste" and any("incomplète" in m for m in r["donnees_manquantes"])
+    r = appliquer({"change": {"variation": 0.1, "exclure_ancrees": True}},
+                  {**BASE, "change": {**chg(), "devises_illisibles": ["CNY"]}})
+    assert any("illisible" in m for m in r["donnees_manquantes"])
+    r = appliquer({"change": {"variation": 0.1, "exclure_ancrees": True}}, {**BASE, "change": {**chg(), "monnaie_locale": "XAF"}})
+    assert any("autre monnaie" in m for m in r["donnees_manquantes"])
+
+
+def test_blocs_reprennent_change_et_taux():
+    res = {"change": {"filiales": [{**chg(), "filiale": "SN"}]}, "taux": {"filiales": [{**tx(), "filiale": "SN"}]}}
+    b = blocs(res, lambda f: True)
+    assert set(b["SN"]) == {"change", "taux"}
+
+
+def test_scenario_illustratif_de_crise_inclut_change_et_taux():
+    sc = valider({})[0]
+    assert {"change", "taux"} <= set(sc["crise_severe"]["chocs"]) and "taux" in sc["recession"]["chocs"]

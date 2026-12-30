@@ -2,6 +2,36 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.56.0 — Tests de résistance étendus au change et au taux
+
+Suite du chantier des tests de résistance. Documentation : [docs/tests-de-resistance.md](docs/tests-de-resistance.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Choc de change** (`change`) : variation uniforme des cours des devises contre la monnaie locale, de −50 % à +100 %.
+  - Les devises ancrées (euro, francs CFA, franc comorien) sont exclues sur demande.
+  - **Seules les pertes comptent** : une position qui gagne ne compense rien.
+  - Les limites par devise et globale sont **rejugées après choc**, sur les positions réévaluées et les fonds propres de référence réduits de la perte totale.
+- **Choc de taux** (`taux`) : perte de valeur économique d'un des six scénarios de Bâle (ou du plus défavorable), ou baisse de la marge d'intérêt à un an (chocs parallèles seulement).
+  - Le seuil de risque de taux est **rejugé après choc**, sur les fonds propres de base réduits des autres pertes.
+- **Scénarios illustratifs** : « Récession modérée » ajoute la baisse de marge sous une hausse parallèle des taux ; « Crise sévère » ajoute une hausse de 20 % des devises non ancrées et la perte de valeur économique du pire scénario de taux.
+- **Console** : variation des cours, exclusion des devises ancrées, scénario et mesure de taux dans le simulateur ; lignes « change après choc » et « risque de taux après choc » dans le détail.
+
+### Corrigé après relecture indépendante
+- **Jamais « résiste » sans jugement** : des fonds propres de référence du change ou du taux inconnus, ou aucune limite de change paramétrée, laissaient conclure « résiste » sans rien rejuger. C'est désormais une donnée manquante.
+- **Monnaies incohérentes** : quand la monnaie du change ou du taux diffère de celle des fonds propres, aucun rejugement n'est plus calculé sur des montants mélangés.
+- **Double compte** : la perte de valeur économique réduisait aussi le dénominateur de son propre ratio. Elle ne le fait plus.
+- **Dépassements préexistants** : un dépassement de la limite globale de change ou du seuil de taux déjà présent avant le choc est signalé comme tel.
+- **Données périmées** du change et du taux prises en compte ; domaine non raccordé nommé comme tel.
+- **Console** : fonds propres épuisés affichés en clair, mesure « marge » désactivée hors chocs parallèles, libellé du ratio de taux précisé, signe des variations négatives arrondi correctement.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité (29 pages, deux thèmes), captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- Variation uniforme de toutes les devises non exclues : ni corrélations, ni scénario par devise.
+- La perte de valeur économique est traitée comme une perte de fonds propres : prudent, mais ce n'est pas une perte comptable immédiate.
+- Les chocs de taux du franc CFA et les limites de change UMOA restent à paramétrer par la banque.
+
 ## 3.55.0 — Risque de taux d'intérêt du portefeuille bancaire
 
 Nouveau chantier. Documentation : [docs/risque-de-taux.md](docs/risque-de-taux.md). Contenu paraphrasé, pas un avis juridique.

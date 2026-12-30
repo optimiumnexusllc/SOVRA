@@ -26,10 +26,17 @@ type LiquiditeApres = {
   readonly ratio?: string; readonly avant?: number; readonly apres?: number; readonly minimum?: number | null; readonly franchi?: boolean
   readonly solde_avant?: number; readonly solde_apres?: number; readonly moyenne_requise?: number; readonly reserves_en_danger?: boolean
 }
+type ChangeApres = {
+  readonly fonds_propres: number; readonly ratio_global: number | null; readonly limite_globale: number | null
+  readonly devises_au_dela: readonly string[]; readonly devises_avant: readonly string[]; readonly globale_franchie: boolean
+  readonly fonds_propres_epuises: boolean
+}
+type TauxApres = { readonly fonds_propres: number; readonly ratio_eve: number | null; readonly seuil: number | null; readonly franchi: boolean; readonly mesure: string; readonly fonds_propres_epuises: boolean }
 type Scenario = {
   readonly scenario: string; readonly libelle: string; readonly cle: string; readonly verdict: Verdict
   readonly pertes: readonly Perte[]; readonly perte_totale: number; readonly ratios: readonly RatioApres[]
   readonly grands_risques: GrandsRisquesApres | null; readonly liquidite: LiquiditeApres | null
+  readonly change: ChangeApres | null; readonly taux: TauxApres | null
   readonly franchis: readonly string[]; readonly fonds_propres_manquants: number; readonly point_de_rupture: number | null
   readonly donnees_manquantes: readonly string[]; readonly dossier?: Dossier | null
 }
@@ -91,7 +98,7 @@ export default function Resistance(): JSX.Element {
   return (
     <div className="mx-auto max-w-[1400px]">
       <PageHeader title="Tests de résistance" icon={CloudLightning}
-        subtitle="Scénarios de choc appliqués ensemble aux derniers résultats de solvabilité, de grands risques, de liquidité et de créances en souffrance, filiale par filiale : pertes, ratios après choc, minima franchis et perte absorbable avant le premier minimum. Rien n’est modifié." />
+        subtitle="Scénarios de choc appliqués ensemble aux derniers résultats de solvabilité, de grands risques, de liquidité, de créances en souffrance, de change et de taux, filiale par filiale : pertes, ratios après choc, minima franchis et perte absorbable avant le premier minimum. Rien n’est modifié." />
       {data?.illustratifs && (
         <Card className="mb-4 border-warn/40 p-4" role="note">
           <div className="flex items-start gap-3 text-[13px]">
@@ -187,6 +194,8 @@ function Detail({ s, devise }: { s: Scenario; devise: string | null }): JSX.Elem
         </tbody>
       </table>
       {gr && <p className="text-xs text-muted">Grands risques après choc : fonds propres de référence {montant(gr.fonds_propres, devise)}{gr.plus_forte ? `, plus forte exposition « ${gr.plus_forte.groupe ?? '—'} » à ${pct(gr.plus_forte.ratio)}` : ''}{gr.limite != null ? ` pour une limite de ${pct(gr.limite, 0)}` : ''} ; {gr.depassements} dépassement(s){gr.ratio_global != null ? ` ; somme des grands risques ${pct(gr.ratio_global)} pour une limite globale de ${pct(gr.limite_globale, 0)}` : ''}{gr.ratio_parties_liees != null ? ` ; parties liées ${pct(gr.ratio_parties_liees)} pour une limite de ${pct(gr.limite_parties_liees, 0)}` : ''}.</p>}
+      {s.change && <p className="text-xs text-muted">Change après choc : {s.change.fonds_propres_epuises ? 'fonds propres de référence épuisés' : `position globale ${pct(s.change.ratio_global)}`}{s.change.limite_globale != null ? ` pour une limite de ${pct(s.change.limite_globale, 0)}` : ''}{s.change.devises_au_dela.length ? ` ; au-delà de leur limite : ${s.change.devises_au_dela.join(', ')}` : ''}.</p>}
+      {s.taux && <p className="text-xs text-muted">Risque de taux après choc : {s.taux.fonds_propres_epuises ? 'fonds propres de base épuisés' : `perte de valeur économique du scénario de taux le plus défavorable ${pct(s.taux.ratio_eve)} des fonds propres de base réduits des autres pertes`}{s.taux.seuil != null ? `, seuil ${pct(s.taux.seuil, 0)}` : ''}{s.taux.mesure === 'nii' ? ' (le scénario compte la baisse de marge ; ce rapport rejuge le seuil de valeur économique)' : ''}.</p>}
       {liq?.solde_apres != null && <p className="text-xs text-muted">Réserves obligatoires : solde à la banque centrale {montant(liq.solde_avant, devise)} → {montant(liq.solde_apres, devise)} pour une moyenne requise de {montant(liq.moyenne_requise, devise)} sur le reste de la période.</p>}
     </div>
   )
@@ -213,6 +222,12 @@ function ActionDossier({ s, f, onDone }: { s: Scenario; f: Filiale; onDone: () =
 }
 
 // ── Scénario libre ────────────────────────────────────────────────────────────
+// la marge d'intérêt se mesure sous les seuls chocs parallèles (ou le plus défavorable des deux)
+const PARALLELES: readonly string[] = ['pire', 'hausse_parallele', 'baisse_parallele']
+const SCENARIOS_TAUX: readonly (readonly [string, string])[] = [
+  ['', 'Aucun'], ['pire', 'Le plus défavorable'], ['hausse_parallele', 'Hausse parallèle'], ['baisse_parallele', 'Baisse parallèle'],
+  ['pentification', 'Pentification'], ['aplatissement', 'Aplatissement'], ['hausse_courts', 'Hausse des taux courts'], ['baisse_courts', 'Baisse des taux courts'],
+]
 type Champ = { readonly id: string; readonly libelle: string; readonly choc: string; readonly param: string; readonly pourcent: boolean }
 const CHAMPS: readonly Champ[] = [
   { id: 'groupes', libelle: 'Groupes les plus exposés en défaut (nombre)', choc: 'defaut_groupes', param: 'groupes', pourcent: false },
@@ -228,6 +243,10 @@ function BlocSimulation(): JSX.Element {
   const toast = useToast()
   const [valeurs, setValeurs] = useState<Readonly<Record<string, string>>>({})
   const [insuffisance, setInsuffisance] = useState(false)
+  const [variationChange, setVariationChange] = useState('')
+  const [exclureAncrees, setExclureAncrees] = useState(true)
+  const [scenarioTaux, setScenarioTaux] = useState('')
+  const [mesureTaux, setMesureTaux] = useState('eve')
   const [res, setRes] = useState<Simulation | null>(null)
   const [busy, setBusy] = useState(false)
   const lire = (t: string | undefined): number | null => {
@@ -235,16 +254,23 @@ function BlocSimulation(): JSX.Element {
     const n = Number(t.trim().replace(',', '.'))
     return Number.isFinite(n) ? n : Number.NaN
   }
-  function chocs(): Record<string, Record<string, number | boolean>> | string {
+  function chocs(): Record<string, Record<string, number | boolean | string>> | string {
     const saisis = CHAMPS.map(c => ({ c, v: lire(valeurs[c.id]) })).filter(x => x.v !== null)
     const illisible = saisis.find(x => Number.isNaN(x.v))
     if (illisible) return `valeur illisible : ${illisible.c.libelle}`
     // un choc est incomplet si l'un de ses paramètres est saisi et pas l'autre
     const incomplet = CHAMPS.find(c => !saisis.some(x => x.c.id === c.id) && saisis.some(x => x.c.choc === c.choc))
     if (incomplet) return `choc incomplet : renseignez aussi « ${incomplet.libelle} »`
-    const out = saisis.reduce<Record<string, Record<string, number | boolean>>>((acc, { c, v }) => ({
+    const vc = lire(variationChange)
+    if (Number.isNaN(vc)) return 'valeur illisible : variation des cours'
+    const base: Record<string, Record<string, number | boolean | string>> = {
+      ...(insuffisance ? { insuffisance: { actif: true } } : {}),
+      ...(vc !== null ? { change: { variation: vc / PCT, exclure_ancrees: exclureAncrees } } : {}),
+      ...(scenarioTaux ? { taux: { scenario: scenarioTaux, mesure: mesureTaux } } : {}),
+    }
+    const out = saisis.reduce<Record<string, Record<string, number | boolean | string>>>((acc, { c, v }) => ({
       ...acc, [c.choc]: { ...(acc[c.choc] ?? {}), [c.param]: c.pourcent ? (v ?? 0) / PCT : (v ?? 0) },
-    }), insuffisance ? { insuffisance: { actif: true } } : {})
+    }), base)
     return Object.keys(out).length ? out : 'saisissez au moins un choc'
   }
   async function simuler(): Promise<void> {
@@ -263,6 +289,26 @@ function BlocSimulation(): JSX.Element {
             <label className="text-xs text-muted" htmlFor={`res-${c.id}`}>{c.libelle}</label>
             <input id={`res-${c.id}`} className="input" inputMode="decimal" value={valeurs[c.id] ?? ''} onChange={e => setValeurs({ ...valeurs, [c.id]: e.target.value })} />
           </div>))}
+        <div className="grid gap-1">
+          <label className="text-xs text-muted" htmlFor="res-change">Variation des cours des devises (%, positive : la monnaie locale se déprécie)</label>
+          <input id="res-change" className="input" inputMode="decimal" value={variationChange} onChange={e => setVariationChange(e.target.value)} />
+        </div>
+        <label className="flex items-center gap-2 self-end text-xs text-muted" htmlFor="res-ancrees">
+          <input id="res-ancrees" type="checkbox" checked={exclureAncrees} onChange={e => setExclureAncrees(e.target.checked)} /> Exclure les devises ancrées (euro, francs CFA, franc comorien)
+        </label>
+        <div className="grid gap-1">
+          <label className="text-xs text-muted" htmlFor="res-taux">Choc de taux (scénario de Bâle)</label>
+          <select id="res-taux" className="input" value={scenarioTaux} onChange={e => { setScenarioTaux(e.target.value); if (!PARALLELES.includes(e.target.value)) setMesureTaux('eve') }}>
+            {SCENARIOS_TAUX.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </div>
+        <div className="grid gap-1">
+          <label className="text-xs text-muted" htmlFor="res-mesure">Mesure du choc de taux</label>
+          <select id="res-mesure" className="input" value={mesureTaux} onChange={e => setMesureTaux(e.target.value)} disabled={!scenarioTaux}>
+            <option value="eve">Perte de valeur économique</option>
+            <option value="nii" disabled={!PARALLELES.includes(scenarioTaux)}>Baisse de la marge à un an (chocs parallèles)</option>
+          </select>
+        </div>
         <label className="flex items-center gap-2 self-end text-xs text-muted" htmlFor="res-insuffisance">
           <input id="res-insuffisance" type="checkbox" checked={insuffisance} onChange={e => setInsuffisance(e.target.checked)} /> Passer en perte l’insuffisance de dépréciation constatée
         </label>

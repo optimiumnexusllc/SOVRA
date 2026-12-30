@@ -29,7 +29,15 @@ CHOCS = {
     "perte_directe": {"part_cet1": (0.0, 1.0, float)},
     "hausse_apr": {"part": (0.0, 2.0, float)},
     "retrait_liquidite": {"part": (0.0, 1.0, float)},
+    # 3.56 : variation des cours (positive : la monnaie locale se déprécie, les devises montent), devises ancrées
+    # (euro, franc CFA de l'autre zone, franc comorien) exclues ou non
+    "change": {"variation": (-0.5, 1.0, float), "exclure_ancrees": (0, 1, bool)},
+    # 3.56 : un des six scénarios de Bâle (ou le plus défavorable), mesuré en valeur économique ou en marge à un an
+    "taux": {"scenario": (("hausse_parallele", "baisse_parallele", "pentification", "aplatissement",
+                           "hausse_courts", "baisse_courts", "pire"), None, str),
+             "mesure": (("eve", "nii"), None, str)},
 }
+DEVISES_ANCREES = ("EUR", "XOF", "XAF", "KMF")
 
 SCENARIOS_ILLUSTRATIFS = {
     "defaut_premier_groupe": {
@@ -38,13 +46,16 @@ SCENARIOS_ILLUSTRATIFS = {
     "recession": {
         "libelle": "Récession modérée",
         "chocs": {"migration": {"part_sain": 0.05, "taux_depreciation": 0.5}, "insuffisance": {"actif": True},
-                  "hausse_apr": {"part": 0.05}, "retrait_liquidite": {"part": 0.10}}},
+                  "hausse_apr": {"part": 0.05}, "retrait_liquidite": {"part": 0.10},
+                  "taux": {"scenario": "hausse_parallele", "mesure": "nii"}}},
     "crise_severe": {
         "libelle": "Crise sévère",
         "chocs": {"defaut_groupes": {"groupes": 3, "taux_perte": 0.6},
                   "migration": {"part_sain": 0.10, "taux_depreciation": 0.6}, "insuffisance": {"actif": True},
                   "perte_directe": {"part_cet1": 0.05}, "hausse_apr": {"part": 0.10},
-                  "retrait_liquidite": {"part": 0.20}}},
+                  "retrait_liquidite": {"part": 0.20},
+                  "change": {"variation": 0.20, "exclure_ancrees": True},
+                  "taux": {"scenario": "pire", "mesure": "eve"}}},
 }
 SCENARIOS_MAX = 12
 
@@ -77,11 +88,19 @@ def valider_chocs(chocs, ou="chocs"):
                     raise ValueError(f"resistance.{ou}.{nom}.{k} : vrai ou faux")
                 p[k] = v
                 continue
+            if typ is str:
+                if v not in lo:
+                    raise ValueError(f"resistance.{ou}.{nom}.{k} : {', '.join(lo)}")
+                p[k] = v
+                continue
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi \
                     or (typ is int and int(v) != v):
                 raise ValueError(f"resistance.{ou}.{nom}.{k} : entre {lo} et {hi}")
             p[k] = typ(v)
         out[nom] = p
+    t = out.get("taux")
+    if t and t["mesure"] == "nii" and t["scenario"] not in ("hausse_parallele", "baisse_parallele", "pire"):
+        raise ValueError(f"resistance.{ou}.taux : la marge d'intérêt se mesure sous les seuls chocs parallèles (ou « pire »)")
     return out
 
 
@@ -165,6 +184,68 @@ def appliquer(chocs, base):
                            "des fonds propres de base durs", "montant": e["cet1"] * chocs["perte_directe"]["part_cet1"]})
         else:
             manques.append("perte directe : fonds propres de base durs inconnus")
+    chg_base = base.get("change") or {}
+    tx = base.get("taux") or {}
+    chg_ok = tx_ok = False          # les rejugements après choc n'ont lieu que sur des données cohérentes
+    perte_taux = 0.0
+    if "change" in chocs:
+        c = chocs["change"]
+        if not chg_base:
+            manques.append("choc de change : risque de change non suivi (positions non raccordées)")
+        elif not chg_base.get("devises") and not chg_base.get("devises_illisibles"):
+            manques.append("choc de change : aucune position de change lue")
+        elif chg_base.get("devises_illisibles"):
+            manques.append(f"choc de change : position(s) illisible(s) ({', '.join(chg_base['devises_illisibles'])})")
+        elif devise and chg_base.get("monnaie_locale") and chg_base["monnaie_locale"] != devise:
+            manques.append("choc de change : positions dans une autre monnaie que les fonds propres")
+        else:
+            if not _num(chg_base.get("fonds_propres")) or chg_base["fonds_propres"] <= 0:
+                manques.append("choc de change : fonds propres de référence du change inconnus : limites non rejugées")
+            elif (chg_base.get("limites") or {}).get("globale") is None and all(x.get("limite") is None
+                                                                               for x in chg_base["devises"]):
+                manques.append("choc de change : aucune limite de change paramétrée : positions mesurées, jamais "
+                               "jugées")
+            else:
+                chg_ok = True
+            touchees = [x for x in chg_base["devises"]
+                        if not (c["exclure_ancrees"] and x["devise"] in DEVISES_ANCREES)]
+            # seules les pertes comptent (une position longue qui gagne ne compense rien) : prudence
+            for x in touchees:
+                pnl = x["contre_valeur"] * c["variation"]
+                if pnl < 0:
+                    signe = "+" if c["variation"] >= 0 else "−"
+                    pertes.append({"choc": "change", "libelle": f"Position {x['sens']} en {x['devise']}, cours "
+                                   f"{signe}{_pct(abs(c['variation']), 1)}", "montant": -pnl})
+    if "taux" in chocs:
+        c = chocs["taux"]
+        if not tx:
+            manques.append("choc de taux : risque de taux non suivi (impasses non raccordées)")
+        elif tx.get("ratio_eve") is None and not tx.get("scenarios"):
+            manques.append("choc de taux : aucune impasse de taux mesurée")
+        elif not tx.get("complet"):
+            manques.append("choc de taux : mesure du risque de taux incomplète (devise illisible, absente ou sans "
+                           "paramètres de choc)")
+        elif devise and tx.get("monnaie_locale") and tx["monnaie_locale"] != devise:
+            manques.append("choc de taux : impasses dans une autre monnaie que les fonds propres")
+        elif not tx.get("fonds_propres") or not tx.get("pire"):
+            manques.append("choc de taux : fonds propres de base inconnus pour le risque de taux : seuil non rejugé")
+        elif c["mesure"] == "eve":
+            tx_ok = True
+            sc = tx.get("pire") if c["scenario"] == "pire" else next(
+                (x for x in tx.get("scenarios") or [] if x["scenario"] == c["scenario"]), None)
+            if sc and sc["perte"] > 0:
+                perte_taux = sc["perte"]
+                pertes.append({"choc": "taux", "libelle": f"Perte de valeur économique, scénario « {sc['libelle']} »",
+                               "montant": sc["perte"]})
+        else:
+            tx_ok = True
+            nii = tx.get("nii") or {}
+            baisse = max((-v for v in nii.values()), default=0.0) if c["scenario"] == "pire" else \
+                -nii.get(c["scenario"], 0.0)
+            if baisse > 0:
+                pertes.append({"choc": "taux", "libelle": "Baisse de la marge d'intérêt à un an, choc "
+                               + ("parallèle le plus défavorable" if c["scenario"] == "pire" else
+                                  "parallèle " + c["scenario"].split("_")[0]), "montant": baisse})
     perte = sum(p["montant"] for p in pertes)
     # solvabilité après choc : la perte réduit les trois niveaux de fonds propres ; les actifs pondérés suivent le
     # choc « hausse_apr » ; l'exposition de levier est inchangée
@@ -230,6 +311,43 @@ def appliquer(chocs, base):
         # toute perte réduit les fonds propres de référence : la division des risques se rejuge toujours après choc
         manques.append("grands risques : limites non recalculées après choc (contrôle indisponible, sans expositions "
                        "lisibles ou sans fonds propres de référence)")
+    # change après choc : positions réévaluées, fonds propres de référence réduits de la perte
+    chg_apres = None
+    if "change" in chocs and chg_ok:
+        c, lims = chocs["change"], chg_base.get("limites") or {}
+        fp_c = chg_base["fonds_propres"] - perte
+        longues = courtes = 0.0
+        depasse = []
+        for x in chg_base["devises"]:
+            f = 1 + (0 if c["exclure_ancrees"] and x["devise"] in DEVISES_ANCREES else c["variation"])
+            pond = abs(x["contre_valeur"] * f) * x["ponderation"]
+            if x["contre_valeur"] > 0:
+                longues += pond
+            else:
+                courtes += pond
+            if fp_c > 0 and x.get("limite") is not None and pond / fp_c > x["limite"] + 1e-12:
+                depasse.append(x["devise"])
+        glob = max(longues, courtes)
+        avant = [x["devise"] for x in chg_base["devises"] if x.get("limite") is not None and x.get("ratio") is not None
+                 and x["ratio"] > x["limite"] + 1e-12]
+        g0 = chg_base.get("ratio_global")
+        chg_apres = {"fonds_propres": fp_c, "ratio_global": glob / fp_c if fp_c > 0 else None, "devises_avant": avant,
+                     "fonds_propres_epuises": fp_c <= 0,
+                     "globale_avant": bool(g0 is not None and lims.get("globale") is not None and g0 > lims["globale"] + 1e-12),
+                     "limite_globale": lims.get("globale"), "devises_au_dela": depasse,
+                     "globale_franchie": bool(fp_c <= 0 or (lims.get("globale") is not None
+                                                            and glob / fp_c > lims["globale"] + 1e-12))}
+    taux_apres = None
+    if "taux" in chocs and tx_ok:
+        # la perte de valeur économique comptée en perte ne réduit pas, en plus, le dénominateur de son propre ratio
+        fp_t = tx["fonds_propres"] - (perte - perte_taux)
+        ratio = tx["pire"]["perte"] / fp_t if fp_t > 0 else None
+        r0 = tx.get("ratio_eve")
+        taux_apres = {"fonds_propres": fp_t, "ratio_eve": ratio, "seuil": tx.get("seuil_eve"),
+                      "mesure": chocs["taux"]["mesure"], "fonds_propres_epuises": fp_t <= 0,
+                      "franchi_avant": bool(r0 is not None and tx.get("seuil_eve") is not None
+                                            and r0 > tx["seuil_eve"] + 1e-12),
+                      "franchi": bool(ratio is None or (tx.get("seuil_eve") is not None and ratio > tx["seuil_eve"] + 1e-12))}
     # liquidité après choc : le ratio à court terme perd la part d'actifs liquides retirée ; le solde à la banque
     # centrale baisse d'autant (approximation : numérateur seul, sorties de trésorerie inchangées)
     liq_apres = None
@@ -259,7 +377,9 @@ def appliquer(chocs, base):
                              reserves_en_danger=solde < c["moyenne_requise"],
                              reserves_deja_en_danger=c["dernier_solde"] < c["moyenne_requise"])
         liq_apres = liq_apres or None
-    for dom, lib in (("solvabilite", "solvabilité"), ("grands_risques", "grands risques"), ("liquidite", "liquidité")):
+    doms = [("solvabilite", "solvabilité"), ("grands_risques", "grands risques"), ("liquidite", "liquidité")] + \
+        ([("change", "change")] if "change" in chocs else []) + ([("taux", "risque de taux")] if "taux" in chocs else [])
+    for dom, lib in doms:
         if any(a.get("regle") == "donnee_perimee" for a in (base.get(dom) or {}).get("anomalies") or []):
             manques.append(f"{lib} : données périmées selon le contrôle")
     avant = " (déjà avant le choc)"
@@ -268,6 +388,16 @@ def appliquer(chocs, base):
         d0 = gr_apres.get("depassements_avant") or 0
         franchis.append(f"{gr_apres['depassements']} dépassement(s) de la limite individuelle des grands risques"
                         + (f", dont {d0} déjà avant le choc" if d0 else ""))
+    if chg_apres and chg_apres["devises_au_dela"]:
+        d0 = [d for d in chg_apres["devises_au_dela"] if d in chg_apres["devises_avant"]]
+        franchis.append(f"limite de position de change dépassée après choc ({', '.join(chg_apres['devises_au_dela'])})"
+                        + (f", dont {', '.join(d0)} déjà avant le choc" if d0 else ""))
+    if chg_apres and chg_apres["globale_franchie"]:
+        franchis.append("limite de position globale de change dépassée après choc"
+                        + (" (déjà avant le choc)" if chg_apres["globale_avant"] else ""))
+    if taux_apres and taux_apres["franchi"]:
+        franchis.append("perte de valeur économique au-delà du seuil de risque de taux après choc"
+                        + (" (déjà avant le choc)" if taux_apres["franchi_avant"] else ""))
     if gr_apres and gr_apres.get("globale_franchie"):
         franchis.append("limite globale des grands risques dépassée")
     if gr_apres and gr_apres.get("parties_liees_franchie"):
@@ -279,6 +409,7 @@ def appliquer(chocs, base):
                         + (avant if liq_apres.get("reserves_deja_en_danger") else ""))
     juge = bool(ratios) and not manques
     return {"pertes": pertes, "perte_totale": perte, "ratios": ratios, "grands_risques": gr_apres,
+            "change": chg_apres, "taux": taux_apres,
             "liquidite": liq_apres, "franchis": franchis,
             "fonds_propres_manquants": max([r["manque"] for r in ratios], default=0.0),
             "point_de_rupture": rupture, "devise": devise, "date_arrete": sol.get("date_arrete"),
@@ -307,7 +438,7 @@ def blocs(resultats, voir, normaliser=None):
     un contrôle en échec ou désactivé n'apporte aucun bloc (ses chocs seront « données manquantes »)."""
     nf = normaliser or (lambda f: f)
     out = {}
-    for dom in ("solvabilite", "grands_risques", "liquidite"):
+    for dom in ("solvabilite", "grands_risques", "liquidite", "change", "taux"):
         res = resultats.get(dom)
         if not isinstance(res, dict):
             continue

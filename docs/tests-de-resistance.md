@@ -8,6 +8,8 @@ SOVRA applique des **scénarios de choc paramétrés** aux derniers résultats d
 | [Grands risques](grands-risques.md) | expositions par groupe de clients liés, fonds propres de référence et limite individuelle |
 | [Liquidité réglementaire](liquidite-reglementaire.md) | ratio de liquidité à court terme et période de réserves en cours (solde à la banque centrale, moyenne à tenir) |
 | [Créances en souffrance](creances-en-souffrance.md) | encours sain et insuffisance de dépréciation, dans la devise des fonds propres |
+| [Risque de change](risque-de-change.md) | positions par devise (contre-valeur signée, pondération, limite) et fonds propres de référence |
+| [Risque de taux](risque-de-taux.md) | pertes de valeur économique des six scénarios de Bâle et baisse de la marge d'intérêt à un an |
 
 **Aucune donnée nouvelle** n'est lue : les chocs portent sur les mêmes résultats que le [tableau de bord prudentiel](tableau-prudentiel.md). Rien n'est modifié dans les systèmes de la banque.
 
@@ -27,6 +29,8 @@ SOVRA applique des **scénarios de choc paramétrés** aux derniers résultats d
 | `perte_directe` | `part_cet1` (0 à 1) | perte exprimée en part des fonds propres de base durs (fraude, sinistre opérationnel…) |
 | `hausse_apr` | `part` (0 à 2) | hausse des actifs pondérés (dégradation des notations, dévaluation…) ; l'exposition de levier est inchangée |
 | `retrait_liquidite` | `part` (0 à 1) | baisse du ratio de liquidité à court terme et du solde à la banque centrale dans la même proportion |
+| `change` | `variation` (−0,5 à 1), `exclure_ancrees` (vrai ou faux) | variation uniforme des cours des devises contre la monnaie locale (positive : la monnaie locale se déprécie) ; devises ancrées (euro, francs CFA, franc comorien) exclues si demandé ; **seules les pertes** comptent (une position qui gagne ne compense rien) ; limites de change rejugées après choc |
+| `taux` | `scenario` (un des six scénarios de Bâle, ou `pire`), `mesure` (`eve` ou `nii`) | perte de valeur économique du scénario retenu, ou baisse de la marge d'intérêt à un an (chocs parallèles seulement) ; seuil de risque de taux rejugé après choc |
 
 ## Ce que SOVRA calcule
 
@@ -34,6 +38,8 @@ SOVRA applique des **scénarios de choc paramétrés** aux derniers résultats d
 - **Ratios après choc** (fonds propres de base durs, de base, solvabilité totale, levier) comparés aux minima du contrôle de solvabilité, et **fonds propres manquants**.
 - **Perte absorbable avant le premier minimum** (« point de rupture ») : la plus petite marge des ratios, actifs pondérés choqués. Une valeur négative signifie qu'un minimum est déjà franchi avant toute perte.
 - **Grands risques après choc** : fonds propres de référence réduits de la perte, groupes en défaut sortis, plus forte exposition et dépassements de la limite individuelle.
+- **Change après choc** : positions réévaluées, fonds propres de référence du risque de change réduits de la perte totale, limites par devise et globale rejugées (un dépassement déjà présent avant le choc est signalé comme tel).
+- **Taux après choc** : perte de valeur économique du scénario le plus défavorable rapportée aux fonds propres de base réduits de la perte totale, comparée au seuil.
 - **Liquidité après choc** : ratio à court terme et solde à la banque centrale comparé à la moyenne qui reste à tenir sur la période en cours. C'est une approximation : seul le numérateur baisse, les sorties de trésorerie sont inchangées.
 - **Verdict** :
   - **ne résiste pas** si au moins un minimum ou une limite est franchi après choc ;
@@ -44,7 +50,7 @@ SOVRA applique des **scénarios de choc paramétrés** aux derniers résultats d
 
 ## Scénarios
 
-Sans configuration, SOVRA propose **trois scénarios illustratifs** (« Défaut du premier groupe exposé », « Récession modérée », « Crise sévère »). Leurs paramètres ne viennent d'aucun texte ni d'aucune statistique : la console et le rapport le disent. La direction des risques les remplace par les siens dans `banque.yaml` :
+Sans configuration, SOVRA propose **trois scénarios illustratifs** (« Défaut du premier groupe exposé », « Récession modérée » avec la baisse de la marge sous une hausse parallèle des taux, « Crise sévère » avec une hausse de 20 % des devises non ancrées et la perte de valeur économique du scénario de taux le plus défavorable). Leurs paramètres ne viennent d'aucun texte ni d'aucune statistique : la console et le rapport le disent. La direction des risques les remplace par les siens dans `banque.yaml` :
 
 ```yaml
 resistance:
@@ -99,5 +105,7 @@ L'IA ne décide ni n'exécute aucune mesure.
 - **Chocs statiques à une date** : il n'y a ni projection pluriannuelle, ni effet de second tour, ni réaction de la banque.
 - **Pertes cumulées** : un même crédit peut entrer à la fois dans le défaut d'un groupe et dans la migration de l'encours sain. Le cumul est prudent, mais il peut surestimer la perte.
 - **Liquidité approchée** : le choc porte sur le seul numérateur du ratio à court terme ; le ratio à long terme n'est pas choqué.
+- **Valeur économique** : la perte de valeur économique d'un scénario de taux est traitée comme une perte de fonds propres, ce qui est prudent mais n'est pas une perte comptable immédiate ; pour un effet comptable à un an, choisir la mesure `nii`.
+- **Change** : variation uniforme de toutes les devises non exclues ; ni corrélations, ni scénario par devise.
 - **Fraîcheur** : les tests sont aussi à jour que les contrôles qu'ils reprennent (cache de 10 minutes).
 - **Plan de redressement** : la mise à jour du plan préventif de redressement reste un travail de la banque ; SOVRA en trace seulement la décision.
