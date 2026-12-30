@@ -2,6 +2,49 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.58.0 — Concentration sectorielle
+
+Nouveau module prudentiel. Documentation : [docs/concentration-sectorielle.md](docs/concentration-sectorielle.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Mesure de la concentration** du portefeuille de crédits à partir d'encours **agrégés** par secteur et par zone (aucune donnée client) :
+  - parts par secteur, par zone et des secteurs publics désignés ;
+  - rapport aux fonds propres ;
+  - indice de Herfindahl-Hirschman sur 10 000 points et nombre équivalent de secteurs, avec son évolution.
+- **Limites internes** de la banque : part d'un secteur (et limites propres plus strictes), d'une zone, des secteurs publics, indices, multiple des fonds propres. Aucune limite chiffrée n'existe dans les textes consultés : sans limite, la concentration est mesurée, jamais jugée, et l'absence est signalée.
+- **Écarts** : dépassement daté de son premier arrêté, limite proche, progression rapide d'un secteur, encours sans secteur ou sans zone, secteur disparu, lignes illisibles, données manquantes ou périmées.
+- **Dossier « Concentration sectorielle » (CON)** : analyse, note rédigée par l'IA, revue, mesure décidée à quatre yeux (plafonnement de la production, cession, garanties, limite interne, suivi renforcé), ouverture automatique sans doublon.
+- **Tableau de bord prudentiel** : huitième domaine, masqué tant qu'il n'est pas raccordé.
+- **Tests de résistance** : choc `concentration` (défaut d'une part de l'encours des secteurs les plus exposés), hors scénarios illustratifs pour éviter le double compte.
+- **Console** : page « Concentration sectorielle » et simulation d'un nouveau concours.
+- **Connecteur** : opération `encours_sectoriels` du profil `expositions_risques`.
+
+### Corrigé après relecture indépendante
+- **Zones** :
+  - parts calculées sur l'encours ventilé par zone ;
+  - encours sans zone signalé ;
+  - limites géographiques sans zone déclarée : écart élevé.
+- **Jamais « conforme » à tort** : des limites partielles (propres à quelques secteurs) n'empêchent plus le signalement des mesures non jugées.
+- **Épisodes** :
+  - la limite en multiple des fonds propres garde la même clé d'un mois à l'autre ;
+  - un dépassement plus ancien que l'historique lu a une clé fixe.
+- **Objets de dossier** : deux secteurs aux noms longs proches ne partagent plus un dossier.
+- **Lecture tronquée** : elle ne suspend plus les écarts qui n'en dépendent pas.
+- **Simulation** : elle juge aussi la limite des secteurs publics et le multiple des fonds propres ; la console affiche la part publique.
+- **Mesures** :
+  - progression jugée sur un historique de moins d'un an ;
+  - excédent réel de l'encours sans secteur ;
+  - premier secteur de l'historique hors « sans secteur ».
+- **Tests de résistance** : le cumul avec le défaut des groupes est signalé comme avec la migration.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité, captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- Concentration par contrepartie au sein d'un secteur non mesurée ici (voir les grands risques).
+- Ni corrélations entre secteurs, ni déduction des garanties.
+- Les limites de démonstration sont fictives.
+
 ## 3.57.0 — Risque opérationnel
 
 Nouveau module prudentiel. Documentation : [docs/risque-operationnel.md](docs/risque-operationnel.md). Contenu paraphrasé, pas un avis juridique.

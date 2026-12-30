@@ -1,7 +1,7 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des sept contrôles prudentiels de SOVRA (risques de change, de taux et
-opérationnel compris) :
+Assemble, SANS RIEN RECALCULER, les résultats des huit contrôles prudentiels de SOVRA (risques de change, de taux,
+opérationnel et de concentration compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -27,6 +27,7 @@ DOMAINES = {
     "change": {"libelle": "Risque de change", "page": "change", "chaine": "change"},
     "taux": {"libelle": "Risque de taux", "page": "taux", "chaine": "taux"},
     "operationnel": {"libelle": "Risque opérationnel", "page": "operationnel", "chaine": "operationnel"},
+    "concentration": {"libelle": "Concentration sectorielle", "page": "concentration", "chaine": "concentration"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -140,6 +141,17 @@ def indicateur(dom, bloc):
                 "detail": f"scénario « {pire.get('libelle') or '—'} » ; seuil {_seuil(bloc.get('seuil_eve') or 0.15)}"
                 + ("" if bloc.get("complet", True) else " ; mesure incomplète") + f" ; arrêté du {bloc.get('date_arrete')}",
                 "brut": bloc["ratio_eve"], "limite": bloc.get("seuil_eve")}
+    if dom == "concentration":
+        secs = [x for x in bloc.get("secteurs") or [] if x.get("secteur") != "non_renseigne" and x.get("part") is not None]
+        if not secs:
+            return None
+        p = secs[0]
+        lim = p.get("limite")
+        h = bloc.get("hhi_secteur")
+        return {"libelle": "Premier secteur du portefeuille", "valeur": _fp(p["part"]),
+                "detail": f"{_md(p['secteur'])} ; " + (f"limite {_seuil(lim)}" if lim is not None else "aucune limite interne")
+                + (f" ; indice {round(h * 10000)} points" if h is not None else "") + f" ; au {bloc.get('date_arrete') or '—'}",
+                "brut": p["part"], "limite": lim}
     if dom == "operationnel":
         inc, ex = bloc.get("incidents") or {}, (bloc.get("exigence") or {}).get("retenue")
         if inc.get("ratio_exigence") is None or not ex:

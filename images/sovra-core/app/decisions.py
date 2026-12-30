@@ -104,6 +104,9 @@ DEFAUT = {
         # risque opérationnel (contrôles, plan d'action, assurance, action disciplinaire ou judiciaire, révision de
         # l'exigence, ou aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
         "decision_operationnel": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # concentration sectorielle ou géographique (plafonnement de la production, cession, garantie, limite interne,
+        # ou aucune mesure face à une limite dépassée) : une personne hors du dossier, puis la direction
+        "decision_concentration": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -132,6 +135,7 @@ LIBELLES_TYPES = {
     "decision_change": "Mesure de risque de change",
     "decision_taux": "Mesure de risque de taux",
     "decision_operationnel": "Mesure de risque opérationnel",
+    "decision_concentration": "Mesure de concentration sectorielle",
     "autre": "Action", "*": "Autres demandes"}
 
 

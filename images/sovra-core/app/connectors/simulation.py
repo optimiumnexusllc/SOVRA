@@ -207,6 +207,10 @@ def generate(entity, params, solution):
         from ..taux import generer_demo as _tx_demo
         from .. import settings as _st
         return _tx_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity == "encours_secteur":   # encours sectoriels FICTIFS (concentration progressive sur le commerce)
+        from ..concentration import generer_demo as _con_demo
+        from .. import settings as _st
+        return _con_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity in ("produit_brut", "incident_operationnel"):   # risque opérationnel FICTIF (produit brut, incidents)
         from ..operationnel import generer_demo as _op_demo
         from .. import settings as _st

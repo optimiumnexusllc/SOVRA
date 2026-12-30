@@ -226,6 +226,11 @@ async def lifespan(app):
         bank.get("taux") if bank.get("taux") is not None else ({"chocs": CHOCS_DEMO} if settings.DEMO else None))
     from .operationnel import Operationnel
     STATE["operationnel"] = STATE["chaines"].operationnel = Operationnel(bank.get("operationnel"))
+    from .concentration import Concentration, LIMITES_DEMO
+    # démonstration : limites internes FICTIVES (aucune limite sectorielle chiffrée dans les textes consultés)
+    STATE["concentration"] = STATE["chaines"].concentration = Concentration(
+        bank.get("concentration") if bank.get("concentration") is not None else
+        ({"umoa": LIMITES_DEMO, "cemac": LIMITES_DEMO} if settings.DEMO else None))
     from . import resistance as _resistance
     (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
      STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
@@ -242,7 +247,8 @@ async def lifespan(app):
                            decision_liquidite=chaine_hook, decision_grand_risque=chaine_hook,
                            decision_solvabilite=chaine_hook, decision_resistance=chaine_hook,
                            decision_transmission=chaine_hook, decision_change=chaine_hook,
-                           decision_taux=chaine_hook, decision_operationnel=chaine_hook)
+                           decision_taux=chaine_hook, decision_operationnel=chaine_hook,
+                           decision_concentration=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2726,7 +2732,8 @@ async def _prudentiel_resultats(force=False):
                   "creances": lambda: S["creances"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "change": lambda: S["change"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "taux": lambda: S["taux"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "operationnel": lambda: S["operationnel"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "operationnel": lambda: S["operationnel"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "concentration": lambda: S["concentration"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2738,14 +2745,15 @@ async def _prudentiel_resultats(force=False):
             res[d] = x
         # risques de change, de taux et opérationnel NON RACCORDÉS (aucune source) : domaines non suivis par cette
         # instance, plutôt qu'« indisponibles » sur chaque filiale après la mise à jour
-        for dom in ("change", "taux", "operationnel"):
+        for dom in ("change", "taux", "operationnel", "concentration"):
             c = res.get(dom)
             if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
                                                                    for e in c.get("erreurs") or []) \
                     and not c.get("erreurs_filiales"):
                 res.pop(dom)
         dossiers = []
-        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux", "operationnel"):
+        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux", "operationnel",
+                      "concentration"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
@@ -3095,6 +3103,105 @@ async def operationnel_simuler(body: _SimulerOperationnel, user=Depends(auth.req
         raise HTTPException(404, "aucun suivi du risque opérationnel pour cette filiale")
     res = simuler(f, body.montant)
     await audit.record("operationnel.simulation", user.get("name"), None, depasse=res.get("depasse"))
+    return res
+
+# ── Concentration sectorielle et géographique du portefeuille ─────────────────────────────────────
+CONCENTRATION_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_CON_CACHE, _CON_VERROU = {}, asyncio.Lock()
+
+
+async def _concentration_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _CON_VERROU:
+        r = _CON_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["concentration"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _CON_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/concentration")
+async def concentration_etat(force: bool = False, user=Depends(auth.require(*CONCENTRATION_ROLES))):
+    """Encours par secteur et par zone, parts, indices de concentration, limites internes, historique, écarts et
+    dossiers ouverts."""
+    r = await _concentration_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "concentration"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "concentration"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_concentration
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_concentration(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("concentration.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "erreurs": r.get("erreurs") or [], "actif": S["concentration"].actif,
+            "marge_alerte": S["concentration"].p["marge_alerte"],
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirConcentration(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/concentration/ouvrir")
+async def concentration_ouvrir(body: _OuvrirConcentration,
+                              user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _concentration_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_concentration
+    donnees = donnees_concentration(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "concentration"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("concentration", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerConcentration(BaseModel):
+    filiale: str | None = Field(default=None, max_length=80)
+    secteur: str = Field(min_length=1, max_length=80)
+    montant: float = Field(gt=0, le=1e15)
+
+
+@app.post("/api/concentration/simuler")
+async def concentration_simuler(body: _SimulerConcentration, user=Depends(auth.require(*CONCENTRATION_ROLES))):
+    """Effet d'un nouveau concours dans un secteur sur sa part et sur l'indice de concentration. Ne modifie rien."""
+    from .concentration import simuler
+    r = await _concentration_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))
+              and (body.filiale is None or _normaliser_filiale(x.get("filiale")) == _normaliser_filiale(body.filiale))),
+             None)
+    if f is None:
+        raise HTTPException(404, "aucun encours sectoriel pour cette filiale")
+    res = simuler(f, S["concentration"].regs[f["zone"]], body.secteur, body.montant)
+    await audit.record("concentration.simulation", user.get("name"), None, depasse=res.get("depasse"))
     return res
 
 

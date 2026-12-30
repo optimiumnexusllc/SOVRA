@@ -65,6 +65,7 @@ ENTITIES = {
     "impasse_taux": ["date_arrete", "devise", "bande", "actifs", "passifs", "hors_bilan", "taux"],
     "position_change": ["date_arrete", "devise", "position_bilan", "position_hors_bilan", "cours", "devise_locale"],
     "produit_brut": ["exercice", "ligne_metier", "produit_brut", "devise"],
+    "encours_secteur": ["date_arrete", "secteur", "zone", "encours", "devise"],
     "incident_operationnel": ["incident_id", "categorie", "ligne_metier", "date_survenance", "date_decouverte",
                               "date_declaration", "date_cloture", "perte_brute", "recuperations", "statut", "devise",
                               "agence"],
@@ -83,7 +84,8 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
            "apr_marche", "exposition_levier"}
 # positions de change et « cours » NE SONT PAS normalisés ici : « 655.957 » (euro) serait lu 655 957, et un montant
 # illisible (« N/A ») deviendrait vide ; le module du change les lit lui-même et signale tout ce qui est ambigu
-# ou illisible (app/change.py) ; de même le produit brut (signé) et les pertes opérationnelles (app/operationnel.py)
+# ou illisible (app/change.py) ; de même le produit brut (signé), les pertes opérationnelles (app/operationnel.py) et les encours
+# sectoriels (app/concentration.py)
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -143,6 +145,8 @@ CAPABILITIES = {
                                               "dérivés de taux, taux zéro-coupon (depuis)"),
     "risques.positions_change": ("position_change", "Positions de change par devise et par jour : bilan et hors-bilan "
                                                     "signés (longue > 0), cours contre la monnaie locale (depuis)"),
+    "risques.encours_sectoriels": ("encours_secteur", "Encours de crédits agrégés par secteur d'activité et par zone "
+                                                      "géographique à chaque arrêté (depuis)"),
     "prudentiel.produit_brut": ("produit_brut", "Produit annuel brut des exercices clos, au total ou par ligne "
                                                 "d'activité de Bâle (depuis)"),
     "risques.incidents_operationnels": ("incident_operationnel", "Registre des incidents opérationnels : dates, "

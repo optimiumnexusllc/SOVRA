@@ -38,6 +38,8 @@ CHOCS = {
              "mesure": (("eve", "nii"), None, str)},
     # 3.57 : perte opérationnelle exprimée en multiple de l'exigence de fonds propres au titre du risque opérationnel
     "operationnel": {"multiple_exigence": (0.0, 5.0, float)},
+    # 3.58 : défaut d'une part de l'encours des secteurs les plus exposés (concentration sectorielle)
+    "concentration": {"secteurs": (1, 5, int), "part_defaut": (0.0, 1.0, float), "taux_perte": (0.0, 1.0, float)},
 }
 DEVISES_ANCREES = ("EUR", "XOF", "XAF", "KMF")
 
@@ -202,6 +204,27 @@ def appliquer(chocs, base):
         elif m > 0:
             pertes.append({"choc": "operationnel", "libelle": f"Perte opérationnelle de {str(m).replace('.', ',')} fois "
                            "l'exigence de fonds propres au titre du risque opérationnel", "montant": ex * m})
+    if "concentration" in chocs:
+        con = base.get("concentration") or {}
+        c = chocs["concentration"]
+        secs = [x for x in con.get("secteurs") or [] if x.get("secteur") != "non_renseigne" and _num(x.get("encours"))]
+        if not con:
+            manques.append("choc sectoriel : concentration non suivie (encours sectoriels non raccordés)")
+        elif not secs:
+            manques.append("choc sectoriel : aucun encours sectoriel lisible")
+        elif not devise or con.get("devise") != devise:
+            manques.append("choc sectoriel : encours dans une autre devise que les fonds propres : perte non imputée")
+        else:
+            if any(a.get("regle") in ("ligne_illisible", "secteur_non_renseigne") for a in con.get("anomalies") or []):
+                manques.append("choc sectoriel : ventilation sectorielle incomplète (lignes illisibles ou encours sans "
+                               "secteur) : perte possiblement sous-estimée")
+            recouvre = [n for k, n in (("migration", "la migration du portefeuille"),
+                                       ("defaut_groupes", "le défaut des groupes")) if k in chocs]
+            cumul = f" ; se cumule avec {' et '.join(recouvre)} (à calibrer)" if recouvre else ""
+            for x in secs[:c["secteurs"]]:
+                pertes.append({"choc": "concentration", "libelle": f"Défaut de {_pct(c['part_defaut'], 1)} de l'encours du "
+                               f"secteur « {x['secteur']} », perte de {_pct(c['taux_perte'], 0)}{cumul}",
+                               "montant": x["encours"] * c["part_defaut"] * c["taux_perte"]})
     chg_base = base.get("change") or {}
     tx = base.get("taux") or {}
     chg_ok = tx_ok = False          # les rejugements après choc n'ont lieu que sur des données cohérentes
@@ -397,7 +420,8 @@ def appliquer(chocs, base):
         liq_apres = liq_apres or None
     doms = [("solvabilite", "solvabilité"), ("grands_risques", "grands risques"), ("liquidite", "liquidité")] + \
         ([("change", "change")] if "change" in chocs else []) + ([("taux", "risque de taux")] if "taux" in chocs else []) + \
-        ([("operationnel", "risque opérationnel")] if "operationnel" in chocs else [])
+        ([("operationnel", "risque opérationnel")] if "operationnel" in chocs else []) + \
+        ([("concentration", "concentration sectorielle")] if "concentration" in chocs else [])
     for dom, lib in doms:
         if any(a.get("regle") == "donnee_perimee" for a in (base.get(dom) or {}).get("anomalies") or []):
             manques.append(f"{lib} : données périmées selon le contrôle")
@@ -457,7 +481,7 @@ def blocs(resultats, voir, normaliser=None):
     un contrôle en échec ou désactivé n'apporte aucun bloc (ses chocs seront « données manquantes »)."""
     nf = normaliser or (lambda f: f)
     out = {}
-    for dom in ("solvabilite", "grands_risques", "liquidite", "change", "taux", "operationnel"):
+    for dom in ("solvabilite", "grands_risques", "liquidite", "change", "taux", "operationnel", "concentration"):
         res = resultats.get(dom)
         if not isinstance(res, dict):
             continue

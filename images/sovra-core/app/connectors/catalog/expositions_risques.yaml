@@ -25,7 +25,10 @@
 #     catégorie d'événement de Bâle (fraude_interne, fraude_externe, pratiques_emploi, clients_produits,
 #     dommages_actifs, interruption_systemes, execution_processus), ligne d'activité, dates de survenance, de
 #     découverte, de déclaration et de clôture, perte brute et récupérations (assurance comprise), statut (ouvert ou
-#     clos) ; AUCUNE description libre n'est lue (elle peut contenir des données personnelles).
+#     clos) ; AUCUNE description libre n'est lue (elle peut contenir des données personnelles) ;
+#   • encours_sectoriels : à chaque arrêté, encours de crédits AGRÉGÉS par secteur d'activité et par zone
+#     géographique (ventilation de la Centrale des risques ou du reporting interne), dans la devise des fonds propres ;
+#     aucune donnée client.
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
 # Lecture seule : aucune ligne de crédit n'est modifiée par ce connecteur (chaîne « grands_risques », humaine).
 nom: Expositions, fonds propres et solvabilité
@@ -87,6 +90,13 @@ modes:
         requete_http: {methode: GET, chemin: A_RENSEIGNER}
         reponse: {racine: A_RENSEIGNER}
         correspondance: {exercice: A_RENSEIGNER, ligne_metier: A_RENSEIGNER, produit_brut: A_RENSEIGNER,
+                         devise: A_RENSEIGNER}
+      encours_sectoriels:
+        capacite: risques.encours_sectoriels
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date_arrete: A_RENSEIGNER, secteur: A_RENSEIGNER, zone: A_RENSEIGNER, encours: A_RENSEIGNER,
                          devise: A_RENSEIGNER}
       incidents_operationnels:
         capacite: risques.incidents_operationnels
@@ -150,6 +160,14 @@ modes:
         requete: >-
           SELECT A_RENSEIGNER AS exercice, A_RENSEIGNER AS ligne_metier, A_RENSEIGNER AS produit_brut,
           A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      encours_sectoriels:
+        capacite: risques.encours_sectoriels
+        parametres: [{nom: depuis}]
+        max_lignes: 20000
+        requete: >-
+          SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS secteur, A_RENSEIGNER AS zone, SUM(A_RENSEIGNER) AS encours,
+          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis GROUP BY A_RENSEIGNER, A_RENSEIGNER,
+          A_RENSEIGNER, A_RENSEIGNER ORDER BY A_RENSEIGNER DESC
       incidents_operationnels:
         capacite: risques.incidents_operationnels
         parametres: [{nom: depuis}]

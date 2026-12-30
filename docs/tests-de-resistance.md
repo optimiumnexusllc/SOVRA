@@ -11,6 +11,7 @@ SOVRA applique des **scénarios de choc paramétrés** aux derniers résultats d
 | [Risque de change](risque-de-change.md) | positions par devise (contre-valeur signée, pondération, limite) et fonds propres de référence |
 | [Risque de taux](risque-de-taux.md) | pertes de valeur économique des six scénarios de Bâle et baisse de la marge d'intérêt à un an |
 | [Risque opérationnel](risque-operationnel.md) | exigence de fonds propres retenue, dans la devise des fonds propres |
+| [Concentration sectorielle](concentration-sectorielle.md) | encours par secteur, du plus exposé au moins exposé, dans la devise des fonds propres |
 
 **Aucune donnée nouvelle** n'est lue : les chocs portent sur les mêmes résultats que le [tableau de bord prudentiel](tableau-prudentiel.md). Rien n'est modifié dans les systèmes de la banque.
 
@@ -31,6 +32,7 @@ SOVRA applique des **scénarios de choc paramétrés** aux derniers résultats d
 | `hausse_apr` | `part` (0 à 2) | hausse des actifs pondérés (dégradation des notations, dévaluation…) ; l'exposition de levier est inchangée |
 | `retrait_liquidite` | `part` (0 à 1) | baisse du ratio de liquidité à court terme et du solde à la banque centrale dans la même proportion |
 | `change` | `variation` (−0,5 à 1), `exclure_ancrees` (vrai ou faux) | variation uniforme des cours des devises contre la monnaie locale (positive : la monnaie locale se déprécie) ; devises ancrées (euro, francs CFA, franc comorien) exclues si demandé ; **seules les pertes** comptent (une position qui gagne ne compense rien) ; limites de change rejugées après choc |
+| `concentration` | `secteurs` (1 à 5), `part_defaut` (0 à 1), `taux_perte` (0 à 1) | défaut de cette part de l'encours des secteurs les plus exposés, avec ce taux de perte ; ventilation incomplète signalée ; se cumule avec la migration du portefeuille (à calibrer pour ne pas compter deux fois) |
 | `operationnel` | `multiple_exigence` (0 à 5) | perte opérationnelle égale à ce multiple de l'exigence de fonds propres au titre du risque opérationnel ; exigence inconnue ou dans une autre devise : donnée manquante |
 | `taux` | `scenario` (un des six scénarios de Bâle, ou `pire`), `mesure` (`eve` ou `nii`) | perte de valeur économique du scénario retenu, ou baisse de la marge d'intérêt à un an (chocs parallèles seulement) ; seuil de risque de taux rejugé après choc |
 

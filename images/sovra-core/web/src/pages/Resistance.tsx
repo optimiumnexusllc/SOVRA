@@ -98,7 +98,7 @@ export default function Resistance(): JSX.Element {
   return (
     <div className="mx-auto max-w-[1400px]">
       <PageHeader title="Tests de résistance" icon={CloudLightning}
-        subtitle="Scénarios de choc appliqués ensemble aux derniers résultats de solvabilité, de grands risques, de liquidité, de créances en souffrance, de change, de taux et opérationnel, filiale par filiale : pertes, ratios après choc, minima franchis et perte absorbable avant le premier minimum. Rien n’est modifié." />
+        subtitle="Scénarios de choc appliqués ensemble aux derniers résultats de solvabilité, de grands risques, de liquidité, de créances en souffrance, de change, de taux, opérationnel et de concentration, filiale par filiale : pertes, ratios après choc, minima franchis et perte absorbable avant le premier minimum. Rien n’est modifié." />
       {data?.illustratifs && (
         <Card className="mb-4 border-warn/40 p-4" role="note">
           <div className="flex items-start gap-3 text-[13px]">
@@ -238,6 +238,9 @@ const CHAMPS: readonly Champ[] = [
   { id: 'hausse_apr', libelle: 'Hausse des actifs pondérés (%)', choc: 'hausse_apr', param: 'part', pourcent: true },
   { id: 'retrait', libelle: 'Baisse des actifs liquides et du solde à la banque centrale (%)', choc: 'retrait_liquidite', param: 'part', pourcent: true },
   { id: 'operationnel', libelle: 'Perte opérationnelle (multiple de l’exigence, ex. 1,5)', choc: 'operationnel', param: 'multiple_exigence', pourcent: false },
+  { id: 'con_secteurs', libelle: 'Secteurs les plus exposés touchés (nombre, 1 à 5)', choc: 'concentration', param: 'secteurs', pourcent: false },
+  { id: 'con_part', libelle: 'Part de leur encours en défaut (%)', choc: 'concentration', param: 'part_defaut', pourcent: true },
+  { id: 'con_perte', libelle: 'Taux de perte sur cette part (%)', choc: 'concentration', param: 'taux_perte', pourcent: true },
 ]
 
 function BlocSimulation(): JSX.Element {
