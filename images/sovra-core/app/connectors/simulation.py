@@ -207,6 +207,10 @@ def generate(entity, params, solution):
         from ..taux import generer_demo as _tx_demo
         from .. import settings as _st
         return _tx_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity in ("reglement_intrajournalier", "liquidite_intrajournaliere"):   # compte de règlement FICTIF
+        from ..intrajournalier import generer_demo as _ij_demo
+        from .. import settings as _st
+        return _ij_demo(entity, today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity == "encours_secteur":   # encours sectoriels FICTIFS (concentration progressive sur le commerce)
         from ..concentration import generer_demo as _con_demo
         from .. import settings as _st

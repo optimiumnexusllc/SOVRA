@@ -107,6 +107,9 @@ DEFAUT = {
         # concentration sectorielle ou géographique (plafonnement de la production, cession, garantie, limite interne,
         # ou aucune mesure face à une limite dépassée) : une personne hors du dossier, puis la direction
         "decision_concentration": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # liquidité intrajournalière (titres à mobiliser, ordonnancement des paiements, ligne intrajournalière, seuil
+        # interne, ou aucune mesure face à une insuffisance) : une personne hors du dossier, puis la direction
+        "decision_intrajournalier": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -136,6 +139,7 @@ LIBELLES_TYPES = {
     "decision_taux": "Mesure de risque de taux",
     "decision_operationnel": "Mesure de risque opérationnel",
     "decision_concentration": "Mesure de concentration sectorielle",
+    "decision_intrajournalier": "Mesure de liquidité intrajournalière",
     "autre": "Action", "*": "Autres demandes"}
 
 

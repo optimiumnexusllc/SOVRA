@@ -3036,11 +3036,149 @@ CONCENTRATION = {
     ],
 }
 
+# ══ Chaîne 20 : liquidité intrajournalière (STAR-UEMOA, SYGMA) ═══════════════════════════════════════════════════
+REGLES_INTRAJOURNALIER = ["insuffisance", "solde_fin_negatif", "obligation_en_retard", "avance_non_remboursee",
+                          "ligne_illisible", "tension",
+                          "stress_non_couvert", "dependance_contrepartie", "donnee_manquante", "donnee_perimee", "autre"]
+REGLES_IJ_SEVERES = ("insuffisance", "solde_fin_negatif", "obligation_en_retard", "ligne_illisible")
+MESURES_INTRAJOURNALIER = ["mobilisation_titres", "ordonnancement_paiements", "ligne_intrajournaliere",
+                           "revision_seuil_interne", "renforcement_suivi", "correction_donnees", "aucune_mesure"]
+MESURES_IJ_ENGAGEANTES = ("mobilisation_titres", "ordonnancement_paiements", "ligne_intrajournaliere",
+                          "revision_seuil_interne", "renforcement_suivi")
+LIBELLES_MESURES_IJ = {"mobilisation_titres": "Mise en garantie de titres supplémentaires auprès de la banque centrale",
+                       "ordonnancement_paiements": "Réordonnancement des paiements (file d'attente, heures d'émission)",
+                       "ligne_intrajournaliere": "Ligne de liquidité intrajournalière auprès d'un établissement",
+                       "revision_seuil_interne": "Révision du seuil interne de tension",
+                       "renforcement_suivi": "Suivi renforcé du compte de règlement (alertes, prévisions horaires)",
+                       "aucune_mesure": "Aucune mesure face à une insuffisance de liquidité intrajournalière",
+                       "correction_donnees": "Écart attribué aux données face à une insuffisance"}
+
+
+async def _ij_note(ch, d):
+    x = d["donnees"]
+    gabarit = "\n".join([
+        f"## Note de liquidité intrajournalière — {x['titre_dossier']}",
+        f"Règle « {x['regle']} »" + (f" ; objet : {x['objet']}" if x.get("objet") else "")
+        + (f" ; montant : {montant(x['montant'], x.get('devise') or '')}" if float(x.get("montant") or 0) > 0 else "")
+        + ".",
+        "",
+        "### Constat",
+        x["constat"],
+        "",
+        "### Analyse de la trésorerie",
+        x["analyse"],
+        f"Cause retenue : {x['cause']} ; mesure proposée : {x['mesure_proposee']}.",
+        "",
+        "### À décider",
+        "- Avis de la revue : mesure retenue ; toute mesure engageante est décidée à quatre yeux puis mise en œuvre par "
+        "la banque (trésorerie, salle des marchés), sa référence attestée dans le dossier.",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "objet", "constat", "analyse", "cause",
+                                               "mesure_proposee", "montant", "devise")}, ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note de liquidité intrajournalière pour la revue, "
+                                        "sans conclure à sa place ; n'invente aucun chiffre.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _ij_apres_revue(ch, d):
+    x = d["donnees"]
+    if x["avis"] in ("aucune_mesure", "correction_donnees") and x.get("regle") in REGLES_IJ_SEVERES \
+            and len((x.get("motif") or "").strip()) < 40:
+        raise ChaineError("aucune mesure (ou simple correction des données) face à une insuffisance de liquidité "
+                          "intrajournalière : motif écrit obligatoire (40 caractères au moins), engageant la revue, puis décision "
+                          "à quatre yeux")
+
+
+def _ij_decision_requise(d):
+    x = d["donnees"]
+    return x.get("avis") in MESURES_IJ_ENGAGEANTES or (x.get("avis") in ("aucune_mesure", "correction_donnees")
+                                                         and x.get("regle") in REGLES_IJ_SEVERES)
+
+
+def _ij_demande(ch, d):
+    x = d["donnees"]
+    return {"kind": "decision_intrajournalier",
+            "risk": "eleve" if x["avis"] in ("aucune_mesure", "correction_donnees", "revision_seuil_interne")
+            or x["regle"] in REGLES_IJ_SEVERES else "modere",
+            "title": f"{LIBELLES_MESURES_IJ[x['avis']]} — {x.get('objet') or x['regle']} — {d['reference']}",
+            "summary": f"Règle {x['regle']} ; cause retenue par la trésorerie : {x['cause']} ; mesure "
+                       f"proposée : {x['mesure_proposee']} ; avis de la revue : {x['avis']}. Une fois approuvée, la "
+                       "mesure est mise en œuvre par la banque puis attestée dans le dossier." + DETAIL}
+
+
+def _ij_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if x["issue"] == "mesure_executee":
+        if x.get("avis") not in MESURES_IJ_ENGAGEANTES:
+            raise ChaineError("issue « mesure exécutée » : l'avis de la revue doit retenir une mesure")
+        if dec.get("decision") != "approuvee":
+            raise ChaineError("mesure exécutée sans décision approuvée à quatre yeux")
+        if len(x.get("reference_operation") or "") < 3:
+            raise ChaineError("référence de la mesure (convention de garantie, procédure de paiement) obligatoire")
+    if x["issue"] == "donnees_corrigees" and x.get("avis") != "correction_donnees":
+        raise ChaineError("issue « données corrigées » : l'avis de la revue doit être « correction des données »")
+    if x["issue"] == "sans_suite" and x.get("avis") != "aucune_mesure":
+        raise ChaineError("issue « sans suite » : l'avis de la revue doit être « aucune mesure »")
+    if x["issue"] in ("donnees_corrigees", "sans_suite") and _ij_decision_requise(d) and dec.get("decision") != "approuvee":
+        raise ChaineError("insuffisance de liquidité intrajournalière : décision approuvée à quatre yeux obligatoire")
+
+
+INTRAJOURNALIER = {
+    "id": "intrajournalier", "nom": "Liquidité intrajournalière", "titre": "Tension de liquidité intrajournalière",
+    "prefixe": "LIJ",
+    "description": "Liquidité disponible insuffisante, solde de fin de journée négatif, obligation à heure fixe en retard "
+                   "ou scénario de crise non couvert : analyse de la trésorerie, note rédigée, revue, mesure décidée à "
+                   "quatre yeux.",
+    "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 20,
+    "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure mise en œuvre",
+               "donnees_corrigees": "Données corrigées"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "regle", "libelle": "Règle", "type": "choix", "obligatoire": True, "choix": REGLES_INTRAJOURNALIER},
+             {"id": "gravite", "libelle": "Gravité", "type": "choix", "obligatoire": True,
+              "choix": ["normale", "elevee", "critique"]},
+             {"id": "constat", "libelle": "Constat", "obligatoire": True, "min_car": 10, "max_car": 2000},
+             {"id": "objet", "libelle": "Objet (insuffisance, obligations, contrepartie…)", "max_car": 80},
+             {"id": "montant", "libelle": "Montant (insuffisance, retard, solde négatif)", "type": "nombre", "min": 0},
+             {"id": "devise", "libelle": "Monnaie du montant", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence de l'anomalie", "max_car": 200}]},
+        {"id": "analyse", "titre": "Analyse de la trésorerie", "type": "saisie",
+         "roles": ["responsable", "analyste-risque"], "sla_jours": 5, "autre_que": ["signalement"], "champs": [
+             {"id": "analyse", "libelle": "Analyse (déroulé de la journée, paiements en cause, sources mobilisées)",
+              "obligatoire": True, "min_car": 40, "max_car": 4000},
+             {"id": "cause", "libelle": "Cause", "type": "choix", "obligatoire": True,
+              "choix": ["paiement_exceptionnel", "decalage_receptions", "garanties_insuffisantes", "incident_technique",
+                        "erreur_donnees", "autre"]},
+             {"id": "mesure_proposee", "libelle": "Mesure proposée", "type": "choix", "obligatoire": True,
+              "choix": MESURES_INTRAJOURNALIER}]},
+        {"id": "note", "titre": "Note de liquidité intrajournalière (brouillon IA)", "type": "ia", "fn": _ij_note},
+        {"id": "revue", "titre": "Revue des risques", "type": "saisie", "roles": ["conformite", "analyste-risque"],
+         "sla_jours": 5, "relit": "note", "autre_que": ["analyse"], "apres": _ij_apres_revue, "champs": [
+             {"id": "note_validee", "libelle": "Note relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Mesure retenue", "type": "choix", "obligatoire": True,
+              "choix": MESURES_INTRAJOURNALIER},
+             {"id": "motif", "libelle": "Motif (obligatoire si aucune mesure ou correction des données face à un "
+              "écart grave)", "max_car": 2000}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 3,
+         "si": _ij_decision_requise, "demande": _ij_demande, "si_refus": {"retour": "analyse"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 5,
+         "termine": "sans_suite", "apres": _ij_apres_cloture, "autre_que": ["analyse", "revue"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["sans_suite", "mesure_executee", "donnees_corrigees"]},
+             {"id": "reference_operation", "libelle": "Référence de la mesure", "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10,
+              "max_car": 2000}]},
+    ],
+}
+
 DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDELISATION, APPROVISIONNEMENT,
                                     CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER, CREANCES,
                                     LIQUIDITE, GRANDS_RISQUES, SOLVABILITE, RESISTANCE,
                                     PRODUCTION_OBLIGATION, CHANGE, TAUX, OPERATIONNEL,
-                                    CONCENTRATION)}
+                                    CONCENTRATION, INTRAJOURNALIER)}
 
 
 def donnees_production(o, periode, echeance):
@@ -3105,6 +3243,11 @@ def donnees_concentration(a):
             "constat": a["explication"][:2000], "objet": (objet or "")[:80] or None,
             "montant": round(float(a["montant"]), 2) if a.get("montant") and float(a["montant"]) > 0 else None,
             "devise": dev if dev in DEVISES else None, "reference_anomalie": a["cle"][:200]}
+
+
+def donnees_intrajournalier(a):
+    """Données d'un dossier « intrajournalier » préparées par le SERVEUR à partir d'une anomalie calculée."""
+    return {**donnees_concentration(a), "regle": a["regle"] if a["regle"] in REGLES_INTRAJOURNALIER else "autre"}
 
 
 def donnees_change(a):
@@ -3225,6 +3368,7 @@ class Chaines:
         self.taux = None             # risque de taux (app/taux.py), branché par main
         self.operationnel = None     # risque opérationnel (app/operationnel.py), branché par main
         self.concentration = None    # concentration sectorielle (app/concentration.py), branchée par main
+        self.intrajournalier = None  # liquidité intrajournalière (app/intrajournalier.py), branchée par main
         self.zone_de = None      # filiale → zone réglementaire (umoa | cemac), fonction asynchrone branchée par main
         self.registre = None     # registre des connecteurs (lecture des états) ; par défaut celui des outils
         self.params = copy.deepcopy(PARAMETRES)
@@ -3403,7 +3547,7 @@ class Chaines:
         if not c:
             raise ChaineError("chaîne inconnue")
         if chaine in ("creances", "liquidite", "grands_risques", "solvabilite", "resistance", "change", "taux", "operationnel",
-                       "concentration") and not confiance:
+                       "concentration", "intrajournalier") and not confiance:
             # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
             # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
             donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
@@ -3476,7 +3620,7 @@ class Chaines:
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
                    "controles": 0, "etats": 0, "courriels": 0, "creances": 0, "liquidite": 0,
                    "grands_risques": 0, "solvabilite": 0, "obligations": 0, "change": 0, "taux": 0,
-                   "operationnel": 0, "concentration": 0,
+                   "operationnel": 0, "concentration": 0, "intrajournalier": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -3598,6 +3742,7 @@ class Chaines:
         reste = await self._ouvrir_taux(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_operationnel(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_concentration(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_intrajournalier(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_etats(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_obligations(cfg, rapport, dans, reste, renouveler)
         reste = await self._ouvrir_courriels(cfg, rapport, registre, dans, reste, renouveler)
@@ -3611,7 +3756,7 @@ class Chaines:
                            liquidite=rapport["liquidite"], grands_risques=rapport["grands_risques"],
                            solvabilite=rapport["solvabilite"], obligations=rapport["obligations"],
                            change=rapport["change"], taux=rapport["taux"], operationnel=rapport["operationnel"],
-                           concentration=rapport["concentration"],
+                           concentration=rapport["concentration"], intrajournalier=rapport["intrajournalier"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -4126,6 +4271,48 @@ class Chaines:
                 rapport["erreurs"].append(f"écart de concentration non ouvert ({type(e).__name__}) : {self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_intrajournalier(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Dossier pour chaque écart de liquidité intrajournalière de gravité suffisante ; un seul dossier ouvert par règle et objet."""
+        if self.intrajournalier is None or not self.intrajournalier.actif or reste <= 0:
+            return reste
+        gravites = ["normale", "elevee", "critique"]
+        seuil = gravites.index(self.intrajournalier.p["gravite_min"])
+        await renouveler()
+        try:
+            r = await self.intrajournalier.executer(registre, None, zone_de=self.zone_de)
+        except Exception as e:
+            rapport["erreurs"].append(f"suivi de la liquidité intrajournalière indisponible ({type(e).__name__})")
+            return reste
+        await renouveler()
+        rapport["erreurs"].extend(e for e in r.get("erreurs") or [] if not e.startswith("aucune source"))
+        deja, en_cours = set(), set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "intrajournalier"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+                if o.get("statut") in OUVERTS:   # un épisode suivi garde son dossier, même si sa date de début glisse
+                    x = o.get("donnees") or {}
+                    en_cours.add((self._filiale_effective(o.get("filiale")), x.get("regle"), x.get("objet")))
+        for a in r["anomalies"]:
+            if reste <= 0:
+                break
+            if gravites.index(a["gravite"]) < seuil or not dans(a.get("filiale")) or not a.get("lecture_complete", True):
+                continue
+            donnees = donnees_intrajournalier(a)
+            k = self._cle(None, "intrajournalier", a.get("filiale"), donnees)
+            if k in deja or (self._filiale_effective(a.get("filiale")), donnees["regle"], donnees["objet"]) in en_cours:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("intrajournalier", donnees, a.get("filiale"), {
+                    "type": "suivi_intrajournalier", "libelle": f"règle « {a['libelle']} »"}, k)
+                deja.add(k)
+                rapport["intrajournalier"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"écart de liquidité intrajournalière non ouvert ({type(e).__name__}) : {self._sans_valeur(e)}")
+        return reste
+
     async def _ouvrir_solvabilite(self, cfg, rapport, registre, dans, reste, renouveler):
         """Dossier pour chaque écart de solvabilité de gravité suffisante. Clé stable : règle, ratio, début de
         l'épisode ou mois de l'arrêté."""
@@ -4386,6 +4573,7 @@ class Chaines:
                   "taux": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "operationnel": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "concentration": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
+                  "intrajournalier": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -4401,7 +4589,7 @@ class Chaines:
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
                           "revue_etat", "creances", "liquidite", "grands_risques",
                           "solvabilite", "resistance", "production_obligation", "change", "taux", "operationnel",
-                          "concentration"):
+                          "concentration", "intrajournalier"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -4695,7 +4883,8 @@ class Chaines:
         c = DEFINITIONS[d["chaine"]]
         if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances",
                            "liquidite", "grands_risques", "solvabilite", "resistance",
-                           "production_obligation", "change", "taux", "operationnel", "concentration") \
+                           "production_obligation", "change", "taux", "operationnel", "concentration",
+                           "intrajournalier") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

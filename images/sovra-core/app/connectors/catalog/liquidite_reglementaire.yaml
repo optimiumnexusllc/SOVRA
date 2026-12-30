@@ -7,7 +7,12 @@
 #     et assiette_terme) et, si la banque la reçoit, l'exigence notifiée par la banque centrale ;
 #   • ratios : chaque ratio tel que la banque le calcule (UMOA : rlct, rllt ; CEMAC : rapport_liquidite,
 #     transformation ; plus les ratios internes déclarés dans la configuration), avec numérateur, dénominateur et
-#     valeur EN POURCENTAGE.
+#     valeur EN POURCENTAGE ;
+#   • reglements_rtgs : chaque règlement du compte de règlement dans STAR-UEMOA ou SYGMA, horodaté à la seconde ou à la
+#     minute : sens (emis ou recu), montant, contrepartie (code de l'établissement ou de la banque centrale, jamais un
+#     client), système, heure limite pour une obligation à heure fixe (règlement d'un solde de compensation…) ;
+#   • liquidite_intrajournaliere : par jour ouvré, solde d'ouverture du compte de règlement, valeur des titres
+#     mobilisables APRÈS décote de la banque centrale, lignes intrajournalières disponibles.
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
 # Lecture seule : aucune opération de trésorerie n'est passée par ce connecteur (chaîne « liquidite », humaine).
 nom: Liquidité réglementaire
@@ -38,6 +43,20 @@ modes:
         correspondance: {periode_debut: A_RENSEIGNER, periode_fin: A_RENSEIGNER, assiette: A_RENSEIGNER,
                          assiette_vue: A_RENSEIGNER, assiette_terme: A_RENSEIGNER, reserves_requises: A_RENSEIGNER,
                          devise: A_RENSEIGNER}
+      reglements_rtgs:
+        capacite: tresorerie.reglements_rtgs
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {horodatage: A_RENSEIGNER, sens: A_RENSEIGNER, montant: A_RENSEIGNER, contrepartie: A_RENSEIGNER,
+                         systeme: A_RENSEIGNER, heure_limite: A_RENSEIGNER, devise: A_RENSEIGNER}
+      liquidite_intrajournaliere:
+        capacite: tresorerie.liquidite_intrajournaliere
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date: A_RENSEIGNER, solde_ouverture: A_RENSEIGNER, titres_mobilisables: A_RENSEIGNER,
+                         lignes_intrajournalieres: A_RENSEIGNER, devise: A_RENSEIGNER}
       ratios:
         capacite: prudentiel.liquidite
         parametres: [{nom: depuis}]
@@ -64,6 +83,22 @@ modes:
           SELECT A_RENSEIGNER AS periode_debut, A_RENSEIGNER AS periode_fin, A_RENSEIGNER AS assiette,
           A_RENSEIGNER AS assiette_vue, A_RENSEIGNER AS assiette_terme, A_RENSEIGNER AS reserves_requises,
           A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER
+      reglements_rtgs:
+        capacite: tresorerie.reglements_rtgs
+        parametres: [{nom: depuis}]
+        max_lignes: 200000   # quelques milliers de règlements par jour sur trente jours
+        requete: >-
+          SELECT A_RENSEIGNER AS horodatage, A_RENSEIGNER AS sens, A_RENSEIGNER AS montant, A_RENSEIGNER AS contrepartie,
+          A_RENSEIGNER AS systeme, A_RENSEIGNER AS heure_limite, A_RENSEIGNER AS devise FROM A_RENSEIGNER
+          WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER
+      liquidite_intrajournaliere:
+        capacite: tresorerie.liquidite_intrajournaliere
+        parametres: [{nom: depuis}]
+        max_lignes: 2000
+        requete: >-
+          SELECT A_RENSEIGNER AS date, A_RENSEIGNER AS solde_ouverture, A_RENSEIGNER AS titres_mobilisables,
+          A_RENSEIGNER AS lignes_intrajournalieres, A_RENSEIGNER AS devise FROM A_RENSEIGNER
+          WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER
       ratios:
         capacite: prudentiel.liquidite
         parametres: [{nom: depuis}]

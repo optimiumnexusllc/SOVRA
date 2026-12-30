@@ -1,7 +1,7 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des huit contrôles prudentiels de SOVRA (risques de change, de taux,
-opérationnel et de concentration compris) :
+Assemble, SANS RIEN RECALCULER, les résultats des neuf contrôles prudentiels de SOVRA (risques de change, de taux,
+opérationnel, de concentration et liquidité intrajournalière compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -28,6 +28,7 @@ DOMAINES = {
     "taux": {"libelle": "Risque de taux", "page": "taux", "chaine": "taux"},
     "operationnel": {"libelle": "Risque opérationnel", "page": "operationnel", "chaine": "operationnel"},
     "concentration": {"libelle": "Concentration sectorielle", "page": "concentration", "chaine": "concentration"},
+    "intrajournalier": {"libelle": "Liquidité intrajournalière", "page": "intrajournalier", "chaine": "intrajournalier"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -141,6 +142,16 @@ def indicateur(dom, bloc):
                 "detail": f"scénario « {pire.get('libelle') or '—'} » ; seuil {_seuil(bloc.get('seuil_eve') or 0.15)}"
                 + ("" if bloc.get("complet", True) else " ; mesure incomplète") + f" ; arrêté du {bloc.get('date_arrete')}",
                 "brut": bloc["ratio_eve"], "limite": bloc.get("seuil_eve")}
+    if dom == "intrajournalier":
+        o = bloc.get("outils") or {}
+        r = (o.get("rapport") or {}).get("trois") or []
+        if not r:
+            return None
+        return {"libelle": "Pic d'utilisation de la liquidité intrajournalière", "valeur": _fp(r[0]),
+                "detail": f"de la liquidité disponible au début de la journée, sur {o.get('jours', 0)} jour(s) ; "
+                          f"{o.get('jours_insuffisants', 0)} jour(s) non couvert(s) ; {o.get('retards', 0)} obligation(s) "
+                          f"à heure fixe en retard ; seuil interne {_seuil(bloc.get('part_alerte'))}",
+                "brut": r[0], "limite": bloc.get("part_alerte")}
     if dom == "concentration":
         secs = [x for x in bloc.get("secteurs") or [] if x.get("secteur") != "non_renseigne" and x.get("part") is not None]
         if not secs:

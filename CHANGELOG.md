@@ -2,6 +2,51 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.59.0 — Liquidité intrajournalière
+
+Nouveau module prudentiel. Documentation : [docs/liquidite-intrajournaliere.md](docs/liquidite-intrajournaliere.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Suivi du compte de règlement** dans STAR-UEMOA ou SYGMA, jour par jour, selon les outils de suivi du Comité de Bâle (avril 2013) :
+  - utilisation maximale (hors opérations avec la banque centrale) ;
+  - liquidité disponible au début de la journée (solde d'ouverture, titres mobilisables après décote, lignes) ;
+  - paiements bruts, obligations à heure fixe, solde de fin de journée ;
+  - sur la période, les trois valeurs les plus défavorables et la moyenne de chaque outil.
+- **Trois scénarios de crise**, sans mesure de la direction : défaut de la première contrepartie, décote supplémentaire des titres, retrait des lignes. Une journée peut être rejouée sous une combinaison choisie.
+- **Écarts** : liquidité insuffisante, solde de fin de journée négatif, obligation en retard, avance de la banque centrale non remboursée, tension au-delà du seuil interne, scénario non couvert, dépendance à une contrepartie, données illisibles, manquantes ou périmées.
+- **Dossier « Liquidité intrajournalière » (LIJ)** : analyse de la trésorerie, note rédigée par l'IA, revue, mesure décidée à quatre yeux (titres à mettre en garantie, ordonnancement des paiements, ligne intrajournalière…), un dossier par jour et par règle.
+- **Tableau de bord prudentiel** : neuvième domaine, masqué tant qu'il n'est pas raccordé.
+- **Console** : page « Liquidité intrajournalière » (graphique, outils, journées, rejeu).
+- **Connecteur** : opérations `reglements_rtgs` et `liquidite_intrajournaliere` du profil `liquidite_reglementaire`.
+
+### Corrigé après relecture indépendante
+- **Lecture** :
+  - un solde d'ouverture nul n'est plus pris pour une ligne illisible ;
+  - un horodatage avec fuseau est converti en heure locale, jamais tronqué.
+- **Calcul** :
+  - à horodatage égal, les paiements émis passent d'abord (utilisation stable et prudente) ;
+  - seules les obligations émises comptent, à la seconde près, envers la banque centrale comprises.
+- **Dossiers** :
+  - un dossier par jour, au lieu d'un dossier qui en masquait d'autres ;
+  - la contrepartie principale est choisie de façon déterministe.
+- **Journées sans liquidité connue** : les obligations en retard restent jugées.
+- **Journée en cours** et données hors période : jamais jugées.
+- **Lecture partielle** (une source en échec) : les écarts calculés sont suspendus et signalés.
+- **Rejeu** : il refuse de répondre sur une relecture incomplète.
+- **Avance de la banque centrale** non remboursée le jour même : signalée.
+- **Console** :
+  - risque de la décision « révision du seuil interne » corrigé ;
+  - barre pleine pour une journée sans liquidité disponible ;
+  - jour du rejeu ramené dans la période après actualisation.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité, captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- Ni les comptes chez un correspondant bancaire, ni la prévision heure par heure de la journée en cours.
+- Une avance intrajournalière ne se distingue pas d'un refinancement déclaré sous le même code de contrepartie.
+- Le seuil de tension, la part d'une contrepartie et la décote des scénarios sont des paramètres internes ; aucun texte ne les chiffre.
+
 ## 3.58.0 — Concentration sectorielle
 
 Nouveau module prudentiel. Documentation : [docs/concentration-sectorielle.md](docs/concentration-sectorielle.md). Contenu paraphrasé, pas un avis juridique.

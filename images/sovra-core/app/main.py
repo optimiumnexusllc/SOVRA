@@ -231,6 +231,8 @@ async def lifespan(app):
     STATE["concentration"] = STATE["chaines"].concentration = Concentration(
         bank.get("concentration") if bank.get("concentration") is not None else
         ({"umoa": LIMITES_DEMO, "cemac": LIMITES_DEMO} if settings.DEMO else None))
+    from .intrajournalier import Intrajournalier
+    STATE["intrajournalier"] = STATE["chaines"].intrajournalier = Intrajournalier(bank.get("intrajournalier"))
     from . import resistance as _resistance
     (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
      STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
@@ -248,7 +250,7 @@ async def lifespan(app):
                            decision_solvabilite=chaine_hook, decision_resistance=chaine_hook,
                            decision_transmission=chaine_hook, decision_change=chaine_hook,
                            decision_taux=chaine_hook, decision_operationnel=chaine_hook,
-                           decision_concentration=chaine_hook)
+                           decision_concentration=chaine_hook, decision_intrajournalier=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2733,7 +2735,8 @@ async def _prudentiel_resultats(force=False):
                   "change": lambda: S["change"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "taux": lambda: S["taux"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "operationnel": lambda: S["operationnel"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "concentration": lambda: S["concentration"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "concentration": lambda: S["concentration"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "intrajournalier": lambda: S["intrajournalier"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2745,7 +2748,7 @@ async def _prudentiel_resultats(force=False):
             res[d] = x
         # risques de change, de taux et opérationnel NON RACCORDÉS (aucune source) : domaines non suivis par cette
         # instance, plutôt qu'« indisponibles » sur chaque filiale après la mise à jour
-        for dom in ("change", "taux", "operationnel", "concentration"):
+        for dom in ("change", "taux", "operationnel", "concentration", "intrajournalier"):
             c = res.get(dom)
             if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
                                                                    for e in c.get("erreurs") or []) \
@@ -2753,7 +2756,7 @@ async def _prudentiel_resultats(force=False):
                 res.pop(dom)
         dossiers = []
         for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux", "operationnel",
-                      "concentration"):
+                      "concentration", "intrajournalier"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
@@ -3203,6 +3206,126 @@ async def concentration_simuler(body: _SimulerConcentration, user=Depends(auth.r
     res = simuler(f, S["concentration"].regs[f["zone"]], body.secteur, body.montant)
     await audit.record("concentration.simulation", user.get("name"), None, depasse=res.get("depasse"))
     return res
+
+# ── Liquidité intrajournalière (STAR-UEMOA, SYGMA) ─────────────────────────────────────
+INTRAJOURNALIER_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_IJ_CACHE, _IJ_VERROU = {}, asyncio.Lock()
+
+
+async def _intrajournalier_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _IJ_VERROU:
+        r = _IJ_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["intrajournalier"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _IJ_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/intrajournalier")
+async def intrajournalier_etat(force: bool = False, user=Depends(auth.require(*INTRAJOURNALIER_ROLES))):
+    """Outils de suivi de la liquidité intrajournalière jour par jour (utilisation maximale, liquidité disponible,
+    paiements, obligations à heure fixe, solde de fin de journée, scénarios de crise), écarts et dossiers ouverts."""
+    r = await _intrajournalier_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "intrajournalier"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "intrajournalier"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_intrajournalier
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_intrajournalier(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("intrajournalier.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "erreurs": r.get("erreurs") or [], "actif": S["intrajournalier"].actif,
+            "parametres": {k: S["intrajournalier"].p[k] for k in ("jours", "part_alerte", "part_contrepartie",
+                                                                  "decote_stress", "gravite_min")},
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirIntrajournalier(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/intrajournalier/ouvrir")
+async def intrajournalier_ouvrir(body: _OuvrirIntrajournalier,
+                              user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _intrajournalier_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_intrajournalier
+    donnees = donnees_intrajournalier(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "intrajournalier"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("intrajournalier", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerIntrajournalier(BaseModel):
+    filiale: str | None = Field(default=None, max_length=80)
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    decote: float = Field(default=0.0, ge=0, le=0.9)
+    sans_lignes: bool = False
+    defaut_premiere_contrepartie: bool = False
+
+
+@app.post("/api/intrajournalier/simuler")
+async def intrajournalier_simuler(body: _SimulerIntrajournalier, user=Depends(auth.require(*INTRAJOURNALIER_ROLES))):
+    """Rejoue une journée lue sous un scénario de crise (décote supplémentaire des titres, retrait des lignes, défaut de
+    la première contrepartie). Ne modifie rien : aucun paiement n'est émis ni retenu."""
+    from datetime import date as _date
+    from .intrajournalier import _lire, simuler
+    r = await _intrajournalier_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))
+              and (body.filiale is None or _normaliser_filiale(x.get("filiale")) == _normaliser_filiale(body.filiale))),
+             None)
+    if f is None:
+        raise HTTPException(404, "aucun suivi de liquidité intrajournalière pour cette filiale")
+    j = next((x for x in f["jours"] if x["date"] == body.date), None)
+    if j is None:
+        raise HTTPException(404, "journée absente de la période suivie")
+    mod = S["intrajournalier"]
+    auj = _date.fromisoformat(r["date"])
+    par_f, _ = await mod.lire(tools.REGISTRY, f.get("filiale") if groupe.actif() else None, auj)
+    b = par_f.get(f.get("filiale")) or {"reglements": [], "disponibles": [], "echecs": set(), "tronque": False}
+    if "reglements" in b.get("echecs", set()) or b.get("tronque"):
+        raise HTTPException(503, "relecture des règlements incomplète (source en échec ou lecture tronquée) : réessayer")
+    jours, dispo, _, _ = _lire(b["reglements"], b["disponibles"], auj, auj - timedelta(days=mod.p["jours"]),
+                               mod.regs[f["zone"]].get("decalage_heures", 0))
+    d = _date.fromisoformat(body.date)
+    if not jours.get(d) and j.get("nombre"):
+        raise HTTPException(503, "la journée n'a pas pu être relue à l'identique : réessayer")
+    res = simuler(jours.get(d, []), dispo.get(d), mod.regs[f["zone"]], decote=body.decote, sans_lignes=body.sans_lignes,
+                  defaut_contrepartie=j["premiere_contrepartie"] if body.defaut_premiere_contrepartie else None)
+    await audit.record("intrajournalier.simulation", user.get("name"), None, couvert=res.get("couvert"))
+    return {**{k: v for k, v in res.items() if k != "retards"}, "date": body.date,
+            "contrepartie_en_defaut": j["premiere_contrepartie"] if body.defaut_premiere_contrepartie else None}
 
 
 # ── Tests de résistance (scénarios de choc sur les résultats des contrôles prudentiels) ─────────────────────────
