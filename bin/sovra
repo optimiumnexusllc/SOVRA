@@ -254,7 +254,9 @@ sante() {
 }
 
 # Services de masquage Presidio : serveur web parfois démarré sans processus de travail (constaté en recette réelle,
-# analyseur comme anonymiseur) → déclarés « unhealthy » par Docker, puis relancés (deux fois au plus chacun).
+# analyseur comme anonymiseur) → déclarés « unhealthy » par Docker, puis relancés (deux fois au plus chacun) ;
+# si le service reste en mauvaise santé, son conteneur est recréé une fois (constaté en recette réelle 3.56.0 :
+# deux redémarrages n'avaient pas suffi, un conteneur neuf démarrait sain).
 PRESIDIO_SERVICES=(aegis-presidio-analyzer aegis-presidio-anonymizer)
 declare -A PRESIDIO_RELANCES=()
 soigner_presidio() {  # une passe : relance les services en mauvaise santé ; code 1 si l'un l'est encore ou démarre
@@ -266,6 +268,9 @@ soigner_presidio() {  # une passe : relance les services en mauvaise santé ; co
         if (( ${PRESIDIO_RELANCES[$s]:-0} < 2 )); then
           echo; warn "$s sans réponse (masquage obligatoire avant le modèle) : redémarrage"
           dc restart "$s" >/dev/null 2>&1 || true; PRESIDIO_RELANCES[$s]=$(( ${PRESIDIO_RELANCES[$s]:-0} + 1 ))
+        elif (( ${PRESIDIO_RELANCES[$s]} == 2 )); then
+          echo; warn "$s toujours sans réponse après deux redémarrages : conteneur recréé"
+          dc up -d --no-deps --force-recreate "$s" >/dev/null 2>&1 || true; PRESIDIO_RELANCES[$s]=3
         fi
         reste=1 ;;
       starting) reste=1 ;;

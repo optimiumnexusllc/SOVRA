@@ -2,6 +2,19 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.56.1 — Mise en service : recréation du masquage Presidio
+
+Version corrective. La 3.56.0 n'a **pas été publiée** : sa recette tout-en-un réelle a échoué, et la garde de publication l'a refusée comme prévu.
+
+### Corrigé
+- **Masquage Presidio** : pendant la recette réelle de la 3.56.0, l'anonymiseur est resté en mauvaise santé après ses deux redémarrages, et la mise en service a échoué. Un conteneur neuf démarrait sain quelques minutes plus tard.
+  - `sovra wait` recrée désormais le conteneur une fois, après deux redémarrages restés sans effet.
+  - Il n'annonce toujours la plateforme opérationnelle qu'avec les deux services Presidio en bonne santé.
+- **Test ajouté** : deux redémarrages, puis une recréation, puis plus aucune action ; aucune action sur des services sains.
+
+### Contenu fonctionnel
+- Identique à la 3.56.0 (tests de résistance étendus au change et au taux), décrite ci-dessous.
+
 ## 3.56.0 — Tests de résistance étendus au change et au taux
 
 Suite du chantier des tests de résistance. Documentation : [docs/tests-de-resistance.md](docs/tests-de-resistance.md). Contenu paraphrasé, pas un avis juridique.
