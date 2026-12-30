@@ -12,7 +12,11 @@
 #   • positions_change : pour chaque jour et chaque devise, position de bilan et de hors-bilan SIGNÉES (longue > 0,
 #     courte < 0) exprimées dans la devise, et cours de la devise contre la monnaie locale retenu par la banque
 #     (comptes de position de change 3757 / 937 du plan comptable bancaire, ou état de position de la salle des
-#     marchés) ; plusieurs lignes d'une même devise et d'un même jour s'additionnent.
+#     marchés) ; plusieurs lignes d'une même devise et d'un même jour s'additionnent ;
+#   • impasses_taux : à chaque arrêté, pour chaque devise et chaque bande de refixation de la méthode standard de Bâle
+#     (JJ, 1M, 3M, 6M, 9M, 1A, 18M, 2A, 3A … 10A, 15A, 20A, +20A), actifs et passifs dont le taux se refixe dans la
+#     bande (hypothèses de comportement de la banque comprises), position nette des dérivés de taux, taux
+#     zéro-coupon de la bande (décimal, 0.055 = 5,5 %) ; contre-valeurs en monnaie locale.
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
 # Lecture seule : aucune ligne de crédit n'est modifiée par ce connecteur (chaîne « grands_risques », humaine).
 nom: Expositions, fonds propres et solvabilité
@@ -61,6 +65,13 @@ modes:
         reponse: {racine: A_RENSEIGNER}
         correspondance: {date_arrete: A_RENSEIGNER, devise: A_RENSEIGNER, position_bilan: A_RENSEIGNER,
                          position_hors_bilan: A_RENSEIGNER, cours: A_RENSEIGNER, devise_locale: A_RENSEIGNER}
+      impasses_taux:
+        capacite: risques.impasses_taux
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date_arrete: A_RENSEIGNER, devise: A_RENSEIGNER, bande: A_RENSEIGNER, actifs: A_RENSEIGNER,
+                         passifs: A_RENSEIGNER, hors_bilan: A_RENSEIGNER, taux: A_RENSEIGNER}
   sql:
     connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
                 utilisateur: "${env:EXPOSITIONS_DB_USER}", mot_de_passe: "${env:EXPOSITIONS_DB_PASSWORD}"}
@@ -98,4 +109,12 @@ modes:
         requete: >-
           SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS devise, A_RENSEIGNER AS position_bilan,
           A_RENSEIGNER AS position_hors_bilan, A_RENSEIGNER AS cours, A_RENSEIGNER AS devise_locale
+          FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      impasses_taux:
+        capacite: risques.impasses_taux
+        parametres: [{nom: depuis}]
+        max_lignes: 20000
+        requete: >-
+          SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS devise, A_RENSEIGNER AS bande, A_RENSEIGNER AS actifs,
+          A_RENSEIGNER AS passifs, A_RENSEIGNER AS hors_bilan, A_RENSEIGNER AS taux
           FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC

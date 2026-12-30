@@ -38,7 +38,7 @@ const RAFRAICHIR_MS = 300000
 const JOURS_HISTORIQUE = 30
 const TON: Record<Etat, Ton> = { conforme: 'ok', vigilance: 'warn', alerte: 'bad', indisponible: 'neutral' }
 const FOND: Record<Etat, string> = { conforme: 'var(--ok, #10b981)', vigilance: 'var(--warn, #f59e0b)', alerte: 'var(--bad, #ef4444)', indisponible: 'var(--muted)' }
-const ORDRE = ['solvabilite', 'liquidite', 'grands_risques', 'creances', 'change']
+const ORDRE = ['solvabilite', 'liquidite', 'grands_risques', 'creances', 'change', 'taux']
 
 function nomFiliale(f: string | null): string {
   return f ? `Filiale ${f}` : 'Établissement'
@@ -57,7 +57,7 @@ export default function Prudentiel(): JSX.Element {
   return (
     <div className="mx-auto max-w-[1400px]">
       <PageHeader title="Tableau de bord prudentiel" icon={Gauge}
-        subtitle="Solvabilité, liquidité réglementaire, grands risques, créances en souffrance et risque de change, filiale par filiale : l’état de chaque domaine, son indicateur clé tel que le contrôle l’a calculé, les écarts et les dossiers. Un domaine sans données est « indisponible », jamais « conforme »." />
+        subtitle="Solvabilité, liquidité réglementaire, grands risques, créances en souffrance, risques de change et de taux, filiale par filiale : l’état de chaque domaine, son indicateur clé tel que le contrôle l’a calculé, les écarts et les dossiers. Un domaine sans données est « indisponible », jamais « conforme »." />
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4 stagger">
         <Stat label="Domaines en alerte" value={t ? t.domaines_en_alerte : null} icon={ShieldAlert} tone="#ef4444" hint={t ? `sur ${data?.filiales.reduce((n, f) => n + Object.keys(f.domaines).length, 0) ?? 0} domaine(s) suivis` : ''} />
         <Stat label="Domaines indisponibles" value={t ? t.domaines_indisponibles : null} icon={AlertTriangle} tone="#94a3b8" hint="contrôle en échec ou aucune donnée lue" />
@@ -88,7 +88,7 @@ function BlocFiliale({ f, historique }: { f: Filiale; historique: readonly Jour[
         <h2 className="flex-1 text-base font-semibold">{nomFiliale(f.filiale)}{f.zone ? <span className="ml-2 text-xs font-normal text-muted">{f.zone.toUpperCase()}</span> : null}</h2>
         <Badge tone={TON[f.etat]}>{f.libelle_etat}</Badge>
       </div>
-      <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+      <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {ORDRE.filter(k => f.domaines[k]).map(k => <TuileDomaine key={k} d={f.domaines[k]} filiale={f.filiale} />)}
       </div>
       {historique.length > 0 && <Historique jours={historique} />}

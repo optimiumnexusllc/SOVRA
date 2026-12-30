@@ -2,6 +2,51 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.55.0 — Risque de taux d'intérêt du portefeuille bancaire
+
+Nouveau chantier. Documentation : [docs/risque-de-taux.md](docs/risque-de-taux.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Nouvelle opération `impasses_taux`** du profil `expositions_risques` (capacité `risques.impasses_taux`), en lecture seule : actifs, passifs et dérivés de taux par devise et par bande de refixation (19 bandes de la méthode standard de Bâle), taux zéro-coupon facultatif.
+- **Six scénarios de choc du Comité de Bâle (avril 2016)** : hausse et baisse parallèles, hausse et baisse des taux courts, pentification, aplatissement.
+  - Variation de la valeur économique de chaque devise ; seules les pertes s'additionnent entre devises.
+  - Variation de la marge d'intérêt à un an sous les chocs parallèles.
+- **Seuil et chocs** :
+  - **Seuil** : 15 % des fonds propres de base (test de repérage de Bâle). Aucun seuil local trouvé dans les textes UMOA et CEMAC consultés ; la banque peut seulement l'abaisser.
+  - **Chocs** : ceux de la table de Bâle pour USD, EUR, GBP, CHF, JPY et CNY, que la banque peut seulement relever. Le franc CFA est **à paramétrer** : sans ses chocs, la mesure est signalée incomplète.
+- **Écarts** : seuil dépassé ou proche, limite interne de marge dépassée, devise sans chocs, impasse illisible, données manquantes ou périmées.
+- **Dossier « Risque de taux » (TAU)** : analyse de la gestion actif-passif, note rédigée par l'IA, revue des risques, mesure décidée à quatre yeux (swap de taux, adossement, politique de taux, limite interne, paramétrage des chocs). Un seul dossier ouvert par règle et par devise.
+- **Simulation** d'une opération sur l'impasse d'une bande.
+- **Tableau de bord prudentiel** : sixième domaine, masqué tant que les impasses ne sont pas raccordées.
+- **Console** : page « Risque de taux » (Métier), avec graphique des impasses par bande, tableau des six scénarios, marge d'intérêt et simulation.
+
+### Corrigé après relecture indépendante
+- **Page vide** : la page plantait quand aucune impasse n'était lisible, ce qui masquait justement l'écart « donnée manquante ». Le résultat a désormais toujours la même forme.
+- **Passif négatif** : un passif transmis en négatif inversait le signe de l'impasse. La devise est maintenant déclarée illisible.
+- **Marge d'intérêt** : les gains d'une devise compensaient les baisses d'une autre. Seules les baisses s'additionnent désormais.
+- **Simulation** : elle donnait un résultat « vert » sur une mesure incomplète (lecture tronquée, devise absente, impasses périmées). Elle est maintenant refusée.
+- **Dossiers** : une ouverture manuelle pouvait créer un second dossier pour le même épisode d'un mois à l'autre. Le dossier ouvert reste rattaché.
+- **Chargement partiel** : une devise disparue du dernier arrêté est signalée.
+- **Divers** :
+  - message explicite si seuls les fonds propres nets sont fournis ;
+  - ancienneté des fonds propres contrôlée ;
+  - taux zéro-coupon absents signalés ;
+  - choix de la filiale pour la simulation ;
+  - un dossier distinct pour chaque écart sans devise.
+
+### Autres corrections
+- **Tests** : le fuseau est fixé en UTC. Sur un poste réglé sur un autre fuseau, quatre tests de dates échouaient entre 23 h et minuit UTC. Ce défaut est antérieur à cette version.
+
+### Vérifié
+- 19 tests dédiés ; suite SOVRA Core complète.
+- Console compilée ; accessibilité WCAG 2.2 AA de la nouvelle page en thèmes sombre et clair.
+
+### Limites
+- Les hypothèses de comportement (dépôts à vue, remboursements anticipés, options) sont celles que la banque intègre dans ses impasses.
+- Ni taux plancher après choc, ni risque de base, ni risque d'écart de crédit.
+- Marge d'intérêt mesurée sous les seuls chocs parallèles, à bilan constant, sur un an.
+- Démonstration : chocs fictifs pour le franc CFA (200, 250 et 100 points de base).
+
 ## 3.54.0 — Risque de change
 
 Nouveau chantier. Documentation : [docs/risque-de-change.md](docs/risque-de-change.md). Contenu réglementaire paraphrasé, pas un avis juridique.

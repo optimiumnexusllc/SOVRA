@@ -220,6 +220,10 @@ async def lifespan(app):
     STATE["change"] = STATE["chaines"].change = Change(
         bank.get("change") if bank.get("change") is not None else
         ({"umoa": {"limite_devise": 0.10, "limite_globale": 0.30}} if settings.DEMO else None))
+    from .taux import Taux, CHOCS_DEMO
+    # démonstration : chocs FICTIFS du franc CFA (la table de Bâle ne le cite pas)
+    STATE["taux"] = STATE["chaines"].taux = Taux(
+        bank.get("taux") if bank.get("taux") is not None else ({"chocs": CHOCS_DEMO} if settings.DEMO else None))
     from . import resistance as _resistance
     (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
      STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
@@ -235,7 +239,8 @@ async def lifespan(app):
                            depot_etat=chaine_hook, decision_creance=chaine_hook,
                            decision_liquidite=chaine_hook, decision_grand_risque=chaine_hook,
                            decision_solvabilite=chaine_hook, decision_resistance=chaine_hook,
-                           decision_transmission=chaine_hook, decision_change=chaine_hook)
+                           decision_transmission=chaine_hook, decision_change=chaine_hook,
+                           decision_taux=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2717,7 +2722,8 @@ async def _prudentiel_resultats(force=False):
                                                                cal=None, cal_de=_cal_de),
                   "grands_risques": lambda: S["grands_risques"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "creances": lambda: S["creances"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "change": lambda: S["change"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "change": lambda: S["change"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "taux": lambda: S["taux"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2727,15 +2733,16 @@ async def _prudentiel_resultats(force=False):
                 logging.getLogger("sovra").warning("tableau prudentiel : %s indisponible : %r", d, x)
                 x = x if isinstance(x, Exception) else RuntimeError(type(x).__name__)
             res[d] = x
-        # risque de change NON RACCORDÉ (aucune source de positions) : domaine non suivi par cette instance, plutôt
-        # qu'« indisponible » sur chaque filiale après la mise à jour
-        c = res.get("change")
-        if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
-                                                               for e in c.get("erreurs") or []) \
-                and not c.get("erreurs_filiales"):
-            res.pop("change")
+        # risques de change et de taux NON RACCORDÉS (aucune source) : domaines non suivis par cette instance, plutôt
+        # qu'« indisponibles » sur chaque filiale après la mise à jour
+        for dom in ("change", "taux"):
+            c = res.get(dom)
+            if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
+                                                                   for e in c.get("erreurs") or []) \
+                    and not c.get("erreurs_filiales"):
+                res.pop(dom)
         dossiers = []
-        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change"):
+        for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
@@ -2881,6 +2888,106 @@ async def change_simuler(body: _SimulerChange, user=Depends(auth.require(*CHANGE
         raise HTTPException(404, "aucune position de change pour votre filiale")
     res = simuler(f, S["change"].regs[f["zone"]], body.devise, body.montant)
     await audit.record("change.simulation", user.get("name"), None, devise=body.devise.upper(), depasse=res.get("depasse"))
+    return res
+
+
+# ── Risque de taux d'intérêt du portefeuille bancaire ─────────────────────────────────────────────────────────
+TAUX_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_TAU_CACHE, _TAU_VERROU = {}, asyncio.Lock()
+
+
+async def _taux_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _TAU_VERROU:
+        r = _TAU_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["taux"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _TAU_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/taux")
+async def taux_etat(force: bool = False, user=Depends(auth.require(*TAUX_ROLES))):
+    """Impasses de taux, variation de la valeur économique et de la marge d'intérêt sous les six chocs, écarts et
+    dossiers ouverts."""
+    from .taux import BANDES, SCENARIOS
+    r = await _taux_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "taux"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un épisode suivi garde son dossier ouvert d'un arrêté à l'autre (clés mensuelles)
+    ouverts_par_regle = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"], {"chaine": "taux"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts_par_regle[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_taux
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_taux(a)["objet"])
+            if k in ouverts_par_regle:
+                dossiers[a["cle"]] = ouverts_par_regle[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("taux.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "erreurs": r.get("erreurs") or [], "actif": S["taux"].actif,
+            "marge_alerte": S["taux"].p["marge_alerte"], "bandes": list(BANDES), "scenarios": SCENARIOS,
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirTaux(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/taux/ouvrir")
+async def taux_ouvrir(body: _OuvrirTaux, user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _taux_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_taux
+    donnees = donnees_taux(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"], {"chaine": "taux"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("taux", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerTaux(BaseModel):
+    filiale: str | None = Field(default=None, max_length=80)
+    devise: str = Field(min_length=3, max_length=3)
+    bande: str = Field(min_length=1, max_length=5)
+    montant: float = Field(ge=-1e15, le=1e15)
+
+
+@app.post("/api/taux/simuler")
+async def taux_simuler(body: _SimulerTaux, user=Depends(auth.require(*TAUX_ROLES))):
+    """Effet d'une opération sur l'impasse d'une bande (actif ou swap receveur > 0, passif ou swap payeur < 0) sur la
+    plus forte perte de valeur économique. Ne modifie rien."""
+    from .taux import simuler
+    r = await _taux_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))
+              and (body.filiale is None or _normaliser_filiale(x.get("filiale")) == _normaliser_filiale(body.filiale))),
+             None)
+    if f is None:
+        raise HTTPException(404, "aucune impasse de taux pour cette filiale")
+    res = simuler(f, S["taux"].reg, body.devise, body.bande, body.montant)
+    await audit.record("taux.simulation", user.get("name"), None, devise=body.devise.upper(), depasse=res.get("depasse"))
     return res
 
 

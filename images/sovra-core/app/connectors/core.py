@@ -62,6 +62,7 @@ ENTITIES = {
     "fonds_propres": ["date_arrete", "fonds_propres_base", "fonds_propres_nets", "devise"],
     "solvabilite_arrete": ["date_arrete", "capitaux_propres_base", "fonds_propres_base", "fonds_propres_total",
                            "actifs_ponderes", "apr_credit", "apr_operationnel", "apr_marche", "exposition_levier", "devise"],
+    "impasse_taux": ["date_arrete", "devise", "bande", "actifs", "passifs", "hors_bilan", "taux"],
     "position_change": ["date_arrete", "devise", "position_bilan", "position_hors_bilan", "cours", "devise_locale"],
     "impaye_credit": ["reference_credit", "client_id", "client", "encours", "impaye", "devise", "jours_retard",
                       "nb_echeances_impayees", "date_arrete", "agence"],
@@ -134,6 +135,8 @@ CAPABILITIES = {
                                                   "propres nets (depuis)"),
     "prudentiel.solvabilite": ("solvabilite_arrete", "Éléments de solvabilité par arrêté : fonds propres (CET1, T1, "
                                                      "total ou nets), actifs pondérés, exposition de levier (depuis)"),
+    "risques.impasses_taux": ("impasse_taux", "Impasses de taux par devise et bande de refixation : actifs, passifs, "
+                                              "dérivés de taux, taux zéro-coupon (depuis)"),
     "risques.positions_change": ("position_change", "Positions de change par devise et par jour : bilan et hors-bilan "
                                                     "signés (longue > 0), cours contre la monnaie locale (depuis)"),
     "credit.impayes": ("impaye_credit", "Crédits en retard de paiement à la date d'arrêté (jours_min, limite)"),

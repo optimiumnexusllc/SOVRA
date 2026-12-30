@@ -98,6 +98,9 @@ DEFAUT = {
         # risque de change (couverture, cession ou achat de devises, limite interne, ou aucune mesure face à une
         # limite dépassée) : une personne hors du dossier, puis la direction
         "decision_change": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # risque de taux (swap, adossement, politique de taux, limite interne, chocs, ou aucune mesure face à un seuil
+        # dépassé) : une personne hors du dossier, puis la direction
+        "decision_taux": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -124,6 +127,7 @@ LIBELLES_TYPES = {
     "decision_resistance": "Mesure issue d'un test de résistance",
     "decision_transmission": "Transmission d'un rapport réglementaire",
     "decision_change": "Mesure de risque de change",
+    "decision_taux": "Mesure de risque de taux",
     "autre": "Action", "*": "Autres demandes"}
 
 

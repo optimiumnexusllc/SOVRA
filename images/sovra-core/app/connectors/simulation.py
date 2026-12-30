@@ -203,6 +203,10 @@ def generate(entity, params, solution):
         from ..solvabilite import generer_demo as _sol_demo
         from .. import settings as _st
         return _sol_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity == "impasse_taux":   # impasses de taux FICTIVES (crédits longs à taux fixe, dépôts courts)
+        from ..taux import generer_demo as _tx_demo
+        from .. import settings as _st
+        return _tx_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity == "position_change":   # positions de change FICTIVES (cohérentes avec les fonds propres de démonstration)
         from ..change import generer_demo as _chg_demo
         from .. import settings as _st

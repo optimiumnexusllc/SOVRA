@@ -1,6 +1,6 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des cinq contrôles prudentiels de SOVRA (risque de change compris, 3.54) :
+Assemble, SANS RIEN RECALCULER, les résultats des six contrôles prudentiels de SOVRA (risques de change et de taux compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -24,6 +24,7 @@ DOMAINES = {
     "grands_risques": {"libelle": "Grands risques", "page": "grands-risques", "chaine": "grands_risques"},
     "creances": {"libelle": "Créances en souffrance", "page": "creances", "chaine": "creances"},
     "change": {"libelle": "Risque de change", "page": "change", "chaine": "change"},
+    "taux": {"libelle": "Risque de taux", "page": "taux", "chaine": "taux"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -129,6 +130,14 @@ def indicateur(dom, bloc):
                 + (f" ; plus forte : {pire['devise']} {_fp(pire['ratio'])}" if pire and pire.get("ratio") is not None
                    else "") + f" ; au {bloc.get('date_arrete') or '—'}",
                 "brut": bloc["ratio_global"], "limite": lim}
+    if dom == "taux":
+        if bloc.get("ratio_eve") is None:
+            return None
+        pire = bloc.get("pire") or {}
+        return {"libelle": "Perte de valeur économique", "valeur": _fp(bloc["ratio_eve"]),
+                "detail": f"scénario « {pire.get('libelle') or '—'} » ; seuil {_seuil(bloc.get('seuil_eve') or 0.15)}"
+                + ("" if bloc.get("complet", True) else " ; mesure incomplète") + f" ; arrêté du {bloc.get('date_arrete')}",
+                "brut": bloc["ratio_eve"], "limite": bloc.get("seuil_eve")}
     if dom == "creances":
         pd = [x for x in bloc.get("par_devise") or [] if x.get("encours_brut")]
         if not pd:
