@@ -433,7 +433,7 @@ class Redressement:
         if not self.actif:
             log.warning("redressement : suivi DÉSACTIVÉ par la configuration (redressement.actif: false)")
 
-    async def _manquements(self, registre, f_c, auj, zone_de, erreurs):
+    async def _manquements(self, registre, f_c, auj, zone_de, _err):
         """Écarts « sous le minimum » de solvabilité et de liquidité en cours (calculés par leurs contrôles)."""
         out = []
         for dom, mod in sorted(self.sources_manquements.items()):
@@ -442,11 +442,12 @@ class Redressement:
             try:
                 r = await mod.executer(registre, f_c, auj, zone_de=zone_de)
             except Exception as e:
-                erreurs.append(f"manquements de {dom} illisibles ({type(e).__name__})")
+                _err(f_c, f"manquements de {dom} illisibles ({type(e).__name__})")
                 continue
             for a in r.get("anomalies") or []:
                 if a.get("regle") == "ratio_sous_minimum" and (f_c is None or a.get("filiale") in (f_c, None)):
-                    out.append({"domaine": dom, "ratio": a.get("ratio"), "cle": a.get("cle"),
+                    # clé d'avant la 3.68 pour la liquidité (zone seule) : la clé de l'écart dérivé ne change pas
+                    out.append({"domaine": dom, "ratio": a.get("ratio"), "cle": a.get("cle_historique") or a.get("cle"),
                                 "libelle": f"{'Solvabilité' if dom == 'solvabilite' else 'Liquidité'} — "
                                            f"{a.get('libelle_ratio') or a.get('ratio') or a.get('libelle')} sous le "
                                            "minimum"})
@@ -514,7 +515,7 @@ class Redressement:
                 continue
             manq = []
             if desig and desig.get("niveau"):
-                manq = await self._manquements(registre, f_c, auj, zone_de, erreurs)
+                manq = await self._manquements(registre, f_c, auj, zone_de, _err)
             r = analyser(b["jalons"], desig, self.p, auj, zone, manq, b["source"] or b.get("echec", False))
             if b.get("echec") and r["applicable"]:
                 # lecture en échec ou tronquée : les écarts calculés sur un registre incomplet ne s'ouvrent pas seuls

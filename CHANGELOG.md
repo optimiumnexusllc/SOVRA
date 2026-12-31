@@ -2,6 +2,31 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.68.0 — Plan de redressement au tableau de bord prudentiel ; clés de liquidité par filiale
+
+Deux limites de la 3.66 et de la 3.67 sont levées.
+
+### Ajouté
+
+- Tableau de bord prudentiel : domaine « Plan de redressement » (prochaine remise au 1er mars, rubriques couvertes, état de la dernière échéance) et ses dossiers ; note pour le comité. La tuile n'apparaît que pour une filiale où le plan est exigé (établissement désigné d'importance systémique de la CEMAC) : ailleurs le domaine est sans objet, ni « conforme » ni « indisponible ». Sans aucun établissement désigné, le domaine n'est pas montré.
+- Liquidité réglementaire : la filiale est dans la clé de chaque écart (`zone:filiale:…`). Deux filiales d'une même zone n'ont plus d'écart commun (un dossier ouvert pour l'une n'apparaissait plus comme celui de l'autre). La clé d'avant (`zone:…`) est conservée (`cle_historique`) : un dossier déjà ouvert est retrouvé dans la console, n'est pas rouvert par l'ouverture automatique et ne peut pas être doublé à la main.
+
+### Corrigé après relecture indépendante
+
+- Un contrôle du plan de redressement en échec, trop lent, désactivé, ou une désignation illisible ne masquent plus la tuile : pour une filiale de la CEMAC elle est « indisponible », jamais absente (une filiale de l'UMOA reste sans objet).
+- Un dossier « plan de redressement » encore ouvert garde sa tuile et compte dans les totaux, même après la fin de la désignation ; le domaine n'est retiré de l'instance que sans désignation, sans erreur et sans dossier en cours.
+- Une erreur de lecture des manquements est rattachée à sa filiale (elle ne dégradait plus toutes les filiales désignées).
+- L'écart « manquement en cours » du plan de redressement garde sa clé d'avant la 3.68 (clé historique de la liquidité) : aucun dossier existant rouvert ni doublé.
+
+### Vérifié
+
+- Tests du tableau prudentiel, de la liquidité et du plan de redressement ; suite complète du cœur (1221 réussis ; les 13 erreurs locales sont les tests PostgreSQL, joués en CI), outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, 37 pages, deux thèmes : 0 violation).
+
+### Limites connues
+
+- Quand le contrôle du plan de redressement échoue, toutes les filiales de la CEMAC le montrent « indisponible », désignées ou non (la désignation n'a pas pu être lue).
+- Les écarts de liquidité ouverts avant la 3.68 restent attachés à leur ancienne clé jusqu'à leur clôture ; un nouvel épisode prend la nouvelle clé.
+
 ## 3.67.0 — Plan de redressement des établissements d'importance systémique (CEMAC, R-2018/03, art. 19 à 24)
 
 Un établissement désigné d'importance systémique par la COBAC tient un plan de redressement : huit rubriques, adopté par l'organe délibérant pour douze mois, remis au Secrétariat général au plus tard le 1er mars, réponse dans le mois, nouveau plan dans le mois après un rejet, mise en œuvre ordonnée après un manquement avec compte rendu mensuel, retour dans les normes en trois mois. SOVRA suit les jalons du plan ; la banque le rédige et le remet.

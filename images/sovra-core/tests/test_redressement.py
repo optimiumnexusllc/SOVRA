@@ -294,3 +294,25 @@ def test_lecture_en_echec_et_groupe():
     assert all(a.get("lecture_complete") is False for a in r["anomalies"] if a.get("objet") != "lecture_partielle")
     c = COU.Coussins({"filiales": {"TCH": {"niveau_systemique": "faible"}}})
     assert c.designation_propre("TCH") and not c.designation_propre("GAB")
+
+
+def test_manquements_cle_historique_et_erreur_par_filiale():
+    class _Liq:
+        actif = True
+
+        async def executer(self, registre, filiale=None, auj=None, zone_de=None):
+            return {"anomalies": [{"regle": "ratio_sous_minimum", "ratio": "rapport_liquidite", "filiale": filiale,
+                                   "cle": "cemac:TCH:ratio_sous_minimum:rapport_liquidite:2027-02-01",
+                                   "cle_historique": "cemac:ratio_sous_minimum:rapport_liquidite:2027-02-01"}]}
+
+    async def zone(f):
+        return "cemac"
+    red = Redressement({})
+    red.periode_designation = lambda f, z, d: DESIG
+    red.sources_manquements = {"liquidite": _Liq(), "solvabilite": _Casse()}
+    r = run(red.executer(_R([j("2027-02-01", "adoption", elements=TOUT), j("2027-02-20", "remise")]), None, AUJ,
+                         zone_de=zone))
+    from app.redressement import _court
+    a = next(a for a in r["anomalies"] if a["regle"] == "activation_a_envisager")
+    assert a["cle"].endswith(_court("cemac:ratio_sous_minimum:rapport_liquidite:2027-02-01"))
+    assert r["erreurs_filiales"] and r["erreurs_filiales"][0]["filiale"] == "TCH"

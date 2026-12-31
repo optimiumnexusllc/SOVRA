@@ -160,3 +160,54 @@ def test_note_neutralise_le_markdown_et_seuils_exacts():
 def test_instantanes_obsoletes():
     from app.prudentiel import obsoletes
     assert obsoletes([{"id": "a", "date": "2026-11-01"}, {"id": "b", "date": "2026-12-20"}], AUJ) == ["a"]
+
+
+# ── 3.68 : plan de redressement dans le tableau, sans objet hors établissement désigné ──────────────────────────
+def _redressement(applicable, f=None):
+    from app import redressement as R
+    desig = {"niveau": "faible", "depuis": date(2026, 6, 1), "a_venir": None} if applicable else None
+    r = R.analyser([{"date": "2026-12-01", "evenement": "adoption", "plan": "PR-2027", "elements": "strategie"}],
+                   desig, R.valider_parametres({}), AUJ, "cemac")
+    r["filiale"] = f
+    for a in r["anomalies"]:
+        a["filiale"] = f
+    return {"filiales": [r], "anomalies": r["anomalies"], "erreurs": []}
+
+
+def test_redressement_tuile_seulement_si_exige():
+    res = resultats_demo("cemac")
+    res["redressement"] = _redressement(True)
+    s = synthese(res, [], AUJ, lambda f: True)
+    d = s["filiales"][0]["domaines"]["redressement"]
+    assert d["etat"] == "alerte" and d["indicateur"]["valeur"] == "2027-03-01"
+    assert "1 rubrique(s) sur 8" in d["indicateur"]["detail"]
+    assert any(a["domaine"] == "redressement" for a in s["alertes"])
+    assert "Plan de redressement" in note(s)
+    res["redressement"] = _redressement(False)
+    s = synthese(res, [], AUJ, lambda f: True)
+    assert "redressement" not in s["filiales"][0]["domaines"]          # sans objet : ni conforme ni indisponible
+    res["redressement"] = {"filiales": [], "anomalies": [], "erreurs": []}
+    assert "redressement" not in synthese(res, [], AUJ, lambda f: True)["filiales"][0]["domaines"]
+
+
+def test_redressement_jamais_masque_par_omission():
+    res = resultats_demo("cemac")
+    res["redressement"] = RuntimeError("délai")
+    d = synthese(res, [], AUJ, lambda f: True)["filiales"][0]["domaines"]
+    assert d["redressement"]["etat"] == "indisponible" and "RuntimeError" in d["redressement"]["motif_indisponible"]
+    # UMOA : sans objet même si le contrôle a échoué
+    res = resultats_demo("umoa")
+    res["redressement"] = RuntimeError("délai")
+    assert "redressement" not in synthese(res, [], AUJ, lambda f: True)["filiales"][0]["domaines"]
+    # désignation illisible pour une filiale CEMAC : indisponible, pas « sans objet »
+    res = resultats_demo("cemac")
+    res["redressement"] = {"filiales": [], "anomalies": [], "erreurs": ["désignation systémique illisible (ValueError)"],
+                           "erreurs_filiales": [{"filiale": None, "message": "désignation systémique illisible (ValueError)"}]}
+    assert synthese(res, [], AUJ, lambda f: True)["filiales"][0]["domaines"]["redressement"]["etat"] == "indisponible"
+    # dossier encore ouvert après la fin de la désignation : la tuile reste, les totaux le comptent
+    res = resultats_demo("cemac")
+    res["redressement"] = _redressement(False)
+    s = synthese(res, [{"chaine": "redressement", "statut": "en_cours", "filiale": None, "echeance": "2026-12-01"}],
+                 AUJ, lambda f: True)
+    d = s["filiales"][0]["domaines"]["redressement"]
+    assert d["dossiers_ouverts"] == 1 and d["dossiers_en_retard"] == 1

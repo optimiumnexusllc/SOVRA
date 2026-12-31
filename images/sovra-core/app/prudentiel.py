@@ -1,7 +1,8 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des treize contrôles prudentiels de SOVRA (risques de change, de taux,
-opérationnel, de concentration, liquidité intrajournalière, levier recalculé, coussins, parties liées et immobilisations compris) :
+Assemble, SANS RIEN RECALCULER, les résultats des quatorze contrôles prudentiels de SOVRA (risques de change, de taux,
+opérationnel, de concentration, liquidité intrajournalière, levier recalculé, coussins, parties liées, immobilisations et
+plan de redressement des établissements d'importance systémique compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -34,6 +35,10 @@ DOMAINES = {
     "parties_liees": {"libelle": "Parties liées", "page": "parties-liees", "chaine": "parties_liees"},
     "immobilisations": {"libelle": "Immobilisations et participations", "page": "immobilisations",
                         "chaine": "immobilisations"},
+    # domaine propre à un établissement d'importance systémique (CEMAC) : montré seulement pour les filiales où le
+    # plan est exigé (ailleurs, ni « conforme » ni « indisponible » : sans objet)
+    "redressement": {"libelle": "Plan de redressement", "page": "redressement", "chaine": "redressement",
+                     "si_applicable": True},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -172,6 +177,21 @@ def indicateur(dom, bloc):
             return {"libelle": "Participations / fonds propres", "valeur": _pct_haut(bloc["ratio_participations"]),
                     "detail": f"limite {_seuil(lim or 0)}", "brut": bloc["ratio_participations"], "limite": lim}
         return None
+    if dom == "redressement":
+        if not bloc.get("applicable"):
+            return None
+        plan = bloc.get("plan") or {}
+        els = plan.get("elements") or []
+        connues = [e for e in els if e.get("present") is not None]
+        ech = bloc.get("echeances") or []
+        passee = next((e for e in reversed(ech) if e.get("statut") != "a_venir"), None)
+        return {"libelle": "Prochaine remise du plan", "valeur": bloc.get("prochaine_echeance") or "—",
+                "detail": (f"plan {plan.get('reference') or ''} adopté le {plan['adoption']}, "
+                           + (f"{sum(1 for e in connues if e['present'])} rubrique(s) sur {len(els)}" if connues
+                              else "rubriques non renseignées") if plan else "aucun plan adopté enregistré")
+                + (f" ; échéance du {passee['date']} : {passee['statut'].replace('_', ' ')}" if passee else "")
+                + ("" if bloc.get("en_vigueur") else " ; désignation pas encore applicable"),
+                "brut": None}
     if dom == "parties_liees":
         if bloc.get("ratio") is None:
             return None
@@ -300,6 +320,14 @@ def synthese(resultats, dossiers, auj, voir, normaliser=None, attendues=()):
             if dom not in resultats:
                 continue              # domaine non suivi par cette instance (ni calculé, ni désactivé)
             src = x["domaines"].get(dom)
+            if meta.get("si_applicable") and (src is None or not (src["bloc"] or {}).get("applicable")):
+                # sans objet (aucune désignation) : pas de tuile — SAUF si le contrôle n'a pas pu le dire (échec,
+                # désactivation ou désignation illisible pour une filiale de la zone concernée) ou si un dossier
+                # du domaine reste ouvert : jamais masqué par omission
+                inconnu = (erreurs_dom.get(dom) or partiels.get((dom, f))) and x.get("zone") in (None, "cemac") \
+                    and (src is None or not (src["bloc"] or {}).get("zone") == "umoa")
+                if not inconnu and not ouverts.get((f, dom), {}).get("ouverts"):
+                    continue
             anoms = src["anomalies"] if src else []
             ind = indicateur(dom, src["bloc"]) if src else None
             err = erreurs_dom.get(dom) if (not src or erreurs_dom.get(dom) == "suivi désactivé par la configuration") \

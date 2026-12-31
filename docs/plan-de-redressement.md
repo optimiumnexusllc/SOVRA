@@ -71,5 +71,5 @@ redressement:
 - Le délai du compte rendu mensuel n'est pas fixé par le texte repris : `delai_rapport_jours` est un choix interne.
 - Le compte rendu du mois de la mise en œuvre est attendu même si celle-ci commence en fin de mois ; une levée avant la fin de ce mois n'en appelle aucun.
 - La première échéance est le premier 1er mars qui suit la date d'application de la désignation ; si le Secrétariat général fixe un autre calendrier pour un premier plan, la banque l'enregistre et le dossier le documente.
-- Le domaine n'est pas encore une ligne du tableau de bord prudentiel.
+- Au tableau de bord prudentiel (3.68), la tuile n'apparaît que pour une filiale où le plan est exigé.
 - La démonstration CEMAC montre un établissement fictif dont la désignation (fictive) s'applique dans un mois, avec un premier plan adopté sans la rubrique « liquidation ».

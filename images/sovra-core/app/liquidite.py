@@ -848,10 +848,14 @@ class Liquidite:
                 r["anomalies"].append({**a, "libelle": lib, "devise": None})
             for a in r["anomalies"]:
                 a["filiale"], a["zone"] = f_c, zone
-                # les règles des établissements d'importance systémique visent un établissement : la filiale est
-                # dans la clé (deux filiales désignées au même niveau ne partagent pas un écart)
-                propre_f = a["regle"] in ("eis_minimum_a_verifier", "ratio_sous_minimum_annonce") and f_c
-                a["cle"] = f"{zone}:{f_c}:{a['cle']}" if propre_f else f"{zone}:{a['cle']}"
+                # la filiale est dans la clé (3.68) : deux filiales d'une même zone ne partagent plus un écart ; la
+                # clé d'avant (zone seule) est gardée pour retrouver les dossiers déjà ouverts sans les rouvrir
+                if f_c:
+                    if a["regle"] not in ("eis_minimum_a_verifier", "ratio_sous_minimum_annonce"):
+                        a["cle_historique"] = f"{zone}:{a['cle']}"
+                    a["cle"] = f"{zone}:{f_c}:{a['cle']}"
+                else:
+                    a["cle"] = f"{zone}:{a['cle']}"
             manque = {"soldes", "assiettes", "ratios"} - b["sources"]
             r.update(filiale=f_c, zone=zone, sources=sorted(b["sources"]), sources_absentes=sorted(manque))
             resultats.append(r)

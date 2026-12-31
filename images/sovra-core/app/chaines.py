@@ -4807,7 +4807,11 @@ class Chaines:
                 continue
             donnees = donnees_liquidite(a)
             k = self._cle(None, "liquidite", a.get("filiale"), donnees)
-            if k in deja:
+            # clé d'avant la 3.68 (zone seule) : un écart déjà suivi sous cette clé n'est pas rouvert
+            k_hist = self._cle(None, "liquidite", a.get("filiale"),
+                               {**donnees, "reference_anomalie": a["cle_historique"][:200]}) \
+                if a.get("cle_historique") else None
+            if k in deja or (k_hist and k_hist in deja):
                 rapport["ignores"] += 1
                 continue
             try:

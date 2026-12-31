@@ -641,3 +641,41 @@ def test_cles_eis_par_filiale():
     r = run(liq.executer(_RegE(lignes), None, AUJ, zone_de=zone))
     a = next(a for a in r["anomalies"] if a["regle"] == "eis_minimum_a_verifier")
     assert a["cle"] == "cemac:TCH:eis_minimum_a_verifier:rapport_liquidite:faible"
+
+
+def test_cles_par_filiale_et_cle_historique():
+    liq = Liquidite({"cemac": CEM})
+
+    async def zone(f):
+        return "cemac"
+    r = run(liq.executer(_RegE(serie("rapport_liquidite", [0.9] * 6)), None, AUJ, zone_de=zone))
+    a = next(a for a in r["anomalies"] if a["regle"] == "ratio_sous_minimum")
+    assert a["cle"].startswith("cemac:TCH:ratio_sous_minimum:") and a["cle_historique"] == "cemac:" + a["cle"][10:]
+
+
+def test_chaine_ne_rouvre_pas_un_ecart_suivi_sous_la_cle_historique():
+    store = MemStore()
+    ch = Chaines(store, Decisions(store))
+    liq = Liquidite({"cemac": CEM})
+
+    async def zone(f):
+        return "cemac"
+    ch.liquidite, ch.zone_de = liq, zone
+    reg = _RegE(serie("rapport_liquidite", [0.9] * 6))
+    r = run(liq.executer(reg, None, AUJ, zone_de=zone))
+    a = next(a for a in r["anomalies"] if a["regle"] == "ratio_sous_minimum")
+    ancien = {**a, "cle": a["cle_historique"]}
+    ancien.pop("cle_historique")
+
+    async def go():
+        d = await ch.creer_systeme("liquidite", donnees_liquidite(ancien), "TCH", {"type": "suivi_liquidite",
+                                                                                 "libelle": "x"},
+                                   ch._cle(None, "liquidite", "TCH", donnees_liquidite(ancien)))
+        rapport = {"erreurs": [], "ignores": 0, "liquidite": 0}
+
+        async def renouveler():
+            return None
+        reste = await ch._ouvrir_liquidite({}, rapport, reg, lambda f: True, 10, renouveler)
+        return d, rapport, reste
+    d, rapport, reste = run(go())
+    assert rapport["liquidite"] == 0 and rapport["ignores"] >= 1

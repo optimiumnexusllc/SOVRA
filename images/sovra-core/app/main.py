@@ -2551,6 +2551,11 @@ async def liquidite_ouvrir(body: _OuvrirLiquidite, user=Depends(auth.require("co
              None)
     if a is None:
         raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    if a.get("cle_historique"):          # déjà suivi sous la clé d'avant la 3.68 (zone seule)
+        for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "liquidite"}):
+            if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                    and (d.get("donnees") or {}).get("reference_anomalie") == a["cle_historique"][:200]:
+                raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')}")
     from .chaines import donnees_liquidite
     try:
         d = await (await _chaines()).creer("liquidite", donnees_liquidite(a), user, confiance=True)
@@ -2577,7 +2582,9 @@ async def liquidite_etat(force: bool = False, user=Depends(auth.require(*LIQUIDI
             "gravite_ouverture": S["liquidite"].p["gravite_min"],
             "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
                          if groupe.dans_filiale_active(user, x.get("filiale"))],
-            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+            # dossier ouvert avant la 3.68 : retrouvé par la clé d'alors (zone seule)
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"]) or dossiers.get(a.get("cle_historique"))}
+                          for a in visibles]}
 
 
 GRANDS_RISQUES_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
@@ -2765,7 +2772,8 @@ async def _prudentiel_resultats(force=False):
                   "levier": lambda: S["levier"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "coussins": lambda: S["coussins"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "parties_liees": lambda: S["parties_liees"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "immobilisations": lambda: S["immobilisations"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "immobilisations": lambda: S["immobilisations"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "redressement": lambda: S["redressement"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2785,9 +2793,17 @@ async def _prudentiel_resultats(force=False):
                 res.pop(dom)
         dossiers = []
         for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux", "operationnel",
-                      "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations"):
+                      "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations",
+                      "redressement"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
+        # plan de redressement : aucun établissement désigné, aucune erreur, aucun dossier en cours → domaine sans
+        # objet pour cette instance (ni « conforme » ni « indisponible »)
+        c = res.get("redressement")
+        if isinstance(c, dict) and not any(f.get("applicable") for f in c.get("filiales") or []) \
+                and not c.get("erreurs") and not any(d.get("chaine") == "redressement" and d.get("statut") == "en_cours"
+                                                     for d in dossiers):
+            res.pop("redressement")
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
         _PRUD_CACHE["*"] = r
         nouveau = True

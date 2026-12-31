@@ -74,7 +74,7 @@ L'article 17 du règlement COBAC R-2018/03 permet à la COBAC de fixer, pour un 
 - Un établissement **désigné** d'importance systémique (niveau saisi dans les [coussins de fonds propres](coussins-de-fonds-propres.md)) sans minimum renforcé saisi reçoit l'écart `eis_minimum_a_verifier` (normale) : vérifier la notification ; l'écart dit si le rapport actuel tiendrait 150 %.
 - Saisi pour une filiale de l'UMOA, le minimum renforcé n'est pas appliqué et la configuration est signalée (gravité élevée).
 - Un minimum entré en vigueur après la dernière valeur reçue (déclaration mensuelle) reste signalé par `ratio_sous_minimum_annonce`, « depuis le … », tant qu'aucune valeur postérieure ne le juge ; un retour à la norme annoncé n'est jamais traité comme un renforcement.
-- Les clés de ces deux écarts contiennent la filiale : deux établissements désignés au même niveau ont chacun leur écart.
+- Depuis la 3.68, toutes les clés de liquidité contiennent la filiale (voir plus bas).
 
 ```yaml
 liquidite:
@@ -100,7 +100,7 @@ liquidite:
 | `ratio_incoherent` | normale | non |
 | `donnee_manquante`, `donnee_perimee` | normale | non |
 
-Un écart garde la même clé tant qu'il dure : la période de constitution pour les réserves ; pour un ratio sous le minimum ou dans la marge d'alerte, la date de début de l'épisode en cours (un nouvel écart après un retour à la normale ouvre un nouveau dossier) ; le mois de la dernière valeur pour un franchissement projeté ou un ratio incohérent. Quand l'écart couvre toute la fenêtre lue (120 jours), son début réel est inconnu : la clé prend une ancre fixe (`avant-fenetre`) pour ne pas ouvrir un dossier par jour. Un dossier déjà ouvert, quel que soit son état, n'est pas rouvert pour la même clé. Les écarts de gravité normale s'ouvrent à la main depuis la console (bouton « Ouvrir un dossier ») : le serveur reprend l'écart qu'il a calculé, seule sa clé vient du navigateur.
+Un écart garde la même clé tant qu'il dure : la période de constitution pour les réserves ; pour un ratio sous le minimum ou dans la marge d'alerte, la date de début de l'épisode en cours (un nouvel écart après un retour à la normale ouvre un nouveau dossier) ; le mois de la dernière valeur pour un franchissement projeté ou un ratio incohérent. Quand l'écart couvre toute la fenêtre lue (120 jours), son début réel est inconnu : la clé prend une ancre fixe (`avant-fenetre`) pour ne pas ouvrir un dossier par jour. Un dossier déjà ouvert, quel que soit son état, n'est pas rouvert pour la même clé. Depuis la 3.68, la clé contient la filiale (`zone:filiale:…`) : deux filiales d'une même zone n'ont plus d'écart commun ; un dossier ouvert avant sous l'ancienne clé (`zone:…`) est retrouvé, affiché et jamais rouvert. Les écarts de gravité normale s'ouvrent à la main depuis la console (bouton « Ouvrir un dossier ») : le serveur reprend l'écart qu'il a calculé, seule sa clé vient du navigateur.
 
 ## Chaîne « Liquidité réglementaire »
 
