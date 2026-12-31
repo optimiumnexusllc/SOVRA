@@ -113,6 +113,9 @@ DEFAUT = {
         # ratio de levier (renforcement des fonds propres, réduction de l'exposition, correction de la déclaration, ou
         # aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
         "decision_levier": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # coussins de fonds propres (suspension ou réduction d'une distribution, plan de conservation, renforcement du
+        # CET1, ou aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
+        "decision_coussins": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -144,6 +147,7 @@ LIBELLES_TYPES = {
     "decision_concentration": "Mesure de concentration sectorielle",
     "decision_intrajournalier": "Mesure de liquidité intrajournalière",
     "decision_levier": "Mesure de ratio de levier",
+    "decision_coussins": "Mesure sur les coussins et les distributions",
     "autre": "Action", "*": "Autres demandes"}
 
 

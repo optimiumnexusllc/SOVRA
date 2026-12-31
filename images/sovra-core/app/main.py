@@ -237,6 +237,13 @@ async def lifespan(app):
     # minimum de levier : celui de la solvabilité (déjà « plus strict seulement »), pour ne jamais diverger
     STATE["levier"] = STATE["chaines"].levier = Levier(
         bank.get("levier"), {z: r["minima"].get("levier") for z, r in STATE["solvabilite"].regs.items()})
+    from .coussins import Coussins, config_demo as _coussins_demo
+    # minima hors coussin : ceux de la solvabilité moins le volant de conservation ; démonstration : surcharge
+    # systémique et hausse contracyclique FICTIVES (aucun taux réel n'est prérempli)
+    STATE["coussins"] = STATE["chaines"].coussins = Coussins(
+        bank.get("coussins") if bank.get("coussins") is not None else
+        (_coussins_demo(datetime.now(timezone.utc).date(), settings.DEMO_ZONE) if settings.DEMO else None),
+        {z: r["minima"] for z, r in STATE["solvabilite"].regs.items()})
     from . import resistance as _resistance
     (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
      STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
@@ -255,7 +262,7 @@ async def lifespan(app):
                            decision_transmission=chaine_hook, decision_change=chaine_hook,
                            decision_taux=chaine_hook, decision_operationnel=chaine_hook,
                            decision_concentration=chaine_hook, decision_intrajournalier=chaine_hook,
-                           decision_levier=chaine_hook)
+                           decision_levier=chaine_hook, decision_coussins=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2742,7 +2749,8 @@ async def _prudentiel_resultats(force=False):
                   "operationnel": lambda: S["operationnel"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "concentration": lambda: S["concentration"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "intrajournalier": lambda: S["intrajournalier"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "levier": lambda: S["levier"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "levier": lambda: S["levier"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "coussins": lambda: S["coussins"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2754,7 +2762,7 @@ async def _prudentiel_resultats(force=False):
             res[d] = x
         # risques de change, de taux et opérationnel NON RACCORDÉS (aucune source) : domaines non suivis par cette
         # instance, plutôt qu'« indisponibles » sur chaque filiale après la mise à jour
-        for dom in ("change", "taux", "operationnel", "concentration", "intrajournalier", "levier"):
+        for dom in ("change", "taux", "operationnel", "concentration", "intrajournalier", "levier", "coussins"):
             c = res.get(dom)
             if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
                                                                    for e in c.get("erreurs") or []) \
@@ -2762,7 +2770,7 @@ async def _prudentiel_resultats(force=False):
                 res.pop(dom)
         dossiers = []
         for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux", "operationnel",
-                      "concentration", "intrajournalier", "levier"):
+                      "concentration", "intrajournalier", "levier", "coussins"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
@@ -3312,6 +3320,110 @@ async def levier_simuler(body: _SimulerLevier, user=Depends(auth.require(*LEVIER
         raise HTTPException(404, "aucun contrôle du levier pour cette filiale")
     res = simuler(f, body.exposition, body.facteur_conversion, body.variation_fonds_propres)
     await audit.record("levier.simulation", user.get("name"), None, sous_minimum=res.get("sous_minimum"))
+    return res
+
+
+# ── Coussins de fonds propres (exigence globale, montant maximal distribuable, distributions) ─────────────────────────────────────
+COUSSINS_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_COU_CACHE, _COU_VERROU = {}, asyncio.Lock()
+
+
+async def _coussins_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _COU_VERROU:
+        r = _COU_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["coussins"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _COU_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/coussins")
+async def coussins_etat(force: bool = False, user=Depends(auth.require(*COUSSINS_ROLES))):
+    """CET1 disponible pour les coussins, exigence globale (conservation, contracyclique pondéré, systémique),
+    quartile et montant maximal distribuable, distributions, hausses annoncées, historique, écarts et dossiers."""
+    r = await _coussins_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "coussins"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "coussins"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_coussins
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_coussins(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("coussins.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "erreurs": r.get("erreurs") or [], "actif": S["coussins"].actif,
+            "parametres": {k: S["coussins"].p[k] for k in ("marge_points", "horizon_annonce_jours", "fenetre_distributions_jours", "distributions_deduites", "gravite_min")},
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirCoussins(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/coussins/ouvrir")
+async def coussins_ouvrir(body: _OuvrirCoussins,
+                              user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _coussins_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_coussins
+    donnees = donnees_coussins(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "coussins"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("coussins", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerCoussins(BaseModel):
+    filiale: str | None = Field(default=None, max_length=80)
+    dividende: float = Field(default=0.0, ge=0, le=1e15)
+    apr_supplementaire: float = Field(default=0.0, ge=0, le=1e16)
+    variation_cet1: float = Field(default=0.0, ge=-1e15, le=1e15)
+    contracyclique: float | None = Field(default=None, ge=0, le=0.05)
+
+
+@app.post("/api/coussins/simuler")
+async def coussins_simuler(body: _SimulerCoussins, user=Depends(auth.require(*COUSSINS_ROLES))):
+    """Effet d'un dividende, d'actifs pondérés supplémentaires, d'une variation du CET1 ou d'un autre taux
+    contracyclique sur les coussins et le montant maximal distribuable. Ne modifie rien."""
+    from .coussins import simuler
+    r = await _coussins_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))
+              and (body.filiale is None or _normaliser_filiale(x.get("filiale")) == _normaliser_filiale(body.filiale))),
+             None)
+    if f is None:
+        raise HTTPException(404, "aucun calcul des coussins pour cette filiale")
+    res = simuler(f, f["minima"], tuple(f["grille"]), body.dividende, body.apr_supplementaire, body.variation_cet1,
+                  body.contracyclique)
+    await audit.record("coussins.simulation", user.get("name"), None, restreint=res.get("restreint"))
     return res
 
 

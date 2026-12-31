@@ -2,6 +2,58 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.61.0 — Coussins de fonds propres et distributions
+
+Nouveau module prudentiel. Documentation : [docs/coussins-de-fonds-propres.md](docs/coussins-de-fonds-propres.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **CET1 disponible pour les coussins** : CET1 au-delà des minima hors coussin, selon la logique de Bâle.
+  - Les minima sont ceux de la solvabilité, volant de conservation retiré : UMOA 5 / 6 / 9 %, CEMAC 4,5 / 6 / 8 %.
+  - Le CET1 comble ce que les fonds propres additionnels et complémentaires ne couvrent pas.
+- **Exigence globale de coussins** : conservation (2,5 % en UMOA et en CEMAC), contracyclique pondéré par pays et surcharge systémique.
+  - Les taux contracycliques et la surcharge systémique sont saisis par la banque : aucun n'est prérempli.
+  - En CEMAC, un taux contracyclique saisi est traité comme un coussin interne, « à confirmer ».
+- **Quartile et montant maximal distribuable** :
+  - grille de Bâle (0, 20, 40 puis 60 % du résultat), « à confirmer » ;
+  - la banque peut seulement retenir une grille plus stricte.
+- **Distributions** :
+  - dividendes, rachats, rémunérations variables et coupons, proposés, approuvés ou versés, rapprochés du montant maximal distribuable ;
+  - signalement d'une distribution qui entamerait les coussins, et d'une distribution versée pendant une restriction totale.
+- **Hausses annoncées** du taux contracyclique ou de la surcharge systémique : exigence future comparée au CET1 disponible après distributions.
+- **Simulation** d'un dividende, d'actifs pondérés supplémentaires, d'une variation du CET1 ou d'un autre taux contracyclique.
+- **Dossier « Coussins de fonds propres » (COU)** :
+  - mesure décidée à quatre yeux : suspension ou réduction d'une distribution, plan de conservation, renforcement du CET1… ;
+  - ouverture automatique sans doublon ;
+  - SOVRA ne verse ni ne bloque aucune distribution.
+- **Tableau de bord prudentiel** : onzième domaine. **Console** : page « Coussins de fonds propres ».
+- **Connecteur** : opérations `distributions` et `expositions_pays` (facultative) du profil `expositions_risques`.
+
+### Corrigé après relecture indépendante
+- **Taux en vigueur aujourd'hui** : une hausse du taux contracyclique entrée en vigueur entre l'arrêté et aujourd'hui s'applique, au lieu d'être ignorée.
+- **Arrêtés** :
+  - un CET1 nul ou négatif est jugé sous les minima au lieu de faire retomber le calcul sur un arrêté plus ancien ;
+  - un arrêté plus récent illisible, contradictoire ou incomplet est signalé avec une gravité élevée.
+- **Cycle de vie d'une distribution** : une référence stable permet de ne compter que l'étape la plus avancée. Sans référence, les lignes ambiguës sont toutes comptées, par prudence, et signalées.
+- **Distributions datées après l'arrêté** : retranchées même quand la banque déclare les déduire du CET1.
+- **Surcharge systémique datée**, pour juger les distributions passées avec la surcharge de leur époque.
+- **Simulation** : le montant maximal se calcule sur le résultat et le dividende y est comparé (il n'était plus retranché deux fois).
+- **Montants ambigus** refusés par la console comme par le serveur.
+- **Données lues** :
+  - résultat le plus bas à date égale, résultat périmé signalé ;
+  - ventilation par pays périmée ou dans une autre devise écartée et signalée ;
+  - distributions en plusieurs devises sans devise de solvabilité signalées.
+- **Clés des écarts** : celle d'une distribution versée sous restriction distingue deux versements du même jour ; dans un groupe, la clé contient la filiale.
+- **Sources** : une seconde source est lue si la première échoue ; une filiale avec des distributions mais sans solvabilité est signalée.
+- **Console** : valeurs tronquées comme sur le serveur, filiale nommée dans les tuiles d'un groupe.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité, captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- Le résultat distribuable est repris de la banque, pas reconstitué.
+- La période de distribution est approchée par une fenêtre autour de l'arrêté.
+- Le plan de conservation est rédigé et transmis hors de SOVRA ; le dossier n'en garde que la référence.
+
 ## 3.60.0 — Ratio de levier recalculé
 
 Nouveau module prudentiel. Documentation : [docs/ratio-de-levier.md](docs/ratio-de-levier.md). Contenu paraphrasé, pas un avis juridique.

@@ -3173,6 +3173,150 @@ LEVIER = {
     ],
 }
 
+# ══ Chaîne 22 : coussins de fonds propres et distributions ═══════════════════════════════════════════════
+REGLES_COUSSINS = ["minimum_non_respecte", "coussin_entame", "distribution_excedant_mda",
+                   "distribution_entamerait_coussin", "distribution_versee_sous_restriction",
+                   "exigence_future_non_couverte", "marge_faible", "taux_contracyclique_inconnu",
+                   "distribution_illisible", "donnee_manquante", "donnee_perimee", "autre"]
+REGLES_COU_SEVERES = ("minimum_non_respecte", "coussin_entame", "distribution_excedant_mda",
+                      "distribution_entamerait_coussin", "distribution_versee_sous_restriction")
+MESURES_COUSSINS = ["suspension_distribution", "reduction_distribution", "plan_conservation",
+                    "renforcement_fonds_propres", "reduction_actifs_ponderes", "revision_coussin_interne",
+                    "correction_donnees", "aucune_mesure"]
+MESURES_COU_ENGAGEANTES = ("suspension_distribution", "reduction_distribution", "plan_conservation",
+                           "renforcement_fonds_propres", "reduction_actifs_ponderes", "revision_coussin_interne")
+LIBELLES_MESURES_COU = {"suspension_distribution": "Suspension de la distribution (dividende, rachat, rémunération "
+                                                   "variable, coupon)",
+                        "reduction_distribution": "Réduction de la distribution au montant maximal distribuable",
+                        "plan_conservation": "Plan de conservation des fonds propres présenté au superviseur",
+                        "renforcement_fonds_propres": "Renforcement du CET1 (augmentation de capital, mise en réserve)",
+                        "reduction_actifs_ponderes": "Réduction des actifs pondérés",
+                        "revision_coussin_interne": "Révision du coussin interne",
+                        "aucune_mesure": "Aucune mesure face à un écart grave de coussins",
+                        "correction_donnees": "Écart attribué aux données face à un écart grave"}
+
+
+async def _cou_note(ch, d):
+    x = d["donnees"]
+    gabarit = "\n".join([
+        f"## Note de coussins de fonds propres — {x['titre_dossier']}",
+        f"Règle « {x['regle']} »" + (f" ; objet : {x['objet']}" if x.get("objet") else "")
+        + (f" ; montant : {montant(x['montant'], x.get('devise') or '')}" if float(x.get("montant") or 0) > 0 else "")
+        + ".",
+        "",
+        "### Constat",
+        x["constat"],
+        "",
+        "### Analyse de la direction financière",
+        x["analyse"],
+        f"Cause retenue : {x['cause']} ; mesure proposée : {x['mesure_proposee']}.",
+        "",
+        "### À décider",
+        "- Avis de la revue : mesure retenue ; toute mesure engageante (suspension ou réduction d'une distribution, "
+        "plan de conservation) est décidée à quatre yeux puis mise en œuvre par la banque (conseil d'administration, "
+        "assemblée, comité des rémunérations), sa référence attestée dans le dossier.",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "objet", "constat", "analyse", "cause",
+                                               "mesure_proposee", "montant", "devise")}, ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note de coussins de fonds propres pour la revue, "
+                                        "sans conclure à sa place ; n'invente aucun chiffre.", faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _cou_apres_revue(ch, d):
+    x = d["donnees"]
+    if x["avis"] in ("aucune_mesure", "correction_donnees") and x.get("regle") in REGLES_COU_SEVERES \
+            and len((x.get("motif") or "").strip()) < 40:
+        raise ChaineError("aucune mesure (ou simple correction des données) face à un écart grave de coussins : motif "
+                          "écrit obligatoire (40 caractères au moins), engageant la revue, puis décision à quatre yeux")
+
+
+def _cou_decision_requise(d):
+    x = d["donnees"]
+    return x.get("avis") in MESURES_COU_ENGAGEANTES or (x.get("avis") in ("aucune_mesure", "correction_donnees")
+                                                         and x.get("regle") in REGLES_COU_SEVERES)
+
+
+def _cou_demande(ch, d):
+    x = d["donnees"]
+    return {"kind": "decision_coussins",
+            "risk": "eleve" if x["avis"] in ("aucune_mesure", "correction_donnees", "revision_coussin_interne")
+            or x["regle"] in REGLES_COU_SEVERES else "modere",
+            "title": f"{LIBELLES_MESURES_COU[x['avis']]} — {x.get('objet') or x['regle']} — {d['reference']}",
+            "summary": f"Règle {x['regle']} ; cause retenue par la direction financière : {x['cause']} ; mesure "
+                       f"proposée : {x['mesure_proposee']} ; avis de la revue : {x['avis']}. Une fois approuvée, la "
+                       "mesure est mise en œuvre par la banque puis attestée dans le dossier ; SOVRA ne verse ni ne "
+                       "bloque aucune distribution." + DETAIL}
+
+
+def _cou_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if x["issue"] == "mesure_executee":
+        if x.get("avis") not in MESURES_COU_ENGAGEANTES:
+            raise ChaineError("issue « mesure exécutée » : l'avis de la revue doit retenir une mesure")
+        if dec.get("decision") != "approuvee":
+            raise ChaineError("mesure exécutée sans décision approuvée à quatre yeux")
+        if len(x.get("reference_operation") or "") < 3:
+            raise ChaineError("référence de la mesure (délibération, résolution, plan transmis) obligatoire")
+    if x["issue"] == "donnees_corrigees" and x.get("avis") != "correction_donnees":
+        raise ChaineError("issue « données corrigées » : l'avis de la revue doit être « correction des données »")
+    if x["issue"] == "sans_suite" and x.get("avis") != "aucune_mesure":
+        raise ChaineError("issue « sans suite » : l'avis de la revue doit être « aucune mesure »")
+    if x["issue"] in ("donnees_corrigees", "sans_suite") and _cou_decision_requise(d) and dec.get("decision") != "approuvee":
+        raise ChaineError("écart grave de coussins : décision approuvée à quatre yeux obligatoire")
+
+
+COUSSINS = {
+    "id": "coussins", "nom": "Coussins de fonds propres", "titre": "Coussins entamés ou distribution excessive",
+    "prefixe": "COU",
+    "description": "Exigence globale de coussins non couverte, distribution au-delà du montant maximal distribuable ou "
+                   "qui entamerait les coussins, hausse annoncée du taux contracyclique : analyse de la direction "
+                   "financière, note rédigée, revue, mesure décidée à quatre yeux.",
+    "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 15,
+    "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure mise en œuvre",
+               "donnees_corrigees": "Données corrigées"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "regle", "libelle": "Règle", "type": "choix", "obligatoire": True, "choix": REGLES_COUSSINS},
+             {"id": "gravite", "libelle": "Gravité", "type": "choix", "obligatoire": True,
+              "choix": ["normale", "elevee", "critique"]},
+             {"id": "constat", "libelle": "Constat", "obligatoire": True, "min_car": 10, "max_car": 2000},
+             {"id": "objet", "libelle": "Objet (coussins, distributions, annonce…)", "max_car": 80},
+             {"id": "montant", "libelle": "Montant (CET1 manquant, dépassement)", "type": "nombre", "min": 0},
+             {"id": "devise", "libelle": "Monnaie du montant", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence de l'anomalie", "max_car": 200}]},
+        {"id": "analyse", "titre": "Analyse de la direction financière", "type": "saisie",
+         "roles": ["responsable", "analyste-risque"], "sla_jours": 3, "autre_que": ["signalement"], "champs": [
+             {"id": "analyse", "libelle": "Analyse (CET1 disponible, exigence globale, distributions en cours, "
+              "trajectoire)", "obligatoire": True, "min_car": 40, "max_car": 4000},
+             {"id": "cause", "libelle": "Cause", "type": "choix", "obligatoire": True,
+              "choix": ["pertes", "croissance_actifs_ponderes", "hausse_exigence", "distribution_excessive",
+                        "erreur_donnees", "autre"]},
+             {"id": "mesure_proposee", "libelle": "Mesure proposée", "type": "choix", "obligatoire": True,
+              "choix": MESURES_COUSSINS}]},
+        {"id": "note", "titre": "Note de coussins de fonds propres (brouillon IA)", "type": "ia", "fn": _cou_note},
+        {"id": "revue", "titre": "Revue des risques", "type": "saisie", "roles": ["conformite", "analyste-risque"],
+         "sla_jours": 3, "relit": "note", "autre_que": ["analyse"], "apres": _cou_apres_revue, "champs": [
+             {"id": "note_validee", "libelle": "Note relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Mesure retenue", "type": "choix", "obligatoire": True,
+              "choix": MESURES_COUSSINS},
+             {"id": "motif", "libelle": "Motif (obligatoire si aucune mesure ou correction des données face à un "
+              "écart grave)", "max_car": 2000}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 2,
+         "si": _cou_decision_requise, "demande": _cou_demande, "si_refus": {"retour": "analyse"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 5,
+         "termine": "sans_suite", "apres": _cou_apres_cloture, "autre_que": ["analyse", "revue"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["sans_suite", "mesure_executee", "donnees_corrigees"]},
+             {"id": "reference_operation", "libelle": "Référence de la mesure", "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10,
+              "max_car": 2000}]},
+    ],
+}
+
 # ══ Chaîne 20 : liquidité intrajournalière (STAR-UEMOA, SYGMA) ═══════════════════════════════════════════════════
 REGLES_INTRAJOURNALIER = ["insuffisance", "solde_fin_negatif", "obligation_en_retard", "avance_non_remboursee",
                           "ligne_illisible", "tension",
@@ -3315,7 +3459,7 @@ DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDE
                                     CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER, CREANCES,
                                     LIQUIDITE, GRANDS_RISQUES, SOLVABILITE, RESISTANCE,
                                     PRODUCTION_OBLIGATION, CHANGE, TAUX, OPERATIONNEL,
-                                    CONCENTRATION, INTRAJOURNALIER, LEVIER)}
+                                    CONCENTRATION, INTRAJOURNALIER, LEVIER, COUSSINS)}
 
 
 def donnees_production(o, periode, echeance):
@@ -3390,6 +3534,11 @@ def donnees_intrajournalier(a):
 def donnees_levier(a):
     """Données d'un dossier « levier » préparées par le SERVEUR à partir d'une anomalie calculée."""
     return {**donnees_concentration(a), "regle": a["regle"] if a["regle"] in REGLES_LEVIER else "autre"}
+
+
+def donnees_coussins(a):
+    """Données d'un dossier « coussins » préparées par le SERVEUR à partir d'une anomalie calculée."""
+    return {**donnees_concentration(a), "regle": a["regle"] if a["regle"] in REGLES_COUSSINS else "autre"}
 
 
 def donnees_change(a):
@@ -3512,6 +3661,7 @@ class Chaines:
         self.concentration = None    # concentration sectorielle (app/concentration.py), branchée par main
         self.intrajournalier = None  # liquidité intrajournalière (app/intrajournalier.py), branchée par main
         self.levier = None           # ratio de levier recalculé (app/levier.py), branché par main
+        self.coussins = None         # coussins de fonds propres et distributions (app/coussins.py), branché par main
         self.zone_de = None      # filiale → zone réglementaire (umoa | cemac), fonction asynchrone branchée par main
         self.registre = None     # registre des connecteurs (lecture des états) ; par défaut celui des outils
         self.params = copy.deepcopy(PARAMETRES)
@@ -3690,7 +3840,7 @@ class Chaines:
         if not c:
             raise ChaineError("chaîne inconnue")
         if chaine in ("creances", "liquidite", "grands_risques", "solvabilite", "resistance", "change", "taux", "operationnel",
-                       "concentration", "intrajournalier", "levier") and not confiance:
+                       "concentration", "intrajournalier", "levier", "coussins") and not confiance:
             # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
             # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
             donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
@@ -3763,7 +3913,7 @@ class Chaines:
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
                    "controles": 0, "etats": 0, "courriels": 0, "creances": 0, "liquidite": 0,
                    "grands_risques": 0, "solvabilite": 0, "obligations": 0, "change": 0, "taux": 0,
-                   "operationnel": 0, "concentration": 0, "intrajournalier": 0, "levier": 0,
+                   "operationnel": 0, "concentration": 0, "intrajournalier": 0, "levier": 0, "coussins": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -3887,6 +4037,7 @@ class Chaines:
         reste = await self._ouvrir_concentration(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_intrajournalier(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_levier(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_coussins(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_etats(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_obligations(cfg, rapport, dans, reste, renouveler)
         reste = await self._ouvrir_courriels(cfg, rapport, registre, dans, reste, renouveler)
@@ -3901,7 +4052,7 @@ class Chaines:
                            solvabilite=rapport["solvabilite"], obligations=rapport["obligations"],
                            change=rapport["change"], taux=rapport["taux"], operationnel=rapport["operationnel"],
                            concentration=rapport["concentration"], intrajournalier=rapport["intrajournalier"],
-                           levier=rapport["levier"],
+                           levier=rapport["levier"], coussins=rapport["coussins"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -4500,6 +4651,48 @@ class Chaines:
                 rapport["erreurs"].append(f"écart de levier non ouvert ({type(e).__name__}) : {self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_coussins(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Dossier pour chaque écart de coussins de gravité suffisante ; un seul dossier ouvert par règle et objet."""
+        if self.coussins is None or not self.coussins.actif or reste <= 0:
+            return reste
+        gravites = ["normale", "elevee", "critique"]
+        seuil = gravites.index(self.coussins.p["gravite_min"])
+        await renouveler()
+        try:
+            r = await self.coussins.executer(registre, None, zone_de=self.zone_de)
+        except Exception as e:
+            rapport["erreurs"].append(f"contrôle des coussins de fonds propres indisponible ({type(e).__name__})")
+            return reste
+        await renouveler()
+        rapport["erreurs"].extend(e for e in r.get("erreurs") or [] if not e.startswith("aucune source"))
+        deja, en_cours = set(), set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "coussins"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+                if o.get("statut") in OUVERTS:   # un épisode suivi garde son dossier, même si sa date de début glisse
+                    x = o.get("donnees") or {}
+                    en_cours.add((self._filiale_effective(o.get("filiale")), x.get("regle"), x.get("objet")))
+        for a in r["anomalies"]:
+            if reste <= 0:
+                break
+            if gravites.index(a["gravite"]) < seuil or not dans(a.get("filiale")) or not a.get("lecture_complete", True):
+                continue
+            donnees = donnees_coussins(a)
+            k = self._cle(None, "coussins", a.get("filiale"), donnees)
+            if k in deja or (self._filiale_effective(a.get("filiale")), donnees["regle"], donnees["objet"]) in en_cours:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("coussins", donnees, a.get("filiale"), {
+                    "type": "suivi_coussins", "libelle": f"règle « {a['libelle']} »"}, k)
+                deja.add(k)
+                rapport["coussins"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"écart de coussins non ouvert ({type(e).__name__}) : {self._sans_valeur(e)}")
+        return reste
+
     async def _ouvrir_solvabilite(self, cfg, rapport, registre, dans, reste, renouveler):
         """Dossier pour chaque écart de solvabilité de gravité suffisante. Clé stable : règle, ratio, début de
         l'épisode ou mois de l'arrêté."""
@@ -4762,6 +4955,7 @@ class Chaines:
                   "concentration": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "intrajournalier": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "levier": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
+                  "coussins": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -4777,7 +4971,7 @@ class Chaines:
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
                           "revue_etat", "creances", "liquidite", "grands_risques",
                           "solvabilite", "resistance", "production_obligation", "change", "taux", "operationnel",
-                          "concentration", "intrajournalier", "levier"):
+                          "concentration", "intrajournalier", "levier", "coussins"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -5072,7 +5266,7 @@ class Chaines:
         if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances",
                            "liquidite", "grands_risques", "solvabilite", "resistance",
                            "production_obligation", "change", "taux", "operationnel", "concentration",
-                           "intrajournalier", "levier") \
+                           "intrajournalier", "levier", "coussins") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

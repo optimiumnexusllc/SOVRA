@@ -31,7 +31,13 @@
 #     aucune donnée client ;
 #   • exposition_levier : à chaque arrêté, les composantes de l'exposition de levier telles que la banque les calcule
 #     (bilan, derives, operations_titres, hors_bilan avec son facteur_conversion décimal, deduction des fonds propres
-#     de base), dans la devise des fonds propres.
+#     de base), dans la devise des fonds propres ;
+#   • distributions : le résultat distribuable de l'exercice (nature « resultat ») et chaque distribution, avec sa nature
+#     (dividende, rachat, remuneration_variable, coupon), sa date, son montant et son statut (proposee, approuvee,
+#     versee), sa référence (identifiant stable de la distribution, pour ne compter que sa dernière étape), dans la
+#     devise des fonds propres ; aucun bénéficiaire nominatif n'est lu ;
+#   • expositions_pays (facultatif) : à chaque arrêté, les actifs pondérés du risque de crédit ventilés par pays de
+#     l'exposition (code ISO à deux lettres), pour pondérer les taux contracycliques.
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
 # Lecture seule : aucune ligne de crédit n'est modifiée par ce connecteur (chaîne « grands_risques », humaine).
 nom: Expositions, fonds propres et solvabilité
@@ -101,6 +107,19 @@ modes:
         reponse: {racine: A_RENSEIGNER}
         correspondance: {date_arrete: A_RENSEIGNER, composante: A_RENSEIGNER, montant: A_RENSEIGNER,
                          facteur_conversion: A_RENSEIGNER, devise: A_RENSEIGNER}
+      distributions:
+        capacite: prudentiel.distributions
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date: A_RENSEIGNER, nature: A_RENSEIGNER, montant: A_RENSEIGNER, statut: A_RENSEIGNER,
+                         exercice: A_RENSEIGNER, reference: A_RENSEIGNER, devise: A_RENSEIGNER}
+      expositions_pays:
+        capacite: prudentiel.expositions_pays
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date_arrete: A_RENSEIGNER, pays: A_RENSEIGNER, apr_credit: A_RENSEIGNER, devise: A_RENSEIGNER}
       encours_sectoriels:
         capacite: risques.encours_sectoriels
         parametres: [{nom: depuis}]
@@ -178,6 +197,21 @@ modes:
           SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS composante, A_RENSEIGNER AS montant,
           A_RENSEIGNER AS facteur_conversion, A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis
           ORDER BY A_RENSEIGNER
+      distributions:
+        capacite: prudentiel.distributions
+        parametres: [{nom: depuis}]
+        max_lignes: 2000
+        requete: >-
+          SELECT A_RENSEIGNER AS date, A_RENSEIGNER AS nature, A_RENSEIGNER AS montant, A_RENSEIGNER AS statut,
+          A_RENSEIGNER AS exercice, A_RENSEIGNER AS reference, A_RENSEIGNER AS devise FROM A_RENSEIGNER
+          WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      expositions_pays:
+        capacite: prudentiel.expositions_pays
+        parametres: [{nom: depuis}]
+        max_lignes: 5000
+        requete: >-
+          SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS pays, A_RENSEIGNER AS apr_credit, A_RENSEIGNER AS devise
+          FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
       encours_sectoriels:
         capacite: risques.encours_sectoriels
         parametres: [{nom: depuis}]

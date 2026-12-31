@@ -67,6 +67,8 @@ ENTITIES = {
     "produit_brut": ["exercice", "ligne_metier", "produit_brut", "devise"],
     "encours_secteur": ["date_arrete", "secteur", "zone", "encours", "devise"],
     "composante_levier": ["date_arrete", "composante", "montant", "facteur_conversion", "devise"],
+    "distribution_prudentielle": ["date", "nature", "montant", "statut", "exercice", "reference", "devise"],
+    "exposition_pays": ["date_arrete", "pays", "apr_credit", "devise"],
     "reglement_intrajournalier": ["horodatage", "sens", "montant", "contrepartie", "systeme", "heure_limite", "devise"],
     "liquidite_intrajournaliere": ["date", "solde_ouverture", "titres_mobilisables", "lignes_intrajournalieres", "devise"],
     "incident_operationnel": ["incident_id", "categorie", "ligne_metier", "date_survenance", "date_decouverte",
@@ -89,9 +91,10 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
 # illisible (« N/A ») deviendrait vide ; le module du change les lit lui-même et signale tout ce qui est ambigu
 # ou illisible (app/change.py) ; de même le produit brut (signé), les pertes opérationnelles (app/operationnel.py) et les encours
 # sectoriels (app/concentration.py), les règlements et la liquidité intrajournalière (app/intrajournalier.py), les composantes de levier
-# (app/levier.py) : pour ces entités, les champs ci-dessous restent BRUTS même s'ils portent un nom de NUMERIC (« montant »,
+# (app/levier.py), les distributions et la ventilation par pays (app/coussins.py) : pour ces entités, les champs ci-dessous restent BRUTS même s'ils portent un nom de NUMERIC (« montant »,
 # « encours ») ; leur module rejette lui-même un montant ambigu (« 12.500 ») au lieu de le deviner.
-BRUTS = {"composante_levier": {"montant"}, "reglement_intrajournalier": {"montant"}, "encours_secteur": {"encours"}}
+BRUTS = {"composante_levier": {"montant"}, "reglement_intrajournalier": {"montant"}, "encours_secteur": {"encours"},
+         "distribution_prudentielle": {"montant"}, "exposition_pays": {"apr_credit"}}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -160,6 +163,11 @@ CAPABILITIES = {
     "prudentiel.exposition_levier": ("composante_levier", "Composantes de l'exposition de levier par arrêté : bilan, "
                                                           "dérivés, opérations sur titres, hors bilan avec facteur de "
                                                           "conversion, déductions (depuis)"),
+    "prudentiel.distributions": ("distribution_prudentielle", "Résultat distribuable et distributions : dividendes, "
+                                                              "rachats d'actions, rémunérations variables, coupons, "
+                                                              "avec leur statut (proposée, approuvée, versée) (depuis)"),
+    "prudentiel.expositions_pays": ("exposition_pays", "Actifs pondérés du risque de crédit ventilés par pays de "
+                                                       "l'exposition, à chaque arrêté (depuis)"),
     "risques.encours_sectoriels": ("encours_secteur", "Encours de crédits agrégés par secteur d'activité et par zone "
                                                       "géographique à chaque arrêté (depuis)"),
     "prudentiel.produit_brut": ("produit_brut", "Produit annuel brut des exercices clos, au total ou par ligne "

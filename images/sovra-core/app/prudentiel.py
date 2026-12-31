@@ -1,7 +1,7 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des dix contrôles prudentiels de SOVRA (risques de change, de taux,
-opérationnel, de concentration, liquidité intrajournalière et levier recalculé compris) :
+Assemble, SANS RIEN RECALCULER, les résultats des onze contrôles prudentiels de SOVRA (risques de change, de taux,
+opérationnel, de concentration, liquidité intrajournalière, levier recalculé et coussins compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -30,6 +30,7 @@ DOMAINES = {
     "concentration": {"libelle": "Concentration sectorielle", "page": "concentration", "chaine": "concentration"},
     "intrajournalier": {"libelle": "Liquidité intrajournalière", "page": "intrajournalier", "chaine": "intrajournalier"},
     "levier": {"libelle": "Ratio de levier recalculé", "page": "levier", "chaine": "levier"},
+    "coussins": {"libelle": "Coussins de fonds propres", "page": "coussins", "chaine": "coussins"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -151,6 +152,16 @@ def indicateur(dom, bloc):
                           f"{_seuil(bloc.get('minimum'))}" + (" (référence de Bâle, indicative)" if bloc.get("indicatif") else "")
                           + (f" ; ratio déclaré {_fp(bloc['ratio_declare'])}" if bloc.get("ratio_declare") is not None else ""),
                 "brut": bloc["ratio"], "minimum": bloc.get("minimum")}
+    if dom == "coussins":
+        if bloc.get("ratio_disponible") is None:
+            return None
+        part = bloc.get("part_distribuable")
+        return {"libelle": "CET1 disponible pour les coussins", "valeur": _fp(bloc["ratio_disponible"]),
+                "detail": f"exigence globale {_fp(bloc.get('exigence'))}"
+                + (f" ; quartile {bloc['quartile']}, {_seuil(part)} du résultat distribuable" if bloc.get("quartile")
+                   else (" ; sous les minima, aucune distribution" if bloc.get("restreint") else " ; aucune restriction"))
+                + f" ; arrêté du {bloc.get('date_arrete') or '—'}",
+                "brut": bloc["ratio_disponible"], "minimum": bloc.get("exigence")}
     if dom == "intrajournalier":
         o = bloc.get("outils") or {}
         r = (o.get("rapport") or {}).get("trois") or []
