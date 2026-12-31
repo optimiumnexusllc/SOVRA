@@ -105,6 +105,15 @@ function respectee(n: Norme): boolean {
   return n.minimum ? n.valeur >= n.seuil : n.valeur <= n.seuil
 }
 
+function etatNorme(n: Norme): string {
+  if (respectee(n)) return 'respectée'
+  return n.minimum ? 'insuffisante' : 'dépassée'
+}
+
+function base(b: string): string {
+  return b === 'CET1' ? 'du CET1' : 'des fonds propres nets'
+}
+
 function normes(f: Filiale): readonly Norme[] {
   const l = f.limites
   const out: Norme[] = [{ libelle: `Participations / ${f.fonds_propres_libelle ?? 'fonds propres'}`, valeur: f.ratio_participations, seuil: l.globale, minimum: false }]
@@ -145,7 +154,7 @@ export default function Immobilisations(): JSX.Element {
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4 stagger">
         <Stat label="Participations / fonds propres" value={f?.ratio_participations != null ? Math.ceil(f.ratio_participations * PCT * PCT - ARRONDI) / PCT : null} decimals={2} suffix=" %" icon={PieChart} tone="#3b82f6" hint={f ? pour(`limite ${seuil(f.limites.globale)}`) : ''} />
         <Stat label={seconde.label} value={seconde.v != null ? arrondi(seconde.v) : null} decimals={2} suffix=" %" icon={Warehouse} tone="#10b981" hint={f ? pour(seconde.hint) : ''} />
-        <Stat label="À déduire des fonds propres" value={f?.deduction ? Math.round((f.deduction.montant / MILLIARD) * PCT) / PCT : null} decimals={2} suffix=" Md" icon={Landmark} tone="#8b5cf6" hint={f?.deduction ? pour(`du ${f.deduction.base}`) : ''} />
+        <Stat label="À déduire des fonds propres" value={f?.deduction ? Math.round((f.deduction.montant / MILLIARD) * PCT) / PCT : null} decimals={2} suffix=" Md" icon={Landmark} tone="#8b5cf6" hint={f?.deduction ? pour(base(f.deduction.base)) : ''} />
         <Stat label="Écarts" value={data ? data.anomalies.length : null} icon={ShieldAlert} tone="#ef4444" hint={data ? `${data.anomalies.filter(a => a.gravite !== 'normale').length} de gravité élevée` : ''} />
       </div>
       <Contenu data={data} error={error} onDone={reload} />
@@ -191,7 +200,7 @@ function BlocFiliale({ f, graves }: { f: Filiale; graves: number }): JSX.Element
                   <th scope="row" className="py-2 font-normal">{n.libelle}</th>
                   <td className="whitespace-nowrap text-right tabular-nums">{valeur(n)}</td>
                   <td className="whitespace-nowrap text-right tabular-nums text-muted">{n.seuil != null ? `${n.minimum ? '≥' : '≤'} ${seuil(n.seuil)}` : '—'}</td>
-                  <td className="text-right"><Badge tone={respectee(n) ? 'ok' : 'bad'}>{respectee(n) ? 'respectée' : 'dépassée'}</Badge></td>
+                  <td className="text-right"><Badge tone={respectee(n) ? 'ok' : 'bad'}>{etatNorme(n)}</Badge></td>
                 </tr>))}
             </tbody>
           </table>
@@ -226,7 +235,7 @@ function CarteDeduction({ f, d }: { f: Filiale; d: Deduction }): JSX.Element {
   const lignes: readonly (readonly [string, number])[] = [['Participations', d.participations], ['Hors exploitation', d.hors_exploitation], ['Total des immobilisations', d.total]]
   return (
     <Card className="p-5">
-      <div className="label">À déduire du {d.base}</div>
+      <div className="label">À déduire {base(d.base)}</div>
       <dl className="mt-2 grid grid-cols-2 gap-1 text-[13px]">
         {lignes.filter(([, v]) => v > 0).map(([l, v]) => <Fragment key={l}><dt className="text-muted">{l}</dt><dd className="text-right tabular-nums">{md(v)}</dd></Fragment>)}
         <dt className="font-semibold">Total</dt><dd className="text-right font-semibold tabular-nums">{md(d.montant, f.devise)}</dd>

@@ -32,7 +32,7 @@ Nouveau module prudentiel. Documentation : [docs/immobilisations-et-participatio
   - une date ou une part du capital inconnue sur une ligne n'est plus effacée par une autre ligne ;
   - la catégorie la plus contrainte est retenue.
 - **CEMAC** : les fonds propres nets suffisent, CET1 et T1 ne sont plus exigés.
-- **Console** : le badge suit les écarts graves du serveur, limites individuelles comprises.
+- **Console** : le badge suit les écarts graves du serveur, limites individuelles comprises. Une couverture sous le minimum est dite « insuffisante », et les déductions en CEMAC portent sur « les fonds propres nets ».
 - **Lecture tronquée** : l'arrêté le plus ancien, peut-être coupé, est retiré de l'historique.
 - **Devise des fonds propres** : prise sur les seules lignes de fonds propres lisibles.
 - **Tableau prudentiel** : en CEMAC, sans immobilisation à couvrir, l'indicateur montre les participations au lieu de disparaître.
