@@ -63,6 +63,18 @@ NATURES = {
 }
 DISTRIBUTIONS = tuple(n for n in NATURES if n != "resultat")
 STATUTS = ("proposee", "approuvee", "versee")
+NIVEAUX_CEMAC = {"faible": 0.01, "moyen": 0.015, "eleve": 0.025}   # R-2018/03, art. 15
+LIBELLES_NIVEAUX = {"faible": "importance systémique faible", "moyen": "importance systémique moyenne",
+                    "eleve": "importance systémique élevée"}
+PLAFOND_SYSTEMIQUE_CEMAC = 0.035                                       # art. 16 : relèvement par la COBAC
+DELAI_APPLICATION_MOIS = 3                                             # art. 24 : trois mois après la notification
+OBLIGATIONS_EIS_CEMAC = [
+    "plan de redressement adopté par l'organe délibérant, mis à jour au moins une fois par an et remis à la COBAC au "
+    "plus tard le 1er mars (art. 19 à 21) ; la COBAC peut exiger des modifications, dont la suspension de dividendes",
+    "en cas de manquement, compte rendu mensuel de la mise en œuvre du plan (art. 22)",
+    "la COBAC peut fixer un rapport de liquidité supérieur de 50 % à la norme du règlement R-93/06 (art. 17)",
+    "déclarations supplémentaires sur les risques, les fonds propres et la liquidité, selon le Secrétariat général (art. 18)",
+]
 REGIMES = {
     "umoa": {"texte": "Dispositif prudentiel de l'UMOA (2016) : coussin de conservation de 2,5 %, coussin "
                       "contracyclique et surcharge systémique publiée par la Commission Bancaire",
@@ -170,7 +182,7 @@ def valider(zone, cfg, minima_solvabilite=None):
     from .solvabilite import REGIMES as SOLV
     r = {**REGIMES[zone], "a_confirmer": list(REGIMES[zone]["a_confirmer"]), "zone": zone}
     propre = (cfg or {}).get(zone) or {}
-    autorises = {"conservation", "contracyclique", "pays", "systemique", "interne", "grille"}
+    autorises = {"conservation", "contracyclique", "pays", "systemique", "interne", "grille", "niveau_systemique"}
     if not isinstance(propre, dict) or set(propre) - autorises:
         raise ValueError(f"coussins.{zone} : {', '.join(sorted(autorises))}")
     mins = dict(minima_solvabilite or SOLV[zone]["minima"])
@@ -197,7 +209,11 @@ def valider(zone, cfg, minima_solvabilite=None):
         if c in PAYS_ZONE[zone]:
             raise ValueError(f"coussins.{zone}.pays.{c} : pays de la zone, son taux est celui de « contracyclique »")
         r["pays"][c] = _calendrier(cal, f"coussins.{zone}.pays.{c}")
-    r["systemique"] = _systemique(propre.get("systemique", 0.0), f"coussins.{zone}.systemique")
+    r["systemique"], r["niveaux"] = _surcharge(zone, propre, f"coussins.{zone}")
+    _coherence_systemique(zone, propre, r)
+    if any(d == date.min for d, *_ in r["niveaux"]):
+        r["a_confirmer"].append("niveau d'importance systémique saisi sans date : il s'applique aussi au passé ; saisir "
+                                "la date de notification pour juger les distributions antérieures")
     r["interne"] = _taux(propre.get("interne", 0.0), f"coussins.{zone}.interne")
     grille = propre.get("grille", list(GRILLE_BALE))
     if not isinstance(grille, list) or len(grille) != 4:
@@ -225,6 +241,134 @@ def _systemique(v, nom):
     return [(date.min, _taux(v, nom))]
 
 
+def _jours(n):
+    return f"{n} jour" if abs(n) <= 1 else f"{n} jours"
+
+
+def _ajouter_mois(d, n):
+    m = d.month - 1 + n
+    y, m = d.year + m // 12, m % 12 + 1
+    import calendar as _cal
+    return date(y, m, min(d.day, _cal.monthrange(y, m)[1]))
+
+
+def _niveaux(v, nom):
+    """CEMAC, R-2018/03 : niveau d'importance systémique notifié par la COBAC → calendrier de surcharge.
+    v : « faible » | « moyen » | « eleve » (applicable à toutes les dates) ou liste de {niveau, notification | depuis,
+    taux?}. Avec une date de notification, la surcharge s'applique trois mois après (art. 24) ; « taux » porte un
+    relèvement décidé par la COBAC (art. 16), au moins le taux du niveau et au plus 3,5 %. Niveau « aucun » : fin de
+    la désignation."""
+    if isinstance(v, str):
+        v = [{"niveau": v}]
+    if not isinstance(v, list) or not v:
+        raise ValueError(f"{nom} : niveau (faible, moyen, eleve) ou liste de {{niveau, notification|depuis, taux}}")
+    par_date = {}
+    for i, x in enumerate(v):
+        if not isinstance(x, dict) or set(x) - {"niveau", "notification", "depuis", "taux"} or "niveau" not in x:
+            raise ValueError(f"{nom}[{i}] : {{niveau, notification|depuis, taux}}")
+        n = str(x["niveau"]).strip().lower().replace("é", "e")
+        if n not in (*NIVEAUX_CEMAC, "aucun"):
+            raise ValueError(f"{nom}[{i}].niveau : faible, moyen, eleve ou aucun")
+        if "notification" in x and "depuis" in x:
+            raise ValueError(f"{nom}[{i}] : notification OU depuis, pas les deux")
+        if "notification" in x:
+            notif = _jour(x["notification"])
+            if not notif or len(str(x["notification"])) != 10:
+                raise ValueError(f"{nom}[{i}].notification : date AAAA-MM-JJ")
+            d = _ajouter_mois(notif, DELAI_APPLICATION_MOIS)
+        elif "depuis" in x:
+            d = _jour(x["depuis"])
+            if not d or len(str(x["depuis"])) != 10:
+                raise ValueError(f"{nom}[{i}].depuis : date AAAA-MM-JJ")
+        else:
+            if len(v) > 1:
+                raise ValueError(f"{nom}[{i}] : date de notification ou d'effet obligatoire dans un calendrier")
+            d = date.min
+        base = NIVEAUX_CEMAC.get(n, 0.0)
+        t = base
+        if "taux" in x and n == "aucun":
+            raise ValueError(f"{nom}[{i}].taux : sans objet pour une fin de désignation (niveau « aucun »)")
+        if "taux" in x:
+            t = _taux(x["taux"], f"{nom}[{i}].taux")
+            if t + EPS < base:
+                raise ValueError(f"{nom}[{i}].taux : au moins {_seuil(base)} pour une {LIBELLES_NIVEAUX[n]} — moins "
+                                 "serait moins strict")
+            if t > PLAFOND_SYSTEMIQUE_CEMAC + EPS:
+                raise ValueError(f"{nom}[{i}].taux : au plus {_seuil(PLAFOND_SYSTEMIQUE_CEMAC)} (art. 16) ; un "
+                                 "coussin propre à la banque se saisit dans « interne »")
+        origine = "notification" if "notification" in x else ("depuis" if "depuis" in x else "permanent")
+        cle_ordre = _jour(x.get("notification")) or d
+        if d in par_date:
+            autre = par_date[d]
+            if origine != "notification" or autre[3] != "notification" or autre[4] == cle_ordre:
+                raise ValueError(f"{nom} : deux niveaux applicables le {d}")
+            if autre[4] > cle_ordre:
+                continue                     # deux notifications au même effet (fin de mois) : la plus récente l'emporte
+        par_date[d] = (d, t, n, origine, cle_ordre)
+    entrees = sorted(par_date.values())
+    return [(d, t) for d, t, *_ in entrees], [(d, n, o) for d, _, n, o, _ in entrees]
+
+
+def _surcharge(zone, propre, nom):
+    """(calendrier des taux, calendrier des niveaux). En CEMAC, « niveau_systemique » (R-2018/03) ou « systemique »
+    (taux), jamais les deux ; en UMOA, un taux seulement (surcharge publiée par la Commission Bancaire)."""
+    if "niveau_systemique" in propre:
+        if zone != "cemac":
+            raise ValueError(f"{nom}.niveau_systemique : niveaux du règlement COBAC R-2018/03, CEMAC seulement ; en "
+                             "UMOA, saisir le taux publié dans « systemique »")
+        if "systemique" in propre:
+            raise ValueError(f"{nom} : « niveau_systemique » ou « systemique », pas les deux (un relèvement de la COBAC "
+                             "se saisit dans « taux » du niveau)")
+        return _niveaux(propre["niveau_systemique"], f"{nom}.niveau_systemique")
+    return _systemique(propre.get("systemique", 0.0), f"{nom}.systemique"), []
+
+
+def _coherence_systemique(zone, propre, r, qui=None):
+    """CEMAC : un taux saisi sans niveau doit correspondre à un niveau de R-2018/03 ou à un relèvement (≤ 3,5 %)."""
+    r["a_confirmer_systemique"] = []
+    if zone != "cemac" or "systemique" not in propre:
+        return
+    for t in sorted({t for _, t in _systemique(propre["systemique"], "systemique")}):
+        if t > PLAFOND_SYSTEMIQUE_CEMAC + EPS:
+            raise ValueError(f"coussins.cemac.systemique : au plus {_seuil(PLAFOND_SYSTEMIQUE_CEMAC)} (R-2018/03, "
+                             "art. 16) ; un coussin propre à la banque se saisit dans « interne »")
+        if EPS < t < NIVEAUX_CEMAC["faible"] - EPS:
+            raise ValueError(f"coussins.cemac.systemique : {_seuil(t)} est inférieur au plus bas niveau de R-2018/03 "
+                             "(1 %) — moins strict que toute désignation ; saisir 0 ou le niveau notifié")
+        note = controle_taux_cemac(t)[1]
+        if note:
+            r["a_confirmer_systemique"].append(note)
+
+
+def niveau_a(niveaux, d):
+    n = None
+    for depuis, v, *_ in niveaux or ():
+        if depuis <= d:
+            n = v
+    return None if n == "aucun" else n
+
+
+def niveau_du_taux(t):
+    """Niveau de R-2018/03 qui correspond exactement à un taux (None sinon)."""
+    return next((n for n, v in NIVEAUX_CEMAC.items() if abs(v - t) < EPS), None)
+
+
+def controle_taux_cemac(t, qui=""):
+    """(taux retenu, note) pour un taux CEMAC saisi sans niveau : sous 1 % il serait moins strict que toute
+    désignation (1 % retenu) ; au-delà de 3,5 % il est compté en entier (plus strict) mais à confirmer ; entre les
+    deux, sans niveau correspondant, à confirmer (relèvement de l'article 16 ?)."""
+    if t <= EPS or niveau_du_taux(t):
+        return t, None
+    if t < NIVEAUX_CEMAC["faible"]:
+        return NIVEAUX_CEMAC["faible"], (f"surcharge systémique{qui} de {_seuil(t)} inférieure au plus bas niveau de "
+                                         "R-2018/03 : 1 % retenu")
+    if t > PLAFOND_SYSTEMIQUE_CEMAC + EPS:
+        return t, (f"surcharge systémique{qui} de {_seuil(t)} au-delà du plafond de 3,5 % de R-2018/03 : comptée en "
+                   "entier (plus strict) ; un coussin propre à la banque se saisit dans « interne »")
+    return t, (f"surcharge systémique{qui} de {_seuil(t)} : aucun niveau de R-2018/03 (1 %, 1,5 %, 2,5 %) ; relèvement "
+               "de l'article 16 ? Préférer « niveau_systemique » avec « taux »")
+
+
 def _part(v, nom):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 1:
         raise ValueError(f"{nom} : fraction de 0 à 1")
@@ -237,12 +381,22 @@ def valider_filiales(cfg):
     out = {}
     fil = (cfg or {}).get("filiales") or {}
     if not isinstance(fil, dict):
-        raise ValueError("coussins.filiales : {filiale: {systemique, interne}}")
+        raise ValueError("coussins.filiales : {filiale: {systemique | niveau_systemique, interne}}")
     for f, v in fil.items():
-        if not isinstance(v, dict) or set(v) - {"systemique", "interne"}:
-            raise ValueError(f"coussins.filiales.{f} : systemique, interne")
-        out[str(f)] = {k: (_systemique(v[k], f"coussins.filiales.{f}.{k}") if k == "systemique"
-                           else _taux(v[k], f"coussins.filiales.{f}.{k}")) for k in v}
+        if not isinstance(v, dict) or set(v) - {"systemique", "interne", "niveau_systemique"}:
+            raise ValueError(f"coussins.filiales.{f} : systemique ou niveau_systemique, interne")
+        o = {}
+        if "systemique" in v or "niveau_systemique" in v:
+            if "systemique" in v and "niveau_systemique" in v:
+                raise ValueError(f"coussins.filiales.{f} : « niveau_systemique » ou « systemique », pas les deux")
+            if "niveau_systemique" in v:
+                o["systemique"], o["niveaux"] = _niveaux(v["niveau_systemique"], f"coussins.filiales.{f}.niveau_systemique")
+            else:
+                o["systemique"] = _systemique(v["systemique"], f"coussins.filiales.{f}.systemique")
+                o["taux_saisi"] = True
+        if "interne" in v:
+            o["interne"] = _taux(v["interne"], f"coussins.filiales.{f}.interne")
+        out[str(f)] = o
     return out
 
 
@@ -406,7 +560,37 @@ def analyser(solvabilite, distributions, pays, reg, p, auj, propre=None, sources
     cal_sys = propre.get("systemique", reg["systemique"])
     if not isinstance(cal_sys, list):
         cal_sys = _systemique(cal_sys, "systemique")
+    niveaux = propre.get("niveaux", [] if "systemique" in propre else reg.get("niveaux") or [])
+    a_confirmer = list(reg["a_confirmer"])
+    if "systemique" not in propre:
+        a_confirmer += reg.get("a_confirmer_systemique") or []
+    anomalies_conf = []
+    if reg["zone"] != "cemac" and propre.get("niveaux"):
+        anomalies_conf.append({"regle": "donnee_manquante", "gravite": "elevee", "objet": "configuration_systemique",
+                               "cle": f"donnee_manquante:configuration_systemique:{auj.strftime('%Y-%m')}",
+                               "explication": "Niveau d'importance systémique de la COBAC (R-2018/03) saisi pour une "
+                                              "filiale de l'UMOA : il est appliqué tel quel (plus strict), mais la "
+                                              "surcharge UMOA se saisit en taux dans « systemique »."})
+    if reg["zone"] == "cemac" and propre.get("taux_saisi"):
+        corrige = []
+        for d, t in cal_sys:
+            t2, note = controle_taux_cemac(t, " de la filiale")
+            corrige.append((d, t2))
+            if note and note not in a_confirmer:
+                a_confirmer.append(note)
+        cal_sys = corrige
     systemique = taux_a(cal_sys, auj)
+    if reg["zone"] == "cemac" and not niveaux:
+        # un taux saisi seul qui correspond exactement à un niveau vaut désignation (libellé, obligations)
+        niveaux = [(d, niveau_du_taux(t) or "aucun", "taux") for d, t in cal_sys if t > EPS and niveau_du_taux(t)] or []
+    niv_auj = niveau_a(niveaux, auj)
+    a_venir = [(d, n, o) for d, n, *rest in niveaux for o in [rest[0] if rest else "depuis"] if d > auj]
+    infos_sys = {"niveau": niv_auj, "niveau_libelle": LIBELLES_NIVEAUX.get(niv_auj) if niv_auj else None,
+                 "a_venir": [{"date": str(d), "niveau": n, "taux": taux_a(cal_sys, d), "origine": o}
+                             for d, n, o in a_venir],
+                 "obligations": OBLIGATIONS_EIS_CEMAC if reg["zone"] == "cemac" and (
+                     niv_auj or any(n != "aucun" for _, n, _ in a_venir)) else []}
+    changements_niveau = {d: (n, rest[0] if rest else "depuis") for d, n, *rest in niveaux}
     interne = propre.get("interne", reg["interne"])
     par, _, _, _, rejetees, conflits = _lire(solvabilite, auj)
     devs = {}
@@ -414,13 +598,14 @@ def analyser(solvabilite, distributions, pays, reg, p, auj, propre=None, sources
         d = _jour(x.get("date_arrete"))
         if d:
             devs[d] = str(x.get("devise") or "").upper() or None
-    anomalies, mois = [], auj.strftime("%Y-%m")
+    anomalies, mois = list(anomalies_conf), auj.strftime("%Y-%m")
     vide = {"date_arrete": None, "devise": None, "cet1": None, "apr": None, "cet1_requis": None, "disponible": None,
             "ratio_disponible": None, "exigence": None, "composition": None, "objectif": None, "restreint": None,
             "quartile": None, "part_distribuable": None, "resultat": None, "mda": None, "distributions": [],
             "a_verser": 0.0, "deja_versees": 0.0, "ratio_apres_distributions": None, "annonces": [], "historique": [],
             "ponderation": None, "minima": reg["minima"], "grille": list(reg["grille"]), "grille_bale": reg["grille_bale"],
-            "texte": reg["texte"], "a_confirmer": reg["a_confirmer"], "marge_points": p["marge_points"],
+            "texte": reg["texte"], "a_confirmer": a_confirmer, "marge_points": p["marge_points"],
+            "systemique_info": infos_sys,
             "distributions_deduites": p["distributions_deduites"]}
     # un CET1 nul ou négatif (pertes) reste un arrêté complet : il est jugé « sous les minima », jamais écarté
     complets = {d: e for d, e in par.items() if all(e.get(k) is not None and e.get(k) is not False
@@ -615,14 +800,21 @@ def analyser(solvabilite, distributions, pays, reg, p, auj, propre=None, sources
         t_f, _ = ccyb(reg, dd, poids)
         ex_f = reg["conservation"] + t_f + taux_a(cal_sys, dd)
         couvert = base > ex_f + EPS
-        annonces.append({"date": str(dd), "contracyclique": t_f, "exigence": ex_f, "couverte": couvert})
+        s_f = taux_a(cal_sys, dd)
+        n_f, origine_f = changements_niveau.get(dd, (None, None))     # niveau qui CHANGE ce jour-là seulement
+        annonces.append({"date": str(dd), "contracyclique": t_f, "systemique": s_f, "niveau": n_f, "exigence": ex_f,
+                         "couverte": couvert})
         if not couvert and ex_f > exigence + EPS:
             proche = (dd - auj).days <= ANNONCE_PROCHE_JOURS
             anomalies.append({"regle": "exigence_future_non_couverte", "objet": f"annonce:{dd}",
                               "gravite": "elevee" if proche else "normale", "montant": (ex_f - base) * e["apr"],
                               "cle": f"exigence_future_non_couverte:{dd}",
-                              "explication": f"Exigence portée au {dd} ({(dd - auj).days} jours), taux contracyclique "
-                                             f"de {_pct(t_f)} : "
+                              "explication": f"Exigence portée au {dd} ({_jours((dd - auj).days)}), taux contracyclique "
+                                             f"de {_pct(t_f)}, surcharge systémique de {_pct(s_f)}"
+                                             + (f" ({LIBELLES_NIVEAUX[n_f]}, R-2018/03"
+                                                + (", applicable trois mois après la notification" if origine_f == "notification"
+                                                   else "") + ")" if n_f in LIBELLES_NIVEAUX else "")
+                                             + (" (fin de la désignation)" if n_f == "aucun" else "") + " : "
                                              f"exigence globale de {_pct(ex_f)} pour un CET1 disponible de {_pct(base)}"
                                              + (" après les distributions prévues" if retire > 0 else "")
                                              + f" ; CET1 à constituer d'ici là : {_fmt((ex_f - base) * e['apr'])}{dev_txt}."})
@@ -633,10 +825,15 @@ def analyser(solvabilite, distributions, pays, reg, p, auj, propre=None, sources
         bd = (ed["cet1"] - cet1_requis(ed, reg["minima"])) / ed["apr"]
         exd = reg["conservation"] + ccyb(reg, d, poids)[0] + taux_a(cal_sys, d)
         rd, iqd, pd = quartile(bd, exd, reg["grille"])
-        hist.append({"date": str(d), "disponible": bd, "exigence": exd, "restreint": rd, "part": pd})
+        # pour juger un versement passé, une surcharge saisie sans date n'est pas présumée en vigueur à l'époque
+        ex_date = reg["conservation"] + ccyb(reg, d, poids)[0] + taux_a([x for x in cal_sys if x[0] != date.min], d)
+        part_datee = quartile(bd, ex_date, reg["grille"])[2]
+        hist.append({"date": str(d), "disponible": bd, "exigence": exd, "restreint": rd, "part": pd,
+                     "part_datee": part_datee})
     for x in (y for y in dist if y["nature"] in DISTRIBUTIONS and y["statut"] == "versee"):
         avant = [h for h in hist if _jour(h["date"]) <= x["date"]]
-        if avant and avant[-1]["restreint"] and avant[-1]["part"] == 0 and x["montant"] > 0:
+        if avant and avant[-1]["restreint"] and avant[-1]["part"] == 0 and avant[-1]["part_datee"] == 0 \
+                and x["montant"] > 0:
             ident = x["reference"] or f"{x['montant']:.0f}"
             anomalies.append({"regle": "distribution_versee_sous_restriction", "montant": x["montant"],
                               "objet": f"versee:{x['date']}:{x['nature']}:{ident}"[:80],
@@ -797,10 +994,14 @@ class Coussins:
 
 # ── Démonstration : banque FICTIVE, cohérente avec la solvabilité de démonstration ─────────────────────────────
 def config_demo(today, zone="umoa"):
-    """Configuration FICTIVE de démonstration : établissement d'importance systémique (surcharge de 1 % en UMOA) et
-    hausse du taux contracyclique de l'UMOA à 1 % annoncée à cinq mois. Aucun de ces taux n'est un taux réel."""
+    """Configuration FICTIVE de démonstration. UMOA : établissement d'importance systémique (surcharge de 1 %) et hausse
+    du taux contracyclique à 1 % annoncée à cinq mois. CEMAC : désignation « importance systémique faible » notifiée
+    il y a deux mois (R-2018/03), applicable trois mois après. Aucune désignation réelle."""
     if zone == "cemac":
-        return {}
+        # établissement désigné d'importance systémique faible, notifié il y a deux mois : surcharge de 1 % dans un mois
+    # environ (le jour exact suit la date de démarrage du service de démonstration)
+        notif = _ajouter_mois(today, -2)
+        return {"cemac": {"niveau_systemique": [{"niveau": "faible", "notification": str(notif)}]}}
     effet = (today.replace(day=1) + timedelta(days=160)).replace(day=1)
     return {"umoa": {"systemique": 0.01, "contracyclique": [{"taux": 0.01, "depuis": str(effet)}]}}
 

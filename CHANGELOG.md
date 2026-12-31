@@ -2,6 +2,47 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.65.0 — Surcharge systémique CEMAC (règlement COBAC R-2018/03)
+
+Complément du module [Coussins de fonds propres](docs/coussins-de-fonds-propres.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Niveau d'importance systémique** notifié par la COBAC (faible, moyen, élevé), pour la zone ou pour une filiale :
+  - surcharge de fonds propres de base de 1 %, 1,5 % ou 2,5 % des risques pondérés (art. 15), ajoutée au coussin de conservation et aux seuils de restriction des distributions ;
+  - application trois mois après la date de notification (art. 24) ; avant, la surcharge figure parmi les hausses annoncées, avec un écart si elle n'est pas couverte ;
+  - relèvement par la COBAC jusqu'à 3,5 % (art. 16) ; fin de désignation.
+- **Contrôle de cohérence** :
+  - un taux saisi sans niveau doit correspondre à un niveau, sinon il est signalé « à confirmer » ;
+  - au-delà de 3,5 %, il est refusé et renvoyé au coussin interne ;
+  - niveau et taux ne peuvent pas être saisis ensemble.
+- **Console** : carte « Importance systémique » sur la page des coussins (désignation en vigueur, changements à venir, obligations : plan de redressement au 1er mars, compte rendu mensuel, liquidité renforcée, déclarations).
+- **Calendrier réglementaire** : obligation « Plan de redressement d'un établissement d'importance systémique » ajoutée au pack CEMAC (version 2026.12.3), à paramétrer par un établissement désigné.
+- **Démonstration CEMAC** : désignation fictive « importance systémique faible », notifiée deux mois avant le début du mois courant.
+
+### Corrigé après relecture indépendante
+
+- Un taux CEMAC saisi sous 1 % (plus bas niveau de R-2018/03) est refusé pour la zone ; pour une filiale, 1 % est retenu et la note le dit (la banque ne peut pas être moins stricte que toute désignation).
+- Un niveau COBAC saisi pour une filiale UMOA lève une anomalie de configuration (élevée) au lieu de s'appliquer en silence.
+- Les taux d'une filiale passent par le même contrôle que ceux de la zone ; au-delà de 3,5 %, le taux est compté en entier et la note ne prétend plus que l'excédent part dans « interne ».
+- La note « à confirmer » du taux de zone n'est plus recopiée sur une filiale qui a sa propre surcharge.
+- Deux notifications qui tombent au même jour d'effet (fin de mois raccourcie) : la plus récente l'emporte au lieu d'un refus incompréhensible.
+- Les annonces ne citent le niveau que le jour où il change, et le « trois mois après la notification » seulement s'il vient d'une notification (côté serveur et console).
+- Un taux saisi seul qui vaut exactement un niveau (1 %, 1,5 %, 2,5 %) vaut désignation : libellé et obligations rappelées.
+- « aucun » n'accepte plus de taux.
+- Un niveau saisi sans date est signalé, et une surcharge non datée n'est plus présumée en vigueur pour juger les distributions passées.
+- Console : libellés « fin de la désignation », carte « Changements annoncés » ; démonstration CEMAC datée par rapport au jour de démarrage.
+
+### Vérifié
+
+- Tests du module : 38 (dont 3 nouveaux sur la relecture) ; suite complète du cœur (1190 réussis ; les 13 erreurs locales sont les tests PostgreSQL, joués en CI), outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, deux thèmes).
+
+### Limites connues
+
+- La liste annuelle des établissements d'importance systémique n'est pas lue : la banque saisit son niveau et la date de notification.
+- Le plan de redressement (art. 19 à 23) et le reporting renforcé (art. 18) sont rappelés comme obligations à paramétrer, pas produits.
+- La majoration de 50 % de la liquidité (art. 17) est rappelée, non appliquée automatiquement au module de liquidité.
+- Le « coussin complémentaire » de l'article 28 du règlement R-2016/03 reste à qualifier par les juristes.
+
 ## 3.64.0 — Sûretés intégrales des concours aux parties liées (UMOA)
 
 Complément du module [Parties liées](docs/parties-liees.md). Contenu paraphrasé, pas un avis juridique.

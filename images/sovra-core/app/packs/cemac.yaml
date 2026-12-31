@@ -5,7 +5,7 @@ id: cemac
 nom: "Pack réglementaire CEMAC"
 zone: "Communauté Économique et Monétaire de l'Afrique Centrale (Cameroun, Centrafrique, Congo, Gabon, Guinée équatoriale, Tchad)"
 autorites: ["BEAC", "COBAC", "ANIF (dans chaque État)", "GABAC", "CNEF (dans chaque État)"]
-version: "2026.12.2"
+version: "2026.12.3"
 veille_le: "2026-12-02"
 devise: XAF
 avertissement: >-
@@ -94,7 +94,7 @@ domaines:
     obligations:
       - "Les fonds propres nets sont déterminés selon le règlement COBAC R-2016/03, inspiré de Bâle II et Bâle III, avec des volants de conservation."
       - "Les risques sont couverts par les fonds propres nets (R-2010/01) et leur concentration est limitée par la division des risques (R-2010/02 modifié par R-2020/01)."
-      - "Les établissements d'importance systémique supportent des exigences supplémentaires (R-2018/03)."
+      - "Les établissements d'importance systémique supportent des exigences supplémentaires (R-2018/03) : surcharge de fonds propres de base de 1 %, 1,5 % ou 2,5 % des risques pondérés selon leur niveau (relevable jusqu'à 3,5 %), applicable trois mois après la notification, et plan de redressement annuel."
     apport_sovra:
       - "Mission de concentration des risques paramétrable : la limite est saisie par la direction des risques à partir du texte en vigueur."
       - "Solvabilité (docs/solvabilite.md) : capitaux propres 7 %, fonds propres de base 8,5 % et fonds propres nets 10,5 % des risques pondérés (R-2016/03 et volant de conservation), levier à saisir ; coussins, capacité de croissance et tendance projetée ; mesures de capital à quatre yeux."
@@ -102,6 +102,7 @@ domaines:
       - "Risque de change (docs/risque-de-change.md) : positions pondérées par devise (15 % des fonds propres nets) et position globale (45 %), règlement COBAC R-2003/02 ; pondération du franc CFA de l'UMOA à confirmer ; mesures à quatre yeux."
       - "Risque de taux (docs/risque-de-taux.md) : impasses par bande de refixation, six chocs de la méthode standard de Bâle, perte de valeur économique rapportée au seuil de repérage de 15 % des fonds propres de base (aucun seuil local trouvé : la banque peut seulement l'abaisser) ; chocs du franc CFA à paramétrer ; mesures à quatre yeux."
       - "Grands risques (docs/grands-risques.md) : expositions retenues agrégées par groupe de clients liés, limite individuelle de 25 % et limite globale de 800 % des fonds propres nets (R-2010/02 modifié par R-2020/01), grands risques à partir de 10 %, engagements sur les parties liées ; mesures à quatre yeux."
+      - "Coussins de fonds propres (docs/coussins-de-fonds-propres.md) : niveau d'importance systémique notifié par la COBAC (faible, moyen, élevé) traduit en surcharge de 1 %, 1,5 % ou 2,5 % trois mois après la notification, relèvement de l'article 16 au plus 3,5 %, hausse annoncée et obligations du plan de redressement rappelées ; mesures à quatre yeux."
       - "Liquidité réglementaire (docs/liquidite-reglementaire.md) : rapport de liquidité (R-93/06) et coefficient de transformation (R-93/07) suivis chaque jour ; réserves obligatoires suivies sur le compte courant à la BEAC selon le calendrier de constitution saisi par la banque."
     vigilance:
       - "Normes chiffrées non préremplies dans ce pack : elles ont évolué par paliers et doivent être confirmées par la direction des risques."
@@ -260,6 +261,14 @@ obligations:
     regle: {mois: 4, jour: 30}
     statut_source: a_confirmer
     note: "Le canevas du Secrétariat général de la COBAC prévoit la transmission du rapport de l'année n au plus tard le 30 avril de l'année n+1 ; canevas de 2008 : vérifier que R-2016/04 n'a pas modifié la date."
+  - id: plan-redressement-eis
+    libelle: "Plan de redressement d'un établissement d'importance systémique, remis à la COBAC"
+    references: [COBAC-R-2018-03]
+    roles: [responsable]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Pour un établissement désigné d'importance systémique seulement : plan adopté par l'organe délibérant, mis à jour au moins une fois par an et remis au plus tard le 1er mars (R-2018/03, art. 19 à 21). Un établissement désigné paramètre une échéance annuelle au 1er mars ; les autres laissent cette obligation sans échéance."
   - id: etats-cobac
     libelle: "États réglementaires périodiques transmis à la COBAC"
     references: [COBAC-R-2016-03]

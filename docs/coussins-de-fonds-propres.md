@@ -48,7 +48,7 @@ Les montants sont lus comme ceux du change : un montant ambigu (« 12.500 ») es
 | Zone | Conservation | Contracyclique | Systémique |
 |---|---|---|---|
 | UMOA | 2,5 % des risques, en fonds propres de base durs (dispositif prudentiel de 2016) | Prévu par le dispositif ; taux fixé par l'autorité, **saisi par la banque** | Surcharge publiée par la Commission Bancaire avec la liste des établissements d'importance systémique (paragraphe 102) ; **saisie par la banque** |
-| CEMAC | Volant porté par paliers à 2,5 % au 1er janvier 2019 (règlement COBAC R-2016/03, article 25, et instruction I-2016/01) | Absent des textes COBAC consultés ; un taux saisi est traité comme un coussin interne et signalé « à confirmer » | Établissements d'importance systémique identifiés selon le règlement COBAC R-2018/03 ; surcharge **saisie par la banque** |
+| CEMAC | Volant porté par paliers à 2,5 % au 1er janvier 2019 (règlement COBAC R-2016/03, article 25, et instruction I-2016/01) | Absent des textes COBAC consultés ; un taux saisi est traité comme un coussin interne et signalé « à confirmer » | Règlement COBAC R-2018/03 : **niveau notifié** par la COBAC (faible, moyen, élevé), traduit en surcharge de **1 %, 1,5 % ou 2,5 %** des risques pondérés (art. 15), relevable jusqu'à 3,5 % (art. 16), applicable **trois mois après la notification** (art. 24) |
 
 **Grille de restriction des distributions** : c'est celle de Bâle, faute de grille propre à la zone dans les textes consultés. Elle est donc marquée « à confirmer ».
 
@@ -57,6 +57,31 @@ Les montants sont lus comme ceux du change : un montant ambigu (« 12.500 ») es
 Ces valeurs sont des planchers ; la banque peut seulement être plus stricte :
 - le coussin de conservation ne peut pas descendre sous 2,5 % ;
 - la grille ne peut pas dépasser celle de Bâle, et ses parts doivent croître d'un quartile à l'autre.
+
+## Importance systémique en CEMAC (R-2018/03)
+
+- **Désignation** : la COBAC désigne chaque année les établissements d'importance systémique, sur base sociale, consolidée ou combinée. Elle les classe en trois niveaux (faible, moyen, élevé) selon la taille, l'interdépendance, la substituabilité, la complexité et l'activité transfrontalière.
+- **Saisie du niveau** : la banque saisit le niveau notifié et la date de notification (`niveau_systemique`). SOVRA en déduit la surcharge :
+
+  | Niveau | Surcharge (fonds propres de base, en % des risques pondérés) |
+  |---|---|
+  | Faible | 1 % |
+  | Moyen | 1,5 % |
+  | Élevé | 2,5 % |
+
+- **Application** : la surcharge s'ajoute au coussin de conservation et relève d'autant les seuils de restriction des distributions. Elle s'applique trois mois après la notification ; jusque-là, elle figure parmi les hausses annoncées, avec un écart si le CET1 disponible ne la couvre pas.
+- **Relèvement par la COBAC** (art. 16) : il se saisit dans `taux`, au moins le taux du niveau et au plus 3,5 %.
+- **Fin de désignation** : niveau `aucun`, à sa date.
+- **Cohérence** :
+  - un taux saisi seul (`systemique`) qui ne correspond à aucun niveau est signalé « à confirmer » ;
+  - au-delà de 3,5 %, il est refusé : un coussin propre à la banque se saisit dans `interne` ;
+  - niveau et taux ne peuvent pas être saisis ensemble.
+- **Obligations rappelées sur la page** :
+  - plan de redressement adopté par l'organe délibérant, mis à jour chaque année et remis au plus tard le 1er mars (art. 19 à 21) ;
+  - compte rendu mensuel en cas de manquement (art. 22) ;
+  - rapport de liquidité que la COBAC peut fixer 50 % au-dessus de la norme (art. 17) ;
+  - déclarations supplémentaires (art. 18).
+- **Calendrier réglementaire** : le pack CEMAC installe l'obligation « Plan de redressement », sans échéance par défaut ; un établissement désigné la paramètre au 1er mars.
 
 ## Paramètres
 
@@ -69,10 +94,14 @@ coussins:
       - {taux: 0.0, depuis: "2026-01-01"}
     pays:                        # taux des pays hors zone où la banque est exposée
       FR: [{taux: 0.01, depuis: "2025-04-02"}]
-    systemique: 0.0              # surcharge si l'établissement est d'importance systémique ; ou un calendrier
+    systemique: 0.0              # UMOA : surcharge publiée par la Commission Bancaire ; ou un calendrier
                                  # daté [{taux, depuis}], pour juger le passé avec la surcharge de l'époque
     interne: 0.0                 # coussin de gestion propre à la banque (alerte, sans restriction)
     grille: [0, 0.2, 0.4, 0.6]   # au plus la grille de Bâle
+  cemac:
+    niveau_systemique:           # R-2018/03 : niveau notifié, surcharge trois mois après la notification
+      - {niveau: faible, notification: "2026-10-01"}
+      - {niveau: moyen, notification: "2027-10-01", taux: 0.02}   # taux : relèvement de l'article 16
   filiales:                      # le statut systémique est celui d'un établissement
     BKF: {systemique: [{taux: 0.01, depuis: "2026-01-01"}]}
   marge_points: 0.005            # alerte à moins de 0,5 point au-dessus de l'exigence et du coussin interne
@@ -147,8 +176,11 @@ Les données sont **fictives** et alignées sur la solvabilité de démonstratio
     - Le dividende proposé (9 Md) reste sous ce plafond.
     - En revanche, la hausse annoncée n'est pas couverte.
 - **CEMAC** :
-  - le CET1 disponible (2,90 %) couvre l'exigence de 2,5 % avec une marge faible ;
-  - le dividende proposé ferait passer le CET1 disponible sous l'exigence.
+  - **Configuration** : désignation fictive « importance systémique faible », notifiée deux mois avant le début du mois courant ; la surcharge de 1 % s'applique au début du mois suivant.
+  - **Résultat** :
+    - le CET1 disponible (2,90 %) couvre l'exigence de 2,5 % avec une marge faible ;
+    - le dividende proposé ferait passer le CET1 disponible sous l'exigence ;
+    - la surcharge annoncée porterait l'exigence à 3,5 %, non couverte.
 
 ## Limites connues
 

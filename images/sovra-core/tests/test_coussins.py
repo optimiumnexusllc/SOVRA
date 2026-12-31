@@ -463,3 +463,117 @@ def test_seconde_source_lue_si_la_premiere_echoue_et_cle_par_filiale():
     assert r["filiales"][0]["a_verser"] == 5
     assert all(a["cle"].startswith("umoa:BKF:") for a in r["anomalies"])
     assert any(a.get("objet") == "sources_multiples:distributions" for a in r["anomalies"])   # configuration à corriger
+
+
+# ── Surcharge systémique CEMAC (R-2018/03) ─────────────────────────────────────
+def test_niveaux_systemiques_cemac():
+    for niveau, taux in (("faible", 0.01), ("moyen", 0.015), ("eleve", 0.025), ("élevé", 0.025)):
+        reg = C.valider("cemac", {"cemac": {"niveau_systemique": niveau}})
+        assert C.taux_a(reg["systemique"], AUJ) == taux
+    reg = C.valider("cemac", {"cemac": {"niveau_systemique": [{"niveau": "moyen", "notification": "2026-11-15"}]}})
+    assert reg["systemique"] == [(date(2027, 2, 15), 0.015)]          # trois mois après la notification (art. 24)
+    reg = C.valider("cemac", {"cemac": {"niveau_systemique": [{"niveau": "eleve", "depuis": "2026-01-01",
+                                                                "taux": 0.03}]}})
+    assert C.taux_a(reg["systemique"], AUJ) == 0.03                   # relèvement de l'article 16
+    for cfg, motif in (({"niveau_systemique": "majeur"}, "faible, moyen"),
+                       ({"niveau_systemique": [{"niveau": "eleve", "taux": 0.02}]}, "moins strict"),
+                       ({"niveau_systemique": [{"niveau": "eleve", "taux": 0.04}]}, "interne"),
+                       ({"niveau_systemique": "faible", "systemique": 0.01}, "pas les deux"),
+                       ({"niveau_systemique": [{"niveau": "faible", "notification": "2026-01-01",
+                                                "depuis": "2026-04-01"}]}, "pas les deux"),
+                       ({"niveau_systemique": [{"niveau": "faible"}, {"niveau": "moyen", "depuis": "2026-01-01"}]},
+                        "obligatoire"),
+                       ({"systemique": 0.05}, "art. 16")):
+        with pytest.raises(ValueError, match=motif):
+            C.valider("cemac", {"cemac": cfg})
+    with pytest.raises(ValueError, match="CEMAC seulement"):
+        C.valider("umoa", {"umoa": {"niveau_systemique": "faible"}})
+    reg = C.valider("cemac", {"cemac": {"systemique": 0.012}})
+    assert any("aucun niveau" in x for x in reg["a_confirmer_systemique"])
+    assert not any("aucun niveau" in x for x in C.valider("cemac", {"cemac": {"systemique": 0.015}})["a_confirmer"])
+
+
+def test_designation_notifiee_annoncee_puis_appliquee():
+    notif = str(date(2026, 11, 10))                                    # effet au 2027-02-10
+    reg = C.valider("cemac", {"cemac": {"niveau_systemique": [{"niveau": "faible", "notification": notif}]}})
+    r = C.analyser(sol(cet1=80, dev="XAF"), [], [], reg, P, AUJ, None, {"distributions": False})
+    assert r["exigence"] == pytest.approx(0.025) and r["systemique_info"]["niveau"] is None
+    assert r["systemique_info"]["a_venir"] == [{"date": "2027-02-10", "niveau": "faible", "taux": 0.01,
+                                                "origine": "notification"}]
+    assert r["systemique_info"]["obligations"] and "1er mars" in r["systemique_info"]["obligations"][0]
+    a = un(r, "exigence_future_non_couverte")
+    assert "importance systémique faible" in a["explication"] and "42 jours" in a["explication"]
+    r = C.analyser(sol(cet1=80, dev="XAF"), [], [], reg, P, date(2027, 2, 11), None, {"distributions": False})
+    assert r["exigence"] == pytest.approx(0.035) and r["systemique_info"]["niveau"] == "faible"
+    # fin de désignation
+    reg = C.valider("cemac", {"cemac": {"niveau_systemique": [{"niveau": "moyen", "depuis": "2025-01-01"},
+                                                              {"niveau": "aucun", "depuis": "2026-06-01"}]}})
+    r = C.analyser(sol(cet1=80, dev="XAF"), [], [], reg, P, AUJ, None, {"distributions": False})
+    assert r["exigence"] == pytest.approx(0.025) and not r["systemique_info"]["obligations"]
+
+
+def test_niveau_systemique_d_une_filiale():
+    class _Filiale(_Reg):
+        def filiale_de(self, c):
+            return "TCH"
+
+    async def zone(f):
+        return "cemac"
+    cfg = {"filiales": {"TCH": {"niveau_systemique": "moyen"}}}
+    r = run(C.Coussins(cfg).executer(_Filiale({"so": sol(dev="XAF")}), auj=AUJ, zone_de=zone))
+    assert r["filiales"][0]["composition"]["systemique"] == 0.015
+    assert r["filiales"][0]["systemique_info"]["niveau"] == "moyen"
+    cfg = {"filiales": {"TCH": {"systemique": 0.012}}}
+    r = run(C.Coussins(cfg).executer(_Filiale({"so": sol(dev="XAF")}), auj=AUJ, zone_de=zone))
+    assert any("aucun niveau" in x for x in r["filiales"][0]["a_confirmer"])
+    with pytest.raises(ValueError, match="pas les deux"):
+        C.valider_filiales({"filiales": {"TCH": {"niveau_systemique": "moyen", "systemique": 0.015}}})
+
+
+def test_corrections_relecture_surcharge_systemique():
+    # un taux CEMAC sous 1 % est refusé (moins strict que toute désignation)
+    with pytest.raises(ValueError, match="plus bas niveau"):
+        C.valider("cemac", {"cemac": {"systemique": 0.005}})
+    # « aucun » n'accepte pas de taux
+    with pytest.raises(ValueError, match="sans objet"):
+        C.valider("cemac", {"cemac": {"niveau_systemique": [{"niveau": "aucun", "depuis": "2026-01-01", "taux": 0.02}]}})
+    # deux notifications au même effet (fin de mois) : la plus récente l'emporte
+    reg = C.valider("cemac", {"cemac": {"niveau_systemique": [{"niveau": "faible", "notification": "2026-11-29"},
+                                                              {"niveau": "moyen", "notification": "2026-11-30"}]}})
+    assert reg["systemique"] == [(date(2027, 2, 28), 0.015)]
+    # niveau saisi sans date : signalé
+    assert any("sans date" in x for x in C.valider("cemac", {"cemac": {"niveau_systemique": "faible"}})["a_confirmer"])
+    # un taux égal à un niveau vaut désignation (obligations rappelées)
+    r = C.analyser(sol(cet1=150, dev="XAF"), [], [], C.valider("cemac", {"cemac": {"systemique": 0.015}}), P, AUJ, None,
+                   {"distributions": False})
+    assert r["systemique_info"]["niveau"] == "moyen" and r["systemique_info"]["obligations"]
+    # filiale CEMAC sous 1 % : 1 % retenu ; note de zone non recopiée sur une filiale qui a son propre niveau
+    reg = C.valider("cemac", {"cemac": {"systemique": 0.012}})
+    r = C.analyser(sol(cet1=150, dev="XAF"), [], [], reg, P, AUJ, {"systemique": [(date.min, 0.004)], "taux_saisi": True},
+                   {"distributions": False})
+    assert r["composition"]["systemique"] == 0.01 and any("1 % retenu" in x for x in r["a_confirmer"])
+    r = C.analyser(sol(cet1=150, dev="XAF"), [], [], reg, P, AUJ,
+                   {"systemique": [(date.min, 0.015)], "niveaux": [(date.min, "moyen", "permanent")]},
+                   {"distributions": False})
+    assert not any("1,2 %" in x for x in r["a_confirmer"])
+    # niveau COBAC sur une filiale UMOA : signalé
+    r = C.analyser(sol(cet1=150), [], [], UMOA, P, AUJ, {"systemique": [(date.min, 0.015)],
+                                                         "niveaux": [(date.min, "moyen", "permanent")]},
+                   {"distributions": False})
+    assert any(a.get("objet") == "configuration_systemique" for a in r["anomalies"])
+
+
+def test_annonce_ne_cite_le_niveau_que_s_il_change():
+    d = str(AUJ + timedelta(days=60))
+    reg = C.valider("cemac", {"cemac": {"niveau_systemique": [{"niveau": "faible", "depuis": "2024-01-01"}],
+                                        "contracyclique": [{"taux": 0.01, "depuis": d}]}})
+    r = C.analyser(sol(cet1=82, dev="XAF"), [], [], reg, P, AUJ, None, {"distributions": False})
+    a = un(r, "exigence_future_non_couverte")
+    assert "importance systémique" not in a["explication"]
+
+
+def test_surcharge_non_datee_ne_juge_pas_les_versements_passes():
+    reg = C.valider("cemac", {"cemac": {"niveau_systemique": "eleve"}})
+    s1 = sol(cet1=57, d="2026-06-30", dev="XAF") + sol(cet1=150, dev="XAF")
+    r = C.analyser(s1, [dist("dividende", 1, "versee", "2026-07-10", dev="XAF")], [], reg, P, AUJ, None, SRC)
+    assert "distribution_versee_sous_restriction" not in regles(r)

@@ -16,7 +16,11 @@ type Anomalie = {
 }
 type Composition = { readonly conservation: number; readonly contracyclique: number; readonly systemique: number; readonly interne: number }
 type Distribution = { readonly nature: string; readonly libelle: string; readonly statut: string | null; readonly date: string; readonly montant: number; readonly exercice: string | null; readonly reference: string | null }
-type Annonce = { readonly date: string; readonly contracyclique: number; readonly exigence: number; readonly couverte: boolean }
+type Annonce = { readonly date: string; readonly contracyclique: number; readonly systemique?: number; readonly niveau?: string | null; readonly exigence: number; readonly couverte: boolean }
+type InfoSystemique = {
+  readonly niveau: string | null; readonly niveau_libelle: string | null
+  readonly a_venir: readonly { readonly date: string; readonly niveau: string; readonly taux: number; readonly origine?: string }[]; readonly obligations: readonly string[]
+}
 type Point = { readonly date: string; readonly disponible: number; readonly exigence: number; readonly restreint: boolean; readonly part: number }
 type Filiale = {
   readonly filiale: string | null; readonly zone: string; readonly devise: string | null; readonly date_arrete: string | null
@@ -30,6 +34,7 @@ type Filiale = {
   readonly minima: { readonly cet1: number; readonly t1: number; readonly total: number }
   readonly grille: readonly number[]; readonly grille_bale: boolean; readonly texte: string; readonly a_confirmer: readonly string[]
   readonly distributions_raccordees?: boolean; readonly distributions_deduites: boolean
+  readonly systemique_info?: InfoSystemique
 }
 type Etat = {
   readonly le: string; readonly filiales: readonly Filiale[]; readonly anomalies: readonly Anomalie[]
@@ -178,7 +183,7 @@ function BlocFiliale({ f }: { f: Filiale }): JSX.Element {
   const lignes: readonly (readonly [string, number | null | undefined])[] = c ? [
     ['Coussin de conservation', c.conservation],
     ['Coussin contracyclique (pondéré)', c.contracyclique],
-    ['Surcharge systémique', c.systemique],
+    [`Surcharge systémique${f.systemique_info?.niveau_libelle ? ` (${f.systemique_info.niveau_libelle})` : ''}`, c.systemique],
   ] : []
   return (
     <div className="mt-4 grid gap-4 xl:grid-cols-3">
@@ -220,6 +225,7 @@ function BlocFiliale({ f }: { f: Filiale }): JSX.Element {
       <div className="grid content-start gap-4">
         <Historique f={f} />
         <Annonces f={f} />
+        <ObligationsSystemiques f={f} />
         <BlocSimulation f={f} />
       </div>
     </div>
@@ -272,14 +278,39 @@ function Historique({ f }: { f: Filiale }): JSX.Element {
   )
 }
 
+const NIVEAUX: Record<string, string> = { faible: 'importance systémique faible', moyen: 'importance systémique moyenne', eleve: 'importance systémique élevée', aucun: 'fin de la désignation' }
+
+function changement(a: { readonly niveau: string; readonly taux: number; readonly origine?: string }): string {
+  const delai = a.origine === 'notification' ? ' (trois mois après la notification)' : ''
+  if (a.niveau === 'aucun') return `fin de la désignation, surcharge ${pct(a.taux)}${delai}`
+  return `${NIVEAUX[a.niveau] ?? a.niveau}, surcharge ${pct(a.taux)}${delai}`
+}
+
+function ObligationsSystemiques({ f }: { f: Filiale }): JSX.Element | null {
+  const s = f.systemique_info
+  if (!s || (!s.niveau && s.a_venir.length === 0)) return null
+  return (
+    <Card className="p-5">
+      <div className="label">Importance systémique (R-2018/03)</div>
+      <p className="mt-2 text-[13px]">{s.niveau ? `Désignation en vigueur : ${s.niveau_libelle}.` : 'Aucune surcharge en vigueur aujourd’hui.'}</p>
+      {s.a_venir.map(a => (
+        <p key={a.date} className="mt-1 text-[13px]">Au {a.date} : {changement(a)}.</p>))}
+      {s.obligations.length > 0 && (
+        <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">
+          {s.obligations.map(o => <li key={o}>{o}</li>)}
+        </ul>)}
+    </Card>
+  )
+}
+
 function Annonces({ f }: { f: Filiale }): JSX.Element | null {
   if (!f.annonces.length && !f.ponderation) return null
   return (
     <Card className="p-5">
-      <div className="label">Taux contracyclique</div>
+      <div className="label">Changements annoncés</div>
       {f.annonces.map(a => (
         <p key={a.date} className="mt-2 flex items-center justify-between gap-2 text-[13px]">
-          <span>{pct(a.contracyclique)} au {a.date} : exigence {pct(a.exigence)}</span>
+          <span>Au {a.date} : contracyclique {pct(a.contracyclique)}{a.systemique ? `, systémique ${pct(a.systemique)}` : ''} ; exigence {pct(a.exigence)}</span>
           <Badge tone={a.couverte ? 'ok' : 'bad'}>{a.couverte ? 'couverte' : 'non couverte'}</Badge>
         </p>))}
       {f.ponderation && <p className="mt-2 text-xs text-muted">Pondération au {f.ponderation.date} : {Object.entries(f.ponderation.pays).map(([p, v]) => `${p} ${pct(v, 0)}`).join(', ')}{f.ponderation.inconnus.length ? ` ; sans taux saisi : ${f.ponderation.inconnus.join(', ')}` : ''}.</p>}
