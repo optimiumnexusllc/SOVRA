@@ -45,7 +45,8 @@
 #     son nom) : catégorie (actionnaire, administrateur, dirigeant, personnel, commissaire_aux_comptes,
 #     entreprise_liee, etablissement_credit, etat_actionnaire), droits de vote d'un actionnaire (fraction), nature
 #     (credit, garantie, titre, titre_public, autre), encours et encours pondéré, taux consenti et taux de la grille
-#     clientèle pour le même produit, référence de l'autorisation du conseil, classement (sain, douteux…) ;
+#     clientèle pour le même produit, référence de l'autorisation du conseil, classement (sain, douteux…), valeur des
+#     sûretés retenues (montant_garanti) ;
 #   • expositions_pays (facultatif) : à chaque arrêté, les actifs pondérés du risque de crédit ventilés par pays de
 #     l'exposition (code ISO à deux lettres), pour pondérer les taux contracycliques.
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
@@ -141,7 +142,7 @@ modes:
                          nature: A_RENSEIGNER, montant: A_RENSEIGNER, montant_pondere: A_RENSEIGNER,
                          droits_vote: A_RENSEIGNER, taux: A_RENSEIGNER, taux_reference: A_RENSEIGNER,
                          autorisation_conseil: A_RENSEIGNER, classement: A_RENSEIGNER, date_octroi: A_RENSEIGNER,
-                         devise: A_RENSEIGNER}
+                         montant_garanti: A_RENSEIGNER, devise: A_RENSEIGNER}
       expositions_pays:
         capacite: prudentiel.expositions_pays
         parametres: [{nom: depuis}]
@@ -251,7 +252,8 @@ modes:
           A_RENSEIGNER AS nature, A_RENSEIGNER AS montant, A_RENSEIGNER AS montant_pondere,
           A_RENSEIGNER AS droits_vote, A_RENSEIGNER AS taux, A_RENSEIGNER AS taux_reference,
           A_RENSEIGNER AS autorisation_conseil, A_RENSEIGNER AS classement, A_RENSEIGNER AS date_octroi,
-          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+          A_RENSEIGNER AS montant_garanti, A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis
+          ORDER BY A_RENSEIGNER DESC
       expositions_pays:
         capacite: prudentiel.expositions_pays
         parametres: [{nom: depuis}]

@@ -23,6 +23,7 @@ Champs de chaque engagement :
 - **encours** et **encours pondéré** (facultatif, utilisé en CEMAC ; à défaut, l'encours brut est retenu, ce qui est plus prudent ; en UMOA, la norme porte sur les créances brutes) ;
 - **taux** consenti et **taux de la grille** clientèle pour le même produit, en fraction (0,085 et non 8,5) ;
 - **référence de l'autorisation** du conseil ;
+- **valeur des sûretés** retenues (`montant_garanti`), pour la règle UMOA des sûretés intégrales ;
 - **classement** (sain, douteux…).
 
 **Lignes et champs.** Seuls une date, une contrepartie, une catégorie, une nature ou un montant illisibles écartent une ligne. Un taux, des droits de vote ou un encours pondéré illisibles ou hors unité sont signalés, mais l'encours reste compté.
@@ -46,6 +47,12 @@ Les montants sont lus comme ceux du change : un montant ambigu (« 12.500 ») es
 4. **Conditions de marché.** Un taux inférieur à la grille clientèle, au-delà d'une tolérance de 0,25 point, est signalé. Le personnel en est dispensé par défaut, car ses avantages font partie de sa rémunération ; la banque peut lever cette dispense.
 5. **Engagement douteux** sur une partie liée : signalé, car toute remise ou tout abandon relève du conseil.
 6. **Limite individuelle interne** (facultative), plus stricte que la limite globale.
+7. **Sûretés couvrant toute l'exposition (UMOA).**
+   - Chaque concours, crédit, engagement par signature ou autre, doit être assorti de sûretés couvrant la totalité de l'exposition.
+   - SOVRA signale la part non couverte, contrepartie par contrepartie.
+   - Une sûreté non renseignée ou illisible compte pour zéro, et c'est signalé.
+   - Les titres et les établissements de crédit exclus ne sont pas concernés.
+   - En CEMAC, la règle n'existe pas dans le règlement ; la banque peut l'activer comme règle interne.
 
 Les écarts d'autorisation, de conditions et de classement sont regroupés par contrepartie et par nature : plusieurs lignes donnent un seul écart, avec leur montant total. Les clés des écarts distinguent toujours deux codes proches (« ACT 001 » et « ACT/001 »).
 
@@ -53,7 +60,7 @@ Les écarts d'autorisation, de conditions et de classement sont regroupés par c
 
 | Zone | Limite | Autres règles |
 |---|---|---|
-| UMOA | Créances sur les principaux actionnaires, dirigeants, personnel et commissaires aux comptes : au plus **20 % des fonds propres effectifs** (dispositif prudentiel, état EP 38) | Définition des parties liées : circulaire n°04-2017/CB/C. Exclusion **temporaire** des titres publics des États de l'Union (avis BCEAO n°002-04-2023) : option de la banque, désactivée par défaut. Autorisation du conseil : bonne pratique de Bâle, référence UMOA à confirmer. |
+| UMOA | Créances sur les principaux actionnaires, dirigeants, personnel et commissaires aux comptes : au plus **20 % des fonds propres effectifs** (dispositif prudentiel, § 490, état EP 38) ; chaque concours **assorti de sûretés couvrant la totalité de l'exposition** (§ 490), personnel et commissaires aux comptes compris (§ 493) | Définition des parties liées : circulaire n°04-2017/CB/C. Exclusion **temporaire** des titres publics des États de l'Union (avis BCEAO n°002-04-2023) : option de la banque, désactivée par défaut. Autorisation du conseil : bonne pratique de Bâle, référence UMOA à confirmer. |
 | CEMAC | Engagements pondérés sur les actionnaires ou associés, administrateurs, dirigeants et personnel : au plus **15 % des fonds propres nets** (règlement COBAC R-93/13 modifié) | Déduction au-delà de 5 % des fonds propres nets pour les parties visées. Approbation par le conseil d'administration et information des commissaires aux comptes pour les actionnaires, administrateurs et dirigeants. Établissements de crédit et État actionnaire exclus. |
 
 **Principe 20 de Bâle** : une partie liée ne doit pas obtenir de conditions plus favorables qu'une contrepartie ordinaire, sauf les avantages qui font partie de la rémunération du personnel.
@@ -70,6 +77,8 @@ parties_liees:
     limite: 0.20                 # au plus la limite réglementaire
     limite_individuelle: 0.05    # facultative, au plus la limite globale
     autorisation: [actionnaire, administrateur, dirigeant]   # on peut ajouter, jamais retirer
+  cemac:
+    garantie_integrale: true     # règle interne facultative en CEMAC ; toujours active en UMOA
   marge_points: 0.02             # alerte à moins de 2 points de la limite
   tolerance_taux: 0.0025         # écart toléré sous la grille clientèle
   exclure_titres_publics: false  # UMOA : exclusion temporaire des titres publics (avis BCEAO)
@@ -87,6 +96,7 @@ parties_liees:
 | Engagement sans autorisation du conseil | élevée |
 | Conditions préférentielles | élevée |
 | Engagement douteux sur une partie liée | élevée |
+| Sûretés ne couvrant pas toute l'exposition (UMOA, ou CEMAC si la banque l'a activé) | élevée |
 | Données illisibles, absentes, en devises différentes, droits de vote manquants, sources multiples, lecture partielle | élevée |
 | Proche de la limite globale ; fonds propres d'un arrêté antérieur ; données périmées ; doublons | normale |
 
@@ -119,7 +129,7 @@ Mesures possibles :
   - la simulation et la liste des écarts avec leur dossier.
 - **Tableau de bord prudentiel** : les parties liées en deviennent le douzième domaine, dès que l'opération est raccordée.
 - `GET /api/parties-liees` : calcul, catégories, contreparties, déduction, historique, écarts et dossiers.
-- `POST /api/parties-liees/simuler {montant, categorie, droits_vote, contrepartie}` : effet d'un nouvel engagement sur la limite globale, la limite individuelle, la déduction (indéterminée pour un actionnaire sans droits de vote connus) et l'autorisation requise. Rien n'est modifié. La console refuse, comme le serveur, un montant ambigu.
+- `POST /api/parties-liees/simuler {montant, categorie, droits_vote, contrepartie, montant_garanti}` : effet d'un nouvel engagement sur la limite globale, la limite individuelle, la déduction (indéterminée pour un actionnaire sans droits de vote connus) et l'autorisation requise, et signale des sûretés insuffisantes. Rien n'est modifié. La console refuse, comme le serveur, un montant ambigu.
 - `POST /api/parties-liees/ouvrir {cle}` : dossier d'un écart calculé. Dans un groupe, la clé contient la filiale.
 
 ## Démonstration
@@ -131,7 +141,8 @@ Les données sont **fictives** ; les contreparties portent des codes, jamais des
   - **Écarts** :
     - un administrateur sans autorisation du conseil ;
     - un dirigeant à 3 % contre 8,5 % pour la clientèle ;
-    - une entreprise liée classée douteuse.
+    - une entreprise liée classée douteuse ;
+    - l'administrateur sans autorisation n'est garanti qu'à 40 % : 1,5 Md non couvert.
 - **CEMAC** :
   - **Total** : 12,09 % des fonds propres nets, sous les 15 %.
   - **Déduction** : un actionnaire détenant 30 % des droits de vote dépasse 5 % des fonds propres nets. La déduction ferait passer la solvabilité de 10,90 % à 10,27 % (valeurs tronquées).
@@ -142,4 +153,5 @@ Les données sont **fictives** ; les contreparties portent des codes, jamais des
 - **Liste des parties liées** : SOVRA reprend la catégorie fournie par la banque ; il ne reconstitue pas les liens entre personnes et entreprises.
 - **Pondération** : l'encours pondéré est repris de la banque (CEMAC seulement).
 - **Lecture tronquée** : si la lecture atteint le plafond de lignes mais couvre l'arrêté jugé, seul l'historique est marqué partiel.
+- **Sûretés** : leur valeur est reprise de la banque, sans décote ni contrôle de leur nature ; une sûreté déclarée à zéro est un fait, une sûreté absente est signalée comme donnée manquante.
 - **Déduction déjà appliquée** : SOVRA ne sait pas si la déclaration a déjà opéré la déduction ; il la signale à vérifier.

@@ -171,8 +171,9 @@ def test_simulation():
 def test_demonstration():
     from app.solvabilite import generer_demo as sd
     r = L.analyser(L.generer_demo(AUJ, "umoa"), sd(AUJ, "umoa"), UMOA, P, AUJ)
-    assert {"limite_globale_depassee", "sans_autorisation", "conditions_preferentielles", "engagement_douteux"} \
-        <= regles(r)
+    assert {"limite_globale_depassee", "sans_autorisation", "conditions_preferentielles", "engagement_douteux",
+            "garantie_insuffisante"} <= regles(r)
+    assert [a["objet"] for a in r["anomalies"] if a["regle"] == "garantie_insuffisante"] == ["garantie:ADM-03:credit"]
     assert len(r["historique"]) == 6 and all(c["contrepartie"].isupper() for c in r["contreparties"])
     r = L.analyser(L.generer_demo(AUJ, "cemac"), sd(AUJ, "cemac"), CEMAC, P, AUJ)
     assert {"deduction_fonds_propres", "sans_autorisation"} <= regles(r) and "limite_globale_depassee" not in regles(r)
@@ -389,3 +390,66 @@ def test_seconde_source_reussie_efface_l_echec():
             return self.donnees.get(op, []), {}
     r = run(L.PartiesLiees().executer(_Deux(), auj=AUJ))
     assert not any(a.get("objet") == "lecture_partielle" for a in r["anomalies"])
+
+
+# ── Sûretés couvrant toute l'exposition (UMOA § 490) ──────────────────────────
+def test_suretes_integrales_umoa():
+    lignes = [eng("ADM", "administrateur", 4, montant_garanti=1), eng("ADM", "administrateur", 2, montant_garanti=2),
+              eng("PERS-01", "personnel", 3), eng("ACT", "actionnaire", 5, montant_garanti=5, droits_vote=0.3),
+              eng("TP", "actionnaire", 9, nature="titre_public"), eng("BQ", "etablissement_credit", 8)]
+    r = L.analyser(lignes, sol(fp=1000), UMOA, P, AUJ)
+    g = {a["objet"]: a for a in r["anomalies"] if a["regle"] == "garantie_insuffisante"}
+    assert set(g) == {"garantie:ADM:credit", "garantie:PERS-01:credit"}
+    assert g["garantie:ADM:credit"]["montant"] == pytest.approx(3) and "1 engagement(s)" in g["garantie:ADM:credit"]["explication"]
+    assert "sans sûreté renseignée" in g["garantie:PERS-01:credit"]["explication"]
+    assert next(c for c in r["contreparties"] if c["contrepartie"] == "ADM")["garanti"] == pytest.approx(3)
+
+
+def test_suretes_illisibles_et_cemac():
+    r = L.analyser([eng("ADM", "administrateur", 2, montant_garanti="1.500")], sol(), UMOA, P, AUJ)
+    assert "garantie_insuffisante" in regles(r) and any(a.get("objet") == "suretes_illisibles" for a in r["anomalies"])
+    r = L.analyser([eng("ADM", "administrateur", 2, devise="XAF", montant_garanti="1.500")], sol(dev="XAF"), CEMAC, P, AUJ)
+    assert not any(a.get("objet") in ("suretes_illisibles", "champs_illisibles") for a in r["anomalies"])
+    assert "garantie_insuffisante" not in regles(r)
+    reg = L.valider("cemac", {"cemac": {"garantie_integrale": True}})
+    r = L.analyser([eng("ADM", "administrateur", 2, devise="XAF")], sol(dev="XAF"), reg, P, AUJ)
+    assert "garantie_insuffisante" in regles(r) and any("règle interne" in x for x in reg["a_confirmer"])
+    with pytest.raises(ValueError, match="moins strict"):
+        L.valider("umoa", {"umoa": {"garantie_integrale": False}})
+
+
+def test_simulation_des_suretes():
+    r = L.analyser([eng("A", "actionnaire", 5, droits_vote=0.4, montant_garanti=5)], sol(), UMOA, P, AUJ)
+    assert L.simuler(r, UMOA, 2, "dirigeant")["garantie_insuffisante"]
+    assert not L.simuler(r, UMOA, 2, "dirigeant", montant_garanti=2)["garantie_insuffisante"]
+    assert not L.simuler(r, UMOA, 2, "etablissement_credit")["garantie_insuffisante"]
+    assert not L.simuler(r, UMOA, 2, montant_garanti=-1)["possible"]
+
+
+
+def test_suretes_zero_declare_surplus_et_champ_absent():
+    r = L.analyser([eng("ADM", "administrateur", 2, montant_garanti=0)], sol(), UMOA, P, AUJ)
+    a = un(r, "garantie_insuffisante")
+    assert "sans sûreté renseignée" not in a["explication"] and a["montant"] == 2
+    assert not any(x.get("objet") == "suretes_absentes" for x in r["anomalies"])
+    # un surplus de sûretés sur une ligne ne masque pas le manque d'une autre ; un titre n'entre pas en compte
+    r = L.analyser([eng("X", "dirigeant", 10, montant_garanti=0), eng("X", "dirigeant", 10, nature="garantie",
+                                                                   montant_garanti=20),
+                    eng("Y", "dirigeant", 10, montant_garanti=10), eng("Y", "dirigeant", 5, nature="titre")],
+                   sol(fp=1000), UMOA, P, AUJ)
+    cps = {c["contrepartie"]: c for c in r["contreparties"]}
+    assert cps["X"]["non_couvert"] == pytest.approx(10) and cps["Y"]["non_couvert"] == 0
+    assert r["garantie_integrale"] is True
+    # champ jamais raccordé
+    r = L.analyser([eng("A", "dirigeant", 1), eng("B", "personnel", 2)], sol(), UMOA, P, AUJ)
+    assert next(x for x in r["anomalies"] if x.get("objet") == "suretes_absentes")["gravite"] == "elevee"
+    assert {c["contrepartie"]: c["garanti"] for c in r["contreparties"]} == {"A": None, "B": None}
+    # CEMAC sans la règle : aucun « non couvert »
+    rc = L.analyser([eng("A", "dirigeant", 1, devise="XAF")], sol(dev="XAF"), CEMAC, P, AUJ)
+    assert rc["contreparties"][0]["non_couvert"] is None and rc["garantie_integrale"] is False
+
+
+def test_simulation_d_un_titre_sans_suretes():
+    r = L.analyser([eng("A", "actionnaire", 5, droits_vote=0.4, montant_garanti=5)], sol(), UMOA, P, AUJ)
+    assert not L.simuler(r, UMOA, 2, "dirigeant", nature="titre")["garantie_insuffisante"]
+    assert not L.simuler(r, UMOA, 2, "dirigeant", nature="voisine")["possible"]

@@ -25,7 +25,8 @@ alignement des conditions…). SOVRA n'accorde, ne modifie ni ne rembourse aucun
 Cadre (contenu PARAPHRASÉ, pas un avis juridique) :
   • UMOA — Dispositif prudentiel : norme sur les prêts aux principaux actionnaires, aux dirigeants, au personnel et
     aux commissaires aux comptes, déclarée dans l'état EP 38 : ces créances ne peuvent excéder 20 % des fonds propres
-    effectifs. Circulaire n°04-2017/CB/C : définition des parties liées. Avis n°002-04-2023 : exclusion TEMPORAIRE des
+    effectifs ; chaque concours est assorti de sûretés couvrant la totalité de l'exposition (§ 490), personnel et
+    commissaires aux comptes compris (§ 493). Circulaire n°04-2017/CB/C : définition des parties liées. Avis n°002-04-2023 : exclusion TEMPORAIRE des
     titres publics des États de l'Union du calcul de la norme (option de la banque, « à confirmer » ; par défaut,
     SOVRA les compte, ce qui est plus strict).
   • CEMAC — Règlement COBAC R-93/13 (modifié) : les engagements pondérés sur les actionnaires ou associés,
@@ -59,12 +60,14 @@ CATEGORIES = {
     "etat_actionnaire": "État actionnaire (exclu en CEMAC)",
 }
 NATURES = ("credit", "garantie", "titre", "titre_public", "autre")
+GARANTIS = ("credit", "garantie", "autre")      # concours (y compris hors bilan) soumis aux sûretés intégrales
 DOUTEUX = ("douteux", "compromis", "litigieux", "contentieux")
 REGIMES = {
     "umoa": {"texte": "Dispositif prudentiel de l'UMOA (état EP 38) : créances sur les principaux actionnaires, "
-                      "dirigeants, personnel et commissaires aux comptes limitées à 20 % des fonds propres effectifs",
+                      "dirigeants, personnel et commissaires aux comptes limitées à 20 % des fonds propres effectifs ; "
+                      "chaque concours assorti de sûretés couvrant toute l'exposition (§ 490)",
              "limite": 0.20, "fonds_propres": "fonds propres effectifs", "exclues": ("etablissement_credit",),
-             "deduction": None,
+             "deduction": None, "garantie_integrale": True,
              "a_confirmer": ["autorisation préalable du conseil : exigée par SOVRA pour les actionnaires, "
                              "administrateurs et dirigeants (bonne pratique de Bâle), référence UMOA à confirmer"]},
     "cemac": {"texte": "Règlement COBAC R-93/13 : engagements pondérés sur les actionnaires, administrateurs, "
@@ -73,6 +76,7 @@ REGIMES = {
               "exclues": ("etablissement_credit", "etat_actionnaire"),
               "deduction": {"seuil": 0.05, "droits_vote": 0.10,
                             "categories": ("actionnaire", "administrateur", "dirigeant", "personnel")},
+              "garantie_integrale": False,
               "a_confirmer": ["déduction : SOVRA retranche l'engagement entier au-delà de 5 % des fonds propres "
                               "nets, lecture prudente du règlement, à confirmer"]},
 }
@@ -84,12 +88,14 @@ REGLES = {
     "sans_autorisation": ("Engagement sur partie liée sans autorisation du conseil", "elevee"),
     "conditions_preferentielles": ("Engagement sur partie liée à des conditions préférentielles", "elevee"),
     "engagement_douteux": ("Engagement douteux sur une partie liée", "elevee"),
+    "garantie_insuffisante": ("Engagement sur partie liée sans sûretés couvrant toute l'exposition", "elevee"),
     "marge_faible": ("Engagements sur parties liées proches de la limite globale", "normale"),
     "ligne_illisible": ("Ligne d'engagement sur partie liée illisible", "normale"),
     "donnee_manquante": ("Donnée de parties liées manquante", "normale"),
     "donnee_perimee": ("Donnée de parties liées périmée", "normale"),
 }
 REGLES_SEVERES = ("limite_globale_depassee", "limite_individuelle_depassee", "deduction_fonds_propres",
+                  "garantie_insuffisante",
                   "sans_autorisation", "conditions_preferentielles", "engagement_douteux")
 PARAMETRES = {"gravite_min": "elevee", "marge_points": 0.02, "tolerance_taux": 0.0025, "perime_jours": 45,
               "exclure_titres_publics": False, "personnel_conditions_exemptees": True, "historique_jours": 400}
@@ -136,7 +142,7 @@ def valider(zone, cfg):
         raise ValueError(f"parties_liees : zone « {zone} » inconnue (umoa ou cemac)")
     r = {**REGIMES[zone], "a_confirmer": list(REGIMES[zone]["a_confirmer"]), "zone": zone}
     propre = (cfg or {}).get(zone) or {}
-    autorises = {"limite", "limite_individuelle", "autorisation"}
+    autorises = {"limite", "limite_individuelle", "autorisation", "garantie_integrale"}
     if not isinstance(propre, dict) or set(propre) - autorises:
         raise ValueError(f"parties_liees.{zone} : {', '.join(sorted(autorises))}")
     if "limite" in propre:
@@ -159,6 +165,17 @@ def valider(zone, cfg):
         raise ValueError(f"parties_liees.{zone}.autorisation : {', '.join(sorted(manquantes))} ne peut pas être "
                          "dispensé d'autorisation — ce serait moins strict")
     r["autorisation"] = tuple(dict.fromkeys(cats))
+    if "garantie_integrale" in propre:
+        v = propre["garantie_integrale"]
+        if not isinstance(v, bool):
+            raise ValueError(f"parties_liees.{zone}.garantie_integrale : true ou false")
+        if not v and REGIMES[zone]["garantie_integrale"]:
+            raise ValueError(f"parties_liees.{zone}.garantie_integrale : exigée par le dispositif de la zone — la "
+                             "désactiver serait moins strict")
+        r["garantie_integrale"] = v
+        if v and not REGIMES[zone]["garantie_integrale"]:
+            r["a_confirmer"].append("sûretés couvrant toute l'exposition : règle interne de la banque, plus stricte "
+                                    "que le règlement")
     return r
 
 
@@ -236,8 +253,12 @@ def _lire(lignes, auj):
         if mp is False or (mp is not None and (mp < 0 or mp > m + 1e-6)):
             secondaires["montant_pondere"] = secondaires.get("montant_pondere", 0) + 1
             mp = None                         # l'encours brut est retenu, plus prudent
+        mg = _signe(x.get("montant_garanti"), montant=True)
+        if mg is False or (mg is not None and mg < 0):
+            secondaires["montant_garanti"] = secondaires.get("montant_garanti", 0) + 1
+            mg = False                        # illisible : aucune sûreté retenue, signalé
         dev = str(x.get("devise") or "").strip().upper() or None
-        e = {"contrepartie": cp, "categorie": cat, "nature": nat, "montant": m,
+        e = {"contrepartie": cp, "garanti": mg, "categorie": cat, "nature": nat, "montant": m,
              "pondere": mp if mp is not None else m, "pondere_fourni": mp is not None, **champs,
              "autorisation": str(x.get("autorisation_conseil") or "").strip() or None,
              "classement": str(x.get("classement") or "").strip().lower() or None, "devise": dev,
@@ -275,6 +296,16 @@ def _finir(anomalies, devise):
     return anomalies
 
 
+def _inconnue(v):
+    """Sûreté non renseignée (None) ou illisible (False) — jamais un zéro déclaré (0.0 == False en Python)."""
+    return v is None or v is False
+
+
+def _couverte(e):
+    """Part de l'exposition couverte par les sûretés d'une ligne, plafonnée à l'encours (un surplus ne compense rien)."""
+    return 0.0 if _inconnue(e["garanti"]) else min(e["garanti"], e["montant"])
+
+
 def _court(cp):
     """Code de contrepartie sûr pour une clé : si le nettoyage change ou tronque le code, une empreinte du code brut
     est ajoutée, pour que « ACT 001 » et « ACT/001 » ne se confondent jamais."""
@@ -308,6 +339,7 @@ def analyser(engagements, solvabilite, reg, p, auj):
             "contreparties": [], "index_contreparties": {}, "deduction": None, "historique": [], "texte": reg["texte"],
             "fonds_propres_libelle": reg["fonds_propres"], "a_confirmer": reg["a_confirmer"],
             "marge_points": p["marge_points"], "exclure_titres_publics": p["exclure_titres_publics"],
+            "garantie_integrale": reg["garantie_integrale"],
             "montants": "bruts" if brut else "pondérés"}
     if rejets:
         anomalies.append({"regle": "ligne_illisible", "objet": "lignes", "cle": f"ligne_illisible:lignes:{mois}",
@@ -315,9 +347,16 @@ def analyser(engagements, solvabilite, reg, p, auj):
                           "explication": f"{sum(rejets.values())} ligne(s) d'engagement écartée(s) ("
                                          + "; ".join(f"{m} : {n}" for m, n in sorted(rejets.items()))
                                          + ") : le total des engagements peut être sous-estimé."})
+    if "montant_garanti" in secondaires:
+        n = secondaires.pop("montant_garanti")
+        if reg["garantie_integrale"]:
+            anomalies.append({"regle": "donnee_manquante", "gravite": "elevee", "objet": "suretes_illisibles",
+                              "cle": f"donnee_manquante:suretes_illisibles:{mois}",
+                              "explication": f"{n} montant(s) de sûretés ambigu(s) ou négatif(s) : comptés à zéro, la "
+                                             "règle des sûretés intégrales reste appliquée à ces lignes."})
     if secondaires:
         noms = {"droits_vote": "droits de vote", "taux": "taux consenti", "taux_reference": "taux de la grille",
-                "montant_pondere": "encours pondéré"}
+                "montant_pondere": "encours pondéré", "montant_garanti": "sûretés (aucune retenue)"}
         anomalies.append({"regle": "donnee_manquante", "gravite": "elevee", "objet": "champs_illisibles",
                           "cle": f"donnee_manquante:champs_illisibles:{mois}",
                           "explication": "Champs illisibles ou hors unité (fraction attendue, « 0.085 » et non "
@@ -405,6 +444,10 @@ def analyser(engagements, solvabilite, reg, p, auj):
         c["categories"].add(e["categorie"])
         c["montant"] += e["montant"]
         c["pondere"] += retenu(e)
+        if e["nature"] in GARANTIS:
+            c["expose"] = c.get("expose", 0.0) + e["montant"]
+            c["garanti"] = c.get("garanti", 0.0) + _couverte(e)
+            c["suretes_connues"] = c.get("suretes_connues", False) or not _inconnue(e["garanti"])
         c["lignes"] += 1
         if e["droits_vote"] is not None:
             c["droits_vote"] = max(c["droits_vote"] or 0.0, e["droits_vote"])
@@ -522,6 +565,21 @@ def analyser(engagements, solvabilite, reg, p, auj):
                                              f"{_fmt(m)}{dv} sous la grille clientèle ; écart maximal : taux de "
                                              f"{_pct_bas(pire['taux'])} contre {_pct_bas(pire['taux_reference'])} "
                                              f"(tolérance {_pct_bas(p['tolerance_taux'])})."})
+        # UMOA § 490 : chaque concours assorti de sûretés couvrant la totalité de l'exposition (personnel compris, § 493)
+        if reg["garantie_integrale"]:
+            nus = [e for e in g["lignes"] if e["nature"] in GARANTIS and e["categorie"] not in reg["exclues"]
+                   and e["montant"] > 0 and (_inconnue(e["garanti"]) or e["garanti"] + 1e-6 < e["montant"])]
+            if nus:
+                manque = sum(e["montant"] - (0.0 if _inconnue(e["garanti"]) else e["garanti"]) for e in nus)
+                inconnues = sum(1 for e in nus if _inconnue(e["garanti"]))
+                anomalies.append({"regle": "garantie_insuffisante", "objet": f"garantie:{cp}:{nat}{suffixe}",
+                                  "montant": manque, "devise": dev_l or devise,
+                                  "cle": f"garantie_insuffisante:{cp}:{nat}{suffixe}:{dm}",
+                                  "explication": f"Contrepartie {cpb} ({cat_lib}) : {len(nus)} engagement(s) {nat} pour "
+                                                 f"{_fmt(sum(e['montant'] for e in nus))}{dv} dont les sûretés ne couvrent "
+                                                 f"pas toute l'exposition ; part non couverte {_fmt(manque)}{dv}"
+                                                 + (f", dont {inconnues} sans sûreté renseignée (comptée à zéro)"
+                                                    if inconnues else "") + "."})
         dout = [e for e in g["lignes"] if e["classement"] in DOUTEUX and e["montant"] > 0]
         if dout:
             m = sum(e["montant"] for e in dout)
@@ -531,6 +589,15 @@ def analyser(engagements, solvabilite, reg, p, auj):
                                              f"{cpb} ({cat_lib}) classé(s) « "
                                              + ", ".join(sorted({e['classement'] for e in dout}))
                                              + " » : toute remise ou abandon relève du conseil."})
+    if reg["garantie_integrale"]:
+        couvertes = [e for e in toutes if e["nature"] in GARANTIS and e["categorie"] not in reg["exclues"]
+                     and e["montant"] > 0]
+        if couvertes and all(e["garanti"] is None for e in couvertes):
+            anomalies.append({"regle": "donnee_manquante", "gravite": "elevee", "objet": "suretes_absentes",
+                              "cle": f"donnee_manquante:suretes_absentes:{dm}",
+                              "explication": "Aucune valeur de sûretés fournie pour les engagements sur parties liées : "
+                                             "le champ « montant_garanti » n'est sans doute pas raccordé. Toutes les "
+                                             "expositions sont comptées comme non couvertes."})
     # historique : fonds propres récents et de même devise seulement
     hist = []
     for d in sorted(x for x in par if x >= der - timedelta(days=p["historique_jours"]) and x <= der):
@@ -553,6 +620,8 @@ def analyser(engagements, solvabilite, reg, p, auj):
         return {"contrepartie": c["contrepartie"], "categorie": cats_c[0], "categories": cats_c,
                 "libelle": ", ".join(CATEGORIES[k] for k in cats_c), "montant": c["montant"], "pondere": c["pondere"],
                 "droits_vote": c["droits_vote"], "lignes": c["lignes"],
+                "garanti": c.get("garanti", 0.0) if c.get("suretes_connues") else None,
+                "non_couvert": max(0.0, c.get("expose", 0.0) - c.get("garanti", 0.0)) if reg["garantie_integrale"] else None,
                 "part": (c["pondere"] / fp) if fp and fp > 0 else None}
     return {**vide, "date_arrete": str(der), "date_fonds_propres": str(d_fp) if d_fp else None, "devise": devise,
             "fonds_propres": fp, "total": total, "total_retenu": total_retenu, "ratio": ratio,
@@ -577,7 +646,8 @@ def statut_deduction(categories, droits_vote, ded):
     return droits_vote + EPS >= ded["droits_vote"]
 
 
-def simuler(bloc, reg, montant, categorie="actionnaire", droits_vote=None, contrepartie=None):
+def simuler(bloc, reg, montant, categorie="actionnaire", droits_vote=None, contrepartie=None, montant_garanti=None,
+            nature="credit"):
     """Effet d'un nouvel engagement sur la limite globale, la limite individuelle et, en CEMAC, la déduction. Ne
     modifie rien. a_deduire : True, False ou None (actionnaire sans droits de vote connus)."""
     if isinstance(montant, bool) or not isinstance(montant, (int, float)) or not math.isfinite(montant) or montant <= 0:
@@ -598,11 +668,18 @@ def simuler(bloc, reg, montant, categorie="actionnaire", droits_vote=None, contr
     a_deduire = False
     if ded and not exclu and individuel / fp > ded["seuil"] + EPS:
         a_deduire = statut_deduction({categorie, *((deja or {}).get("categories") or [])}, votes, ded)
+    if nature not in NATURES:
+        return {"possible": False, "motif": "nature inconnue"}
+    if montant_garanti is not None and (isinstance(montant_garanti, bool) or not math.isfinite(montant_garanti)
+                                        or montant_garanti < 0):
+        return {"possible": False, "motif": "sûretés : montant positif attendu"}
     lim_i = reg["limite_individuelle"]
     return {"possible": True, "exclu": exclu, "avant": bloc["ratio"], "apres": total / fp, "limite": reg["limite"],
             "depasse": total / fp > reg["limite"] + EPS, "capacite_apres": reg["limite"] * fp - total,
             "part_individuelle": individuel / fp, "a_deduire": a_deduire,
             "depasse_individuelle": bool(lim_i and individuel / fp > lim_i + EPS),
+            "garantie_insuffisante": bool(reg["garantie_integrale"] and not exclu and nature in GARANTIS
+                                          and (montant_garanti or 0.0) + 1e-6 < montant),
             "autorisation_requise": categorie in reg["autorisation"]}
 
 
@@ -709,7 +786,7 @@ class PartiesLiees:
 def generer_demo(today, zone="umoa"):
     """Engagements FICTIFS sur des parties liées identifiées par des codes internes (aucun nom). UMOA : total au-delà
     de 20 % des fonds propres effectifs, un administrateur sans autorisation, un dirigeant à taux préférentiel, une
-    entreprise liée douteuse. CEMAC : un actionnaire à déduire, un administrateur sans autorisation."""
+    entreprise liée douteuse, l'administrateur garanti à 40 % seulement. CEMAC : un actionnaire à déduire, un administrateur sans autorisation."""
     fin = today.replace(day=1) - timedelta(days=1)
     dev = "XAF" if zone == "cemac" else "XOF"
     if zone == "cemac":
@@ -718,19 +795,20 @@ def generer_demo(today, zone="umoa"):
                 ("ADM-02", "administrateur", 1.5e9, None, 0.09, 0.09, None, "sain"),
                 ("BQ-CORR", "etablissement_credit", 4.0e9, None, None, None, None, "sain")]
     else:
-        base = [("ACT-001", "actionnaire", 14.0e9, 0.35, 0.08, 0.08, "CA-2025-07", "sain"),
-                ("ADM-03", "administrateur", 2.5e9, None, 0.085, 0.085, None, "sain"),
-                ("DIR-01", "dirigeant", 0.8e9, None, 0.03, 0.085, "CA-2026-02", "sain"),
-                ("PERS-AGR", "personnel", 9.0e9, None, 0.04, 0.08, None, "sain"),
-                ("EL-07", "entreprise_liee", 6.0e9, None, 0.09, 0.09, None, "douteux")]
+        base = [("ACT-001", "actionnaire", 14.0e9, 0.35, 0.08, 0.08, "CA-2025-07", "sain", 14.0e9),
+                ("ADM-03", "administrateur", 2.5e9, None, 0.085, 0.085, None, "sain", 1.0e9),
+                ("DIR-01", "dirigeant", 0.8e9, None, 0.03, 0.085, "CA-2026-02", "sain", 0.8e9),
+                ("PERS-AGR", "personnel", 9.0e9, None, 0.04, 0.08, None, "sain", 9.0e9),
+                ("EL-07", "entreprise_liee", 6.0e9, None, 0.09, 0.09, None, "douteux", 6.0e9)]
     out = []
     for k in range(6):
         d = (fin.replace(day=1) - timedelta(days=1)) if k else fin
         for _ in range(k - 1):
             d = d.replace(day=1) - timedelta(days=1)
         f = 1 - 0.03 * k
-        for cp, cat, m, dv, t, tr, aut, cl in base:
+        for cp, cat, m, dv, t, tr, aut, cl, *g in base:
             out.append({"date_arrete": str(d), "contrepartie": cp, "categorie": cat, "nature": "credit",
                         "montant": round(m * f, -6), "droits_vote": dv, "taux": t, "taux_reference": tr,
-                        "autorisation_conseil": aut, "classement": cl, "devise": dev})
+                        "autorisation_conseil": aut, "classement": cl, "devise": dev,
+                        "montant_garanti": round(g[0] * f, -6) if g else None})
     return out

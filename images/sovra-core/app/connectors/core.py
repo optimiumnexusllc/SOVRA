@@ -73,7 +73,7 @@ ENTITIES = {
                            "date_acquisition", "devise"],
     "engagement_partie_liee": ["date_arrete", "contrepartie", "categorie", "nature", "montant", "montant_pondere",
                                "droits_vote", "taux", "taux_reference", "autorisation_conseil", "classement",
-                               "date_octroi", "devise"],
+                               "date_octroi", "montant_garanti", "devise"],
     "reglement_intrajournalier": ["horodatage", "sens", "montant", "contrepartie", "systeme", "heure_limite", "devise"],
     "liquidite_intrajournaliere": ["date", "solde_ouverture", "titres_mobilisables", "lignes_intrajournalieres", "devise"],
     "incident_operationnel": ["incident_id", "categorie", "ligne_metier", "date_survenance", "date_decouverte",
@@ -100,7 +100,7 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
 # « encours ») ; leur module rejette lui-même un montant ambigu (« 12.500 ») au lieu de le deviner.
 BRUTS = {"composante_levier": {"montant"}, "reglement_intrajournalier": {"montant"}, "encours_secteur": {"encours"},
          "distribution_prudentielle": {"montant"}, "exposition_pays": {"apr_credit"},
-         "engagement_partie_liee": {"montant", "montant_pondere"}, "element_immobilise": {"montant"}}
+         "engagement_partie_liee": {"montant", "montant_pondere", "montant_garanti"}, "element_immobilise": {"montant"}}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",

@@ -3323,9 +3323,11 @@ IMMOBILISATIONS = {
 
 # ══ Chaîne 23 : engagements sur parties liées ═════════════════════════════════════════════════════════════
 REGLES_PARTIES_LIEES = ["limite_globale_depassee", "limite_individuelle_depassee", "deduction_fonds_propres",
-                        "sans_autorisation", "conditions_preferentielles", "engagement_douteux", "marge_faible",
+                        "sans_autorisation", "conditions_preferentielles", "engagement_douteux",
+                        "garantie_insuffisante", "marge_faible",
                         "ligne_illisible", "donnee_manquante", "donnee_perimee", "autre"]
 REGLES_PLI_SEVERES = ("limite_globale_depassee", "limite_individuelle_depassee", "deduction_fonds_propres",
+                      "garantie_insuffisante",
                       "sans_autorisation", "conditions_preferentielles", "engagement_douteux")
 MESURES_PARTIES_LIEES = ["regularisation_conseil", "reduction_engagement", "alignement_conditions",
                          "deduction_fonds_propres", "renforcement_garanties", "declaration_rectificative",
@@ -3419,9 +3421,9 @@ PARTIES_LIEES = {
     "id": "parties_liees", "nom": "Parties liées", "titre": "Engagement envers une partie liée",
     "prefixe": "PLI",
     "description": "Limite globale dépassée, engagement à déduire des fonds propres, sans autorisation du conseil, à "
-                   "conditions préférentielles ou douteux sur un actionnaire, administrateur, dirigeant, membre du "
-                   "personnel ou entreprise liée : analyse de la direction des risques, note rédigée, revue, mesure "
-                   "décidée à quatre yeux.",
+                   "conditions préférentielles, sans sûretés suffisantes ou douteux sur un actionnaire, "
+                   "administrateur, dirigeant, membre du personnel ou entreprise liée : analyse de la direction des "
+                   "risques, note rédigée, revue, mesure décidée à quatre yeux.",
     "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 15,
     "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure mise en œuvre",
                "donnees_corrigees": "Données corrigées"},

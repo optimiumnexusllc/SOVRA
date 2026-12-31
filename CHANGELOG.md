@@ -2,6 +2,35 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.64.0 — Sûretés intégrales des concours aux parties liées (UMOA)
+
+Complément du module [Parties liées](docs/parties-liees.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Règle du dispositif prudentiel de l'UMOA (§ 490, § 493)** : chaque concours à une partie liée doit être assorti de sûretés couvrant la totalité de l'exposition.
+  - Engagements par signature compris ; personnel et commissaires aux comptes compris.
+  - SOVRA signale la part non couverte, regroupée par contrepartie et par nature.
+  - Une sûreté non renseignée ou illisible compte pour zéro, et c'est signalé.
+- **Configuration** : la règle est toujours active en UMOA ; en CEMAC, où le règlement ne la prévoit pas, la banque peut l'activer comme règle interne.
+- **Console** : colonne « Sûretés » par contrepartie (en évidence quand elle ne couvre pas l'encours) ; simulation avec le montant des sûretés.
+- **Connecteur** : champ `montant_garanti` de l'opération `parties_liees`, lu comme un montant brut (un montant ambigu est rejeté).
+- **Dossier « Parties liées »** : nouvelle règle grave ; mesure possible : renforcement des garanties, décidé à quatre yeux.
+- **Démonstration** : l'administrateur sans autorisation n'est garanti qu'à 40 %.
+
+### Corrigé après relecture indépendante
+- **Zéro déclaré** : une sûreté déclarée à zéro n'est plus présentée comme « non renseignée » (en Python, 0 == False).
+- **Sûretés par contrepartie** : la console montre la part non couverte calculée comme la règle, sans qu'un surplus sur une ligne masque le manque d'une autre et sans compter les titres. Le badge n'apparaît que là où la règle s'applique.
+- **Champ jamais raccordé** : si aucune sûreté n'est fournie, c'est signalé avec une gravité élevée, au lieu de transformer chaque concours en écart sans explication.
+- **Montant de sûretés illisible** : libellé propre (compté à zéro, règle appliquée) et aucune alerte en CEMAC quand la règle n'y est pas active.
+- **Simulation** : la nature de l'engagement est prise en compte ; un titre n'exige pas de sûretés.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité, captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- La valeur des sûretés est reprise de la banque, sans décote ni contrôle de leur nature.
+- Le périmètre consolidé du paragraphe 490 (filiales et structures contrôlées) dépend de ce que chaque filiale déclare.
+
 ## 3.63.0 — Immobilisations et participations
 
 Nouveau module prudentiel. Documentation : [docs/immobilisations-et-participations.md](docs/immobilisations-et-participations.md). Contenu paraphrasé, pas un avis juridique.

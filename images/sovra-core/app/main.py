@@ -3518,6 +3518,8 @@ class _SimulerPartiesLiees(BaseModel):
     categorie: str = Field(default="actionnaire", max_length=40)
     droits_vote: float | None = Field(default=None, ge=0, le=1)
     contrepartie: str | None = Field(default=None, max_length=80)
+    montant_garanti: float | None = Field(default=None, ge=0, le=1e15)
+    nature: str = Field(default="credit", max_length=20)
 
 
 @app.post("/api/parties-liees/simuler")
@@ -3531,7 +3533,7 @@ async def parties_liees_simuler(body: _SimulerPartiesLiees, user=Depends(auth.re
     if f is None:
         raise HTTPException(404, "aucun calcul des parties liées pour cette filiale")
     res = simuler(f, S["parties_liees"].regs[f["zone"]], body.montant, body.categorie, body.droits_vote,
-                  body.contrepartie)
+                  body.contrepartie, body.montant_garanti, body.nature)
     await audit.record("parties_liees.simulation", user.get("name"), None, depasse=res.get("depasse"))
     return res
 

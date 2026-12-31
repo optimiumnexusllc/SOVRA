@@ -17,6 +17,7 @@ type Categorie = { readonly categorie: string; readonly libelle: string; readonl
 type Contrepartie = {
   readonly contrepartie: string; readonly categorie: string; readonly libelle: string; readonly montant: number
   readonly pondere: number; readonly part: number | null; readonly droits_vote: number | null; readonly lignes: number
+  readonly garanti?: number | null; readonly non_couvert?: number | null
 }
 type Deduction = {
   readonly seuil: number; readonly montant: number; readonly contreparties: readonly string[]; readonly fonds_propres_apres: number
@@ -31,13 +32,14 @@ type Filiale = {
   readonly par_categorie: readonly Categorie[]; readonly contreparties: readonly Contrepartie[]
   readonly deduction: Deduction | null; readonly historique: readonly Point[]; readonly texte: string
   readonly a_confirmer: readonly string[]; readonly exclure_titres_publics: boolean; readonly montants: string
-  readonly historique_partiel?: boolean
+  readonly historique_partiel?: boolean; readonly garantie_integrale?: boolean
 }
 type Etat = { readonly le: string; readonly filiales: readonly Filiale[]; readonly anomalies: readonly Anomalie[]; readonly erreurs: readonly string[] }
 type Simulation = {
   readonly possible: boolean; readonly motif?: string; readonly exclu?: boolean; readonly avant?: number | null; readonly apres?: number
   readonly limite?: number; readonly depasse?: boolean; readonly capacite_apres?: number; readonly part_individuelle?: number
   readonly a_deduire?: boolean | null; readonly autorisation_requise?: boolean; readonly depasse_individuelle?: boolean
+  readonly garantie_insuffisante?: boolean
 }
 
 // ── Constantes ────────────────────────────────────────────────────────────────
@@ -130,7 +132,7 @@ export default function PartiesLiees(): JSX.Element {
   return (
     <div className="mx-auto max-w-[1400px]">
       <PageHeader title="Parties liées" icon={Handshake}
-        subtitle="Engagements sur les actionnaires, administrateurs, dirigeants, personnel et entreprises liées, identifiés par code interne : limite globale, déduction des fonds propres (CEMAC), autorisation du conseil, conditions de marché, simulation. SOVRA n’accorde, ne modifie ni ne rembourse aucun engagement." />
+        subtitle="Engagements sur les actionnaires, administrateurs, dirigeants, personnel et entreprises liées, identifiés par code interne : limite globale, déduction des fonds propres (CEMAC), autorisation du conseil, conditions de marché, sûretés couvrant toute l’exposition (UMOA), simulation. SOVRA n’accorde, ne modifie ni ne rembourse aucun engagement." />
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4 stagger">
         <Stat label="Engagements / fonds propres" value={f?.ratio != null ? haut(f.ratio * PCT) : null} decimals={2} suffix=" %" icon={Handshake} tone={f && f.ratio != null && f.ratio > f.limite ? '#ef4444' : '#3b82f6'} hint={f ? pour(`limite ${seuil(f.limite)}`) : ''} />
         <Stat label="Capacité restante" value={f?.capacite != null ? Math.floor((f.capacite / MILLIARD) * PCT + ARRONDI) / PCT : null} decimals={2} suffix=" Md" icon={Users} tone={f?.capacite != null && f.capacite < 0 ? '#ef4444' : '#10b981'} hint={f ? pour(`${md(f.total_retenu)} retenus`) : ''} />
@@ -203,13 +205,14 @@ function BlocFiliale({ f }: { f: Filiale }): JSX.Element {
         <div className="mt-4 overflow-x-auto" tabIndex={0} role="region" aria-label="Principales contreparties liées">
           <table className="w-full text-left text-[13px]">
             <caption className="sr-only">Principales contreparties liées, par code interne</caption>
-            <thead><tr className="text-xs text-muted"><th scope="col" className="py-1 font-normal">Contrepartie (code)</th><th scope="col" className="font-normal">Catégorie</th><th scope="col" className="text-right font-normal">Retenu</th><th scope="col" className="text-right font-normal">Part</th></tr></thead>
+            <thead><tr className="text-xs text-muted"><th scope="col" className="py-1 font-normal">Contrepartie (code)</th><th scope="col" className="font-normal">Catégorie</th><th scope="col" className="text-right font-normal">Retenu</th><th scope="col" className="text-right font-normal">Sûretés</th><th scope="col" className="text-right font-normal">Part</th></tr></thead>
             <tbody>
               {f.contreparties.slice(0, CONTREPARTIES_MAX).map(c => (
                 <tr key={c.contrepartie} className="border-t border-line">
                   <th scope="row" className="py-2 font-mono text-xs font-normal">{c.contrepartie}</th>
                   <td>{c.libelle}{c.droits_vote != null ? <span className="ml-1 text-xs text-muted">({bas(c.droits_vote)} des votes)</span> : null}</td>
                   <td className="whitespace-nowrap text-right tabular-nums">{md(c.pondere)}</td>
+                  <td className="whitespace-nowrap text-right tabular-nums">{f.garantie_integrale && (c.non_couvert ?? 0) > 0 ? <Badge tone="warn">{c.garanti == null ? 'aucune' : md(c.garanti)}</Badge> : md(c.garanti)}</td>
                   <td className="text-right tabular-nums">{f.deduction?.contreparties.includes(c.contrepartie) ? <Badge tone="warn">{pct(c.part)}</Badge> : pct(c.part)}</td>
                 </tr>))}
             </tbody>
@@ -268,14 +271,16 @@ function BlocSimulation({ f }: { f: Filiale }): JSX.Element {
   const [categorie, setCategorie] = useState('actionnaire')
   const [votes, setVotes] = useState('')
   const [code, setCode] = useState('')
+  const [suretes, setSuretes] = useState('')
   const [res, setRes] = useState<Simulation | null>(null)
   const [busy, setBusy] = useState(false)
   async function simuler(): Promise<void> {
     const m = lireMontant(montant)
     const v = votes.trim() === '' ? null : lireMontant(votes) / PCT
-    if (!Number.isFinite(m) || m <= 0 || (v != null && !Number.isFinite(v))) { toast('err', 'Montant positif et non ambigu attendu (« 12.500 » peut se lire de deux façons)'); return }
+    const g = suretes.trim() === '' ? null : lireMontant(suretes)
+    if (!Number.isFinite(m) || m <= 0 || (v != null && !Number.isFinite(v)) || (g != null && (!Number.isFinite(g) || g < 0))) { toast('err', 'Montant positif et non ambigu attendu (« 12.500 » peut se lire de deux façons)'); return }
     setBusy(true)
-    try { setRes(await api<Simulation>('/api/parties-liees/simuler', { method: 'POST', json: { filiale: f.filiale, montant: m, categorie, droits_vote: v, contrepartie: code.trim() || null } })) } catch (err) { toast('err', err instanceof Error ? err.message : String(err)) } finally { setBusy(false) }
+    try { setRes(await api<Simulation>('/api/parties-liees/simuler', { method: 'POST', json: { filiale: f.filiale, montant: m, categorie, droits_vote: v, contrepartie: code.trim() || null, montant_garanti: g } })) } catch (err) { toast('err', err instanceof Error ? err.message : String(err)) } finally { setBusy(false) }
   }
   return (
     <Card className="p-5">
@@ -290,6 +295,8 @@ function BlocSimulation({ f }: { f: Filiale }): JSX.Element {
         </select>
         <label className="text-xs text-muted" htmlFor="pli-votes">Droits de vote (%, actionnaire)</label>
         <input id="pli-votes" className="input" inputMode="decimal" value={votes} onChange={e => setVotes(e.target.value)} />
+        <label className="text-xs text-muted" htmlFor="pli-suretes">Sûretés d’un crédit (montant, facultatif)</label>
+        <input id="pli-suretes" className="input" inputMode="decimal" value={suretes} onChange={e => setSuretes(e.target.value)} />
         <label className="text-xs text-muted" htmlFor="pli-code">Code d’une contrepartie existante (facultatif)</label>
         <input id="pli-code" className="input" value={code} onChange={e => setCode(e.target.value)} />
         <button className="btn-primary" disabled={busy} onClick={() => void simuler()}>{busy ? <Spinner /> : <Calculator size={14} aria-hidden />} Simuler</button>
@@ -302,6 +309,7 @@ function BlocSimulation({ f }: { f: Filiale }): JSX.Element {
           {res.exclu && <dd className="col-span-2 text-xs text-muted">Catégorie exclue de la limite.</dd>}
           {res.a_deduire === true && <dd className="col-span-2 text-xs text-bad">L’engagement serait à déduire des fonds propres nets.</dd>}
           {res.a_deduire === null && <dd className="col-span-2 text-xs text-bad">Déduction indéterminée : droits de vote de l’actionnaire inconnus.</dd>}
+          {res.garantie_insuffisante && <dd className="col-span-2 text-xs text-bad">Les sûretés ne couvriraient pas toute l’exposition.</dd>}
           {res.depasse_individuelle && <dd className="col-span-2 text-xs text-bad">La limite individuelle interne serait dépassée.</dd>}
           {res.autorisation_requise && <dd className="col-span-2 text-xs text-muted">Autorisation préalable du conseil requise.</dd>}
         </dl>
