@@ -379,6 +379,35 @@ def designation(reg, propre, d):
     return niveau_a(niveaux or _niveaux_depuis_taux(cal_sys), d)
 
 
+def _niveaux_effectifs(reg, propre):
+    propre = propre or {}
+    cal_sys = propre.get("systemique", reg["systemique"])
+    if not isinstance(cal_sys, list):
+        cal_sys = _systemique(cal_sys, "systemique")
+    if propre.get("taux_saisi"):
+        cal_sys = [(dd, controle_taux_cemac(t)[0]) for dd, t in cal_sys]
+    niveaux = propre.get("niveaux", [] if "systemique" in propre else reg.get("niveaux") or [])
+    return [(x[0], x[1]) for x in (niveaux or _niveaux_depuis_taux(cal_sys))]
+
+
+def periode_designation(reg, propre, d):
+    """Désignation (R-2018/03) vue à la date d : {niveau, depuis (début de la désignation en cours, date.min si saisie
+    sans date), a_venir: (date, niveau) de la prochaine désignation si aucune n'est en vigueur}. None hors CEMAC."""
+    if reg.get("zone") != "cemac":
+        return None
+    niveau, depuis, a_venir = None, None, None
+    for dd, n in sorted(_niveaux_effectifs(reg, propre)):
+        if dd <= d:
+            if n == "aucun":
+                niveau, depuis = None, None
+            else:
+                depuis = depuis if niveau else dd
+                niveau = n
+        elif a_venir is None and niveau is None and n != "aucun":
+            a_venir = (dd, n)
+    return {"niveau": niveau, "depuis": depuis, "a_venir": a_venir}
+
+
 def controle_taux_cemac(t, qui=""):
     """(taux retenu, note) pour un taux CEMAC saisi sans niveau : sous 1 % il serait moins strict que toute
     désignation (1 % retenu) ; au-delà de 3,5 % il est compté en entier (plus strict) mais à confirmer ; entre les
@@ -926,6 +955,17 @@ class Coussins:
         self.actif = self.cfg.get("actif", True) is not False
         if not self.actif:
             log.warning("coussins : contrôle DÉSACTIVÉ par la configuration (coussins.actif: false)")
+
+    def designation_propre(self, filiale):
+        """Une désignation (niveau ou taux systémique) est-elle saisie pour CETTE filiale ?"""
+        o = self.filiales.get(str(filiale)) or {}
+        return "niveaux" in o or "systemique" in o
+
+    def periode_designation(self, filiale, zone, d):
+        """Début de la désignation en cours ou prochaine désignation (lu par le plan de redressement)."""
+        reg = self.regs.get(zone)
+        return periode_designation(reg, self.filiales.get(str(filiale)) if filiale is not None else None, d) \
+            if reg else None
 
     def designation(self, filiale, zone, d):
         """Niveau d'importance systémique en vigueur (lu par la liquidité réglementaire, art. 17 de R-2018/03)."""

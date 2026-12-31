@@ -5,7 +5,7 @@ id: cemac
 nom: "Pack réglementaire CEMAC"
 zone: "Communauté Économique et Monétaire de l'Afrique Centrale (Cameroun, Centrafrique, Congo, Gabon, Guinée équatoriale, Tchad)"
 autorites: ["BEAC", "COBAC", "ANIF (dans chaque État)", "GABAC", "CNEF (dans chaque État)"]
-version: "2026.12.4"
+version: "2026.12.5"
 veille_le: "2026-12-02"
 devise: XAF
 avertissement: >-
@@ -103,6 +103,7 @@ domaines:
       - "Risque de taux (docs/risque-de-taux.md) : impasses par bande de refixation, six chocs de la méthode standard de Bâle, perte de valeur économique rapportée au seuil de repérage de 15 % des fonds propres de base (aucun seuil local trouvé : la banque peut seulement l'abaisser) ; chocs du franc CFA à paramétrer ; mesures à quatre yeux."
       - "Grands risques (docs/grands-risques.md) : expositions retenues agrégées par groupe de clients liés, limite individuelle de 25 % et limite globale de 800 % des fonds propres nets (R-2010/02 modifié par R-2020/01), grands risques à partir de 10 %, engagements sur les parties liées ; mesures à quatre yeux."
       - "Coussins de fonds propres (docs/coussins-de-fonds-propres.md) : niveau d'importance systémique notifié par la COBAC (faible, moyen, élevé) traduit en surcharge de 1 %, 1,5 % ou 2,5 % trois mois après la notification, relèvement de l'article 16 au plus 3,5 %, hausse annoncée et obligations du plan de redressement rappelées ; mesures à quatre yeux."
+      - "Plan de redressement (docs/plan-de-redressement.md) : établissement désigné d'importance systémique (R-2018/03) — échéance du 1er mars, plan périmé ou incomplet (rubriques de l'article 20), remise sans adoption, réponse du Secrétariat général, nouveau plan après rejet, comptes rendus mensuels et délai de trois mois après une mise en œuvre ; mesures à quatre yeux."
       - "Liquidité réglementaire (docs/liquidite-reglementaire.md) : rapport de liquidité (R-93/06) et coefficient de transformation (R-93/07) suivis chaque jour ; réserves obligatoires suivies sur le compte courant à la BEAC selon le calendrier de constitution saisi par la banque ; minimum renforcé du rapport de liquidité notifié à un établissement d'importance systémique (R-2018/03, art. 17, jusqu'à 150 %) appliqué, ou à vérifier si la banque est désignée."
     vigilance:
       - "Normes chiffrées non préremplies dans ce pack : elles ont évolué par paliers et doivent être confirmées par la direction des risques."
@@ -268,7 +269,7 @@ obligations:
     periodicite: a_parametrer
     regle: {}
     statut_source: a_parametrer
-    note: "Pour un établissement désigné d'importance systémique seulement : plan adopté par l'organe délibérant, mis à jour au moins une fois par an et remis au plus tard le 1er mars (R-2018/03, art. 19 à 21). Un établissement désigné paramètre une échéance annuelle au 1er mars ; les autres laissent cette obligation sans échéance."
+    note: "Pour un établissement désigné d'importance systémique seulement : plan adopté par l'organe délibérant, mis à jour au moins une fois par an et remis au plus tard le 1er mars (R-2018/03, art. 19 à 21). Un établissement désigné paramètre une échéance annuelle au 1er mars ; les autres laissent cette obligation sans échéance. Les jalons (adoption, remise, décision, mise en œuvre, comptes rendus) sont suivis par le module « Plan de redressement » (docs/plan-de-redressement.md)."
   - id: etats-cobac
     libelle: "États réglementaires périodiques transmis à la COBAC"
     references: [COBAC-R-2016-03]

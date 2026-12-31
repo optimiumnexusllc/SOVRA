@@ -122,6 +122,9 @@ DEFAUT = {
         # immobilisations et participations (cession, demande de dérogation, renforcement des fonds propres, déduction,
         # ou aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
         "decision_immobilisations": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # plan de redressement (adoption, remise au Secrétariat général de la COBAC, mise en œuvre, compte rendu, ou
+        # aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
+        "decision_redressement": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -156,6 +159,7 @@ LIBELLES_TYPES = {
     "decision_coussins": "Mesure sur les coussins et les distributions",
     "decision_parties_liees": "Mesure sur un engagement envers une partie liée",
     "decision_immobilisations": "Mesure sur les immobilisations et participations",
+    "decision_redressement": "Mesure sur le plan de redressement",
     "autre": "Action", "*": "Autres demandes"}
 
 

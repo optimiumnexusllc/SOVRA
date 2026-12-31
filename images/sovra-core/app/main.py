@@ -247,6 +247,12 @@ async def lifespan(app):
     STATE["liquidite"].designation_de = STATE["coussins"].designation
     from .immobilisations import Immobilisations
     STATE["immobilisations"] = STATE["chaines"].immobilisations = Immobilisations(bank.get("immobilisations"))
+    from .redressement import Redressement
+    STATE["redressement"] = STATE["chaines"].redressement = Redressement(bank.get("redressement"))
+    # désignation lue dans les coussins ; manquements calculés par les contrôles de solvabilité et de liquidité
+    STATE["redressement"].periode_designation = STATE["coussins"].periode_designation
+    STATE["redressement"].designation_propre = STATE["coussins"].designation_propre
+    STATE["redressement"].sources_manquements = {"solvabilite": STATE["solvabilite"], "liquidite": STATE["liquidite"]}
     from .parties_liees import PartiesLiees
     STATE["parties_liees"] = STATE["chaines"].parties_liees = PartiesLiees(bank.get("parties_liees"))
     from . import resistance as _resistance
@@ -268,7 +274,8 @@ async def lifespan(app):
                            decision_taux=chaine_hook, decision_operationnel=chaine_hook,
                            decision_concentration=chaine_hook, decision_intrajournalier=chaine_hook,
                            decision_levier=chaine_hook, decision_coussins=chaine_hook,
-                           decision_parties_liees=chaine_hook, decision_immobilisations=chaine_hook)
+                           decision_parties_liees=chaine_hook, decision_immobilisations=chaine_hook,
+                           decision_redressement=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -3432,6 +3439,85 @@ async def immobilisations_simuler(body: _SimulerImmobilisations, user=Depends(au
     res = simuler(f, S["immobilisations"].regs[f["zone"]], body.montant, body.type, body.entite, body.part_capital)
     await audit.record("immobilisations.simulation", user.get("name"), None, possible=res.get("possible"))
     return res
+
+
+# ── Plan de redressement des établissements d'importance systémique (CEMAC, R-2018/03) ─────────────────────────────────────
+REDRESSEMENT_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_RED_CACHE, _RED_VERROU = {}, asyncio.Lock()
+
+
+async def _redressement_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _RED_VERROU:
+        r = _RED_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["redressement"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _RED_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/redressement")
+async def redressement_etat(force: bool = False, user=Depends(auth.require(*REDRESSEMENT_ROLES))):
+    """Plan de redressement d'un établissement d'importance systémique : désignation, échéances du 1er mars, plan
+    adopté et ses rubriques, décision du Secrétariat général, mise en œuvre et comptes rendus, écarts et dossiers."""
+    r = await _redressement_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "redressement"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "redressement"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_redressement
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_redressement(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("redressement.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "erreurs": r.get("erreurs") or [], "actif": S["redressement"].actif,
+            "parametres": {k: S["redressement"].p[k] for k in ("preavis_jours", "delai_rapport_jours", "gravite_min")},
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies" and not k.startswith("_")} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirRedressement(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/redressement/ouvrir")
+async def redressement_ouvrir(body: _OuvrirRedressement,
+                              user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _redressement_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_redressement
+    donnees = donnees_redressement(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "redressement"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("redressement", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
 
 
 # ── Engagements sur parties liées (limite globale, déduction, autorisation, conditions) ─────────────────────────────────────

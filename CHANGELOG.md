@@ -2,6 +2,41 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.67.0 — Plan de redressement des établissements d'importance systémique (CEMAC, R-2018/03, art. 19 à 24)
+
+Un établissement désigné d'importance systémique par la COBAC tient un plan de redressement : huit rubriques, adopté par l'organe délibérant pour douze mois, remis au Secrétariat général au plus tard le 1er mars, réponse dans le mois, nouveau plan dans le mois après un rejet, mise en œuvre ordonnée après un manquement avec compte rendu mensuel, retour dans les normes en trois mois. SOVRA suit les jalons du plan ; la banque le rédige et le remet.
+
+### Ajouté
+
+- Module `app/redressement.py` : échéances du 1er mars à partir de la date d'application de la désignation (lue dans les coussins, `Coussins.periode_designation`), plan non remis ou remis en retard, échéance proche, plan périmé, incomplet ou aux rubriques non renseignées, remise sans adoption, réponse attendue, nouveau plan à remettre, mesures exigées, compte rendu mensuel manquant, délai de rétablissement de trois mois dépassé, manquement de solvabilité ou de liquidité en cours d'un établissement désigné.
+- Profil de connecteur « Registre du plan de redressement » (CSV ou SQL, capacité `gouvernance.plan_redressement`) : jalons seulement, aucun contenu du plan ; rubrique, événement ou issue inconnus écartés et signalés.
+- Chaîne « Plan de redressement » (préfixe RED) : analyse de la conformité, note rédigée, revue, décision à quatre yeux (une personne hors du dossier puis la direction) pour l'adoption, la remise, la mise en œuvre ou le compte rendu.
+- API `GET /api/redressement` et `POST /api/redressement/ouvrir` ; page « Plan de redressement » (échéances, jalons, rubriques, mise en œuvre).
+- Pack CEMAC 2026.12.5 : l'obligation « plan de redressement » renvoie au module.
+- Démonstration CEMAC : premier plan fictif adopté sans la rubrique « liquidation ».
+- Documentation : `docs/plan-de-redressement.md`.
+
+### Corrigé après relecture indépendante
+
+- Une remise ne compte plus pour deux échéances : une banque toujours en retard l'est à chaque 1er mars, et une remise tardive ne vaut plus pour l'échéance suivante.
+- Le jour du 1er mars, le plan n'est pas encore « non remis » (« au plus tard le 1er mars ») ; une désignation applicable un 1er mars exige l'échéance du jour.
+- Lecture du registre en échec ou tronquée, ou registre non raccordé : écart « lecture partielle » et aucun dossier ouvert automatiquement sur des jalons incomplets (le défaut aurait ouvert de faux « plan non remis »).
+- Compte rendu mensuel jugé avec le délai interne même après une levée ; jalons en double dédoublonnés.
+- Un rejet du jour d'une nouvelle remise vise le plan précédent ; décisions rattachées par la référence du plan.
+- Dans un groupe, la désignation d'une zone ne rend plus chaque filiale de la zone redevable d'un plan : désignation par filiale (`Coussins.designation_propre`).
+- Clés des manquements raccourcies par empreinte (lien du dossier et ouverture manuelle préservés) ; console : « rubriques non renseignées » au lieu de « 0 / 8 ».
+
+### Vérifié
+
+- Tests du module : 16 ; tests liés (coussins, liquidité, chaînes, décisions) ; suite complète du cœur (1216 réussis ; les 13 erreurs locales sont les tests PostgreSQL, joués en CI), outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque (42 pages) ; contrôle d'accessibilité (axe-core, 37 pages, deux thèmes : 0 violation).
+
+### Limites connues
+
+- La liste annuelle de la COBAC et ses décisions ne sont pas lues : la banque saisit sa désignation et les jalons.
+- Le contenu du plan n'est pas évalué, seules les rubriques déclarées couvertes ; le délai du compte rendu mensuel est un choix interne.
+- Le domaine n'est pas encore une ligne du tableau de bord prudentiel.
+- UMOA : aucun plan de redressement de ce type n'est repris (texte CEMAC).
+
 ## 3.66.0 — Liquidité renforcée des établissements d'importance systémique (CEMAC, R-2018/03, art. 17)
 
 L'article 17 du règlement COBAC R-2018/03 permet à la COBAC de fixer, pour un établissement d'importance systémique, un rapport de liquidité supérieur de 50 % à la norme du règlement R-93/06, soit 150 %. C'est une faculté : SOVRA applique le minimum notifié que la banque saisit, et relie la liquidité à la désignation saisie dans les coussins de fonds propres (3.65).

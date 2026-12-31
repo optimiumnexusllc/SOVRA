@@ -3174,6 +3174,152 @@ LEVIER = {
     ],
 }
 
+# ══ Chaîne 25 : plan de redressement des établissements d'importance systémique (CEMAC) ═══════════════════
+REGLES_REDRESSEMENT = ["plan_non_remis", "plan_remis_en_retard", "echeance_proche", "plan_perime", "plan_incomplet",
+                       "contenu_non_renseigne", "remise_sans_adoption", "decision_attendue", "nouveau_plan_a_remettre",
+                       "mesures_exigees", "rapport_mensuel_manquant", "retablissement_depasse",
+                       "activation_a_envisager", "ligne_illisible", "donnee_manquante", "autre"]
+REGLES_RED_SEVERES = ("plan_non_remis", "plan_perime", "plan_incomplet", "remise_sans_adoption",
+                      "nouveau_plan_a_remettre", "rapport_mensuel_manquant", "retablissement_depasse")
+MESURES_REDRESSEMENT = ["preparation_plan", "mise_a_jour_plan", "adoption_organe", "remise_plan",
+                        "mise_en_oeuvre_mesures", "rapport_mensuel", "saisine_direction", "correction_donnees",
+                        "aucune_mesure"]
+MESURES_RED_ENGAGEANTES = ("adoption_organe", "remise_plan", "mise_en_oeuvre_mesures", "rapport_mensuel",
+                           "saisine_direction")
+LIBELLES_MESURES_RED = {"preparation_plan": "Préparation du plan de redressement",
+                        "mise_a_jour_plan": "Mise à jour du plan (rubriques, validité de douze mois)",
+                        "adoption_organe": "Présentation du plan à l'organe délibérant pour adoption",
+                        "remise_plan": "Remise du plan au Secrétariat général de la COBAC",
+                        "mise_en_oeuvre_mesures": "Mise en œuvre des mesures exigées ou du plan",
+                        "rapport_mensuel": "Remise du compte rendu mensuel de mise en œuvre",
+                        "saisine_direction": "Saisine de la direction générale et du conseil",
+                        "aucune_mesure": "Aucune mesure face à un écart grave du plan de redressement",
+                        "correction_donnees": "Écart attribué au registre des jalons face à un écart grave"}
+
+
+async def _red_note(ch, d):
+    x = d["donnees"]
+    gabarit = "\n".join([
+        f"## Note sur le plan de redressement — {x['titre_dossier']}",
+        f"Règle « {x['regle']} »" + (f" ; objet : {x['objet']}" if x.get("objet") else "")
+        + (f" ; montant : {montant(x['montant'], x.get('devise') or '')}" if float(x.get("montant") or 0) > 0 else "")
+        + ".",
+        "",
+        "### Constat",
+        x["constat"],
+        "",
+        "### Analyse de la conformité",
+        x["analyse"],
+        f"Cause retenue : {x['cause']} ; mesure proposée : {x['mesure_proposee']}.",
+        "",
+        "### À décider",
+        "- Avis de la revue : mesure retenue ; toute mesure engageante (adoption par l'organe délibérant, remise au "
+        "Secrétariat général de la COBAC, mise en œuvre, compte rendu) est décidée à quatre yeux puis accomplie par la "
+        "banque, sa référence attestée. SOVRA ne rédige ni ne remet le plan.",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "objet", "constat", "analyse", "cause",
+                                               "mesure_proposee", "montant", "devise")}, ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note sur le plan de redressement pour "
+                                        "la revue, sans conclure à sa place ; n'invente aucun chiffre ni aucun nom.",
+                                        faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _red_apres_revue(ch, d):
+    x = d["donnees"]
+    if x["avis"] in ("aucune_mesure", "correction_donnees") and x.get("regle") in REGLES_RED_SEVERES \
+            and len((x.get("motif") or "").strip()) < 40:
+        raise ChaineError("aucune mesure (ou simple correction des données) face à un écart grave du plan de redressement : "
+                          "motif écrit obligatoire (40 caractères au moins), engageant la revue, puis décision à "
+                          "quatre yeux")
+
+
+def _red_decision_requise(d):
+    x = d["donnees"]
+    return x.get("avis") in MESURES_RED_ENGAGEANTES or (x.get("avis") in ("aucune_mesure", "correction_donnees")
+                                                         and x.get("regle") in REGLES_RED_SEVERES)
+
+
+def _red_demande(ch, d):
+    x = d["donnees"]
+    return {"kind": "decision_redressement",
+            "risk": "eleve" if x["avis"] in ("aucune_mesure", "correction_donnees", "remise_plan", "saisine_direction")
+            or x["regle"] in REGLES_RED_SEVERES else "modere",
+            "title": f"{LIBELLES_MESURES_RED[x['avis']]} — {x.get('objet') or x['regle']} — {d['reference']}",
+            "summary": f"Règle {x['regle']} ; cause retenue par la conformité : {x['cause']} ; mesure "
+                       f"proposée : {x['mesure_proposee']} ; avis de la revue : {x['avis']}. Une fois approuvée, la mesure est mise en "
+                       "œuvre par la banque puis attestée ; SOVRA ne rédige ni ne remet le plan." + DETAIL}
+
+
+def _red_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if x["issue"] == "mesure_executee":
+        if x.get("avis") not in MESURES_RED_ENGAGEANTES:
+            raise ChaineError("issue « mesure exécutée » : l'avis de la revue doit retenir une mesure")
+        if dec.get("decision") != "approuvee":
+            raise ChaineError("mesure exécutée sans décision approuvée à quatre yeux")
+        if len(x.get("reference_operation") or "") < 3:
+            raise ChaineError("référence de la mesure (procès-verbal du conseil, bordereau de remise, compte rendu) obligatoire")
+    if x["issue"] == "donnees_corrigees" and x.get("avis") != "correction_donnees":
+        raise ChaineError("issue « données corrigées » : l'avis de la revue doit être « correction des données »")
+    if x["issue"] == "sans_suite" and x.get("avis") != "aucune_mesure":
+        raise ChaineError("issue « sans suite » : l'avis de la revue doit être « aucune mesure »")
+    if x["issue"] in ("donnees_corrigees", "sans_suite") and _red_decision_requise(d) and dec.get("decision") != "approuvee":
+        raise ChaineError("écart grave du plan de redressement : décision approuvée à quatre yeux obligatoire")
+
+
+REDRESSEMENT = {
+    "id": "redressement", "nom": "Plan de redressement", "titre": "Plan de redressement d'un établissement d'importance systémique",
+    "prefixe": "RED",
+    "description": "Établissement d'importance systémique (CEMAC, R-2018/03) : plan non remis au 1er mars, périmé ou "
+                   "incomplet, remis sans adoption, rejeté, mise en œuvre ordonnée sans compte rendu mensuel ou "
+                   "au-delà de trois mois, manquement en cours : analyse de la conformité, note rédigée, revue, mesure "
+                   "décidée à quatre yeux ; la banque rédige et remet le plan.",
+    "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 15,
+    "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure accomplie",
+               "donnees_corrigees": "Registre corrigé"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "regle", "libelle": "Règle", "type": "choix", "obligatoire": True, "choix": REGLES_REDRESSEMENT},
+             {"id": "gravite", "libelle": "Gravité", "type": "choix", "obligatoire": True,
+              "choix": ["normale", "elevee", "critique"]},
+             {"id": "constat", "libelle": "Constat", "obligatoire": True, "min_car": 10, "max_car": 2000},
+             {"id": "objet", "libelle": "Objet (référence du plan, domaine du manquement…)", "max_car": 80},
+             {"id": "montant", "libelle": "Montant (sans objet en général)", "type": "nombre", "min": 0},
+             {"id": "devise", "libelle": "Monnaie du montant", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence de l'anomalie", "max_car": 200}]},
+        {"id": "analyse", "titre": "Analyse de la conformité", "type": "saisie",
+         "roles": ["responsable", "analyste-risque"], "sla_jours": 3, "autre_que": ["signalement"], "champs": [
+             {"id": "analyse", "libelle": "Analyse (état du plan, rubriques, calendrier de l'organe délibérant, échanges "
+              "avec le Secrétariat général)", "obligatoire": True, "min_car": 40, "max_car": 4000},
+             {"id": "cause", "libelle": "Cause", "type": "choix", "obligatoire": True,
+              "choix": ["plan_non_prepare", "retard_gouvernance", "contenu_incomplet", "decision_cobac",
+                        "manquement_prudentiel", "erreur_donnees", "autre"]},
+             {"id": "mesure_proposee", "libelle": "Mesure proposée", "type": "choix", "obligatoire": True,
+              "choix": MESURES_REDRESSEMENT}]},
+        {"id": "note", "titre": "Note sur le plan de redressement (brouillon IA)", "type": "ia", "fn": _red_note},
+        {"id": "revue", "titre": "Revue des risques", "type": "saisie", "roles": ["conformite", "analyste-risque"],
+         "sla_jours": 3, "relit": "note", "autre_que": ["analyse"], "apres": _red_apres_revue, "champs": [
+             {"id": "note_validee", "libelle": "Note relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Mesure retenue", "type": "choix", "obligatoire": True,
+              "choix": MESURES_REDRESSEMENT},
+             {"id": "motif", "libelle": "Motif (obligatoire si aucune mesure ou correction des données face à un "
+              "écart grave)", "max_car": 2000}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 2,
+         "si": _red_decision_requise, "demande": _red_demande, "si_refus": {"retour": "analyse"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 5,
+         "termine": "sans_suite", "apres": _red_apres_cloture, "autre_que": ["analyse", "revue"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["sans_suite", "mesure_executee", "donnees_corrigees"]},
+             {"id": "reference_operation", "libelle": "Référence de la mesure", "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10,
+              "max_car": 2000}]},
+    ],
+}
+
 # ══ Chaîne 24 : immobilisations et participations ═════════════════════════════════════════════════════════
 REGLES_IMMOBILISATIONS = ["participation_part_capital", "participation_individuelle", "participations_globales",
                           "hors_exploitation_depasse", "total_immobilisations_depasse", "couverture_insuffisante",
@@ -3755,7 +3901,8 @@ DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDE
                                     CONTROLE_COMPTABLE, REVUE_ETAT, COURRIER, CREANCES,
                                     LIQUIDITE, GRANDS_RISQUES, SOLVABILITE, RESISTANCE,
                                     PRODUCTION_OBLIGATION, CHANGE, TAUX, OPERATIONNEL,
-                                    CONCENTRATION, INTRAJOURNALIER, LEVIER, COUSSINS, PARTIES_LIEES, IMMOBILISATIONS)}
+                                    CONCENTRATION, INTRAJOURNALIER, LEVIER, COUSSINS, PARTIES_LIEES, IMMOBILISATIONS,
+                                    REDRESSEMENT)}
 
 
 def donnees_production(o, periode, echeance):
@@ -3835,6 +3982,11 @@ def donnees_levier(a):
 def donnees_immobilisations(a):
     """Données d'un dossier « immobilisations » préparées par le SERVEUR à partir d'une anomalie calculée."""
     return {**donnees_concentration(a), "regle": a["regle"] if a["regle"] in REGLES_IMMOBILISATIONS else "autre"}
+
+
+def donnees_redressement(a):
+    """Données d'un dossier « redressement » préparées par le SERVEUR à partir d'une anomalie calculée."""
+    return {**donnees_concentration(a), "regle": a["regle"] if a["regle"] in REGLES_REDRESSEMENT else "autre"}
 
 
 def donnees_parties_liees(a):
@@ -3970,6 +4122,7 @@ class Chaines:
         self.coussins = None         # coussins de fonds propres et distributions (app/coussins.py), branché par main
         self.parties_liees = None    # engagements sur parties liées (app/parties_liees.py), branché par main
         self.immobilisations = None  # immobilisations et participations (app/immobilisations.py), branché par main
+        self.redressement = None     # plan de redressement des établissements systémiques (app/redressement.py)
         self.zone_de = None      # filiale → zone réglementaire (umoa | cemac), fonction asynchrone branchée par main
         self.registre = None     # registre des connecteurs (lecture des états) ; par défaut celui des outils
         self.params = copy.deepcopy(PARAMETRES)
@@ -4148,7 +4301,7 @@ class Chaines:
         if not c:
             raise ChaineError("chaîne inconnue")
         if chaine in ("creances", "liquidite", "grands_risques", "solvabilite", "resistance", "change", "taux", "operationnel",
-                       "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations") and not confiance:
+                       "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement") and not confiance:
             # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
             # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
             donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
@@ -4221,7 +4374,7 @@ class Chaines:
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
                    "controles": 0, "etats": 0, "courriels": 0, "creances": 0, "liquidite": 0,
                    "grands_risques": 0, "solvabilite": 0, "obligations": 0, "change": 0, "taux": 0,
-                   "operationnel": 0, "concentration": 0, "intrajournalier": 0, "levier": 0, "coussins": 0, "parties_liees": 0, "immobilisations": 0,
+                   "operationnel": 0, "concentration": 0, "intrajournalier": 0, "levier": 0, "coussins": 0, "parties_liees": 0, "immobilisations": 0, "redressement": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -4352,6 +4505,7 @@ class Chaines:
         reste = await self._ouvrir_coussins(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_parties_liees(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_immobilisations(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_redressement(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_courriels(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
         if rapport["erreurs"]:
@@ -4365,7 +4519,7 @@ class Chaines:
                            change=rapport["change"], taux=rapport["taux"], operationnel=rapport["operationnel"],
                            concentration=rapport["concentration"], intrajournalier=rapport["intrajournalier"],
                            levier=rapport["levier"], coussins=rapport["coussins"], parties_liees=rapport["parties_liees"],
-                           immobilisations=rapport["immobilisations"],
+                           immobilisations=rapport["immobilisations"], redressement=rapport["redressement"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -5048,6 +5202,48 @@ class Chaines:
                 rapport["erreurs"].append(f"écart d'immobilisations non ouvert ({type(e).__name__}) : {self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_redressement(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Dossier pour chaque écart du plan de redressement de gravité suffisante ; un seul dossier ouvert par règle et objet."""
+        if self.redressement is None or not self.redressement.actif or reste <= 0:
+            return reste
+        gravites = ["normale", "elevee", "critique"]
+        seuil = gravites.index(self.redressement.p["gravite_min"])
+        await renouveler()
+        try:
+            r = await self.redressement.executer(registre, None, zone_de=self.zone_de)
+        except Exception as e:
+            rapport["erreurs"].append(f"suivi du plan de redressement indisponible ({type(e).__name__})")
+            return reste
+        await renouveler()
+        rapport["erreurs"].extend(e for e in r.get("erreurs") or [] if not e.startswith("aucune source"))
+        deja, en_cours = set(), set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "redressement"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+                if o.get("statut") in OUVERTS:   # un épisode suivi garde son dossier, même si sa date de début glisse
+                    x = o.get("donnees") or {}
+                    en_cours.add((self._filiale_effective(o.get("filiale")), x.get("regle"), x.get("objet")))
+        for a in r["anomalies"]:
+            if reste <= 0:
+                break
+            if gravites.index(a["gravite"]) < seuil or not dans(a.get("filiale")) or not a.get("lecture_complete", True):
+                continue
+            donnees = donnees_redressement(a)
+            k = self._cle(None, "redressement", a.get("filiale"), donnees)
+            if k in deja or (self._filiale_effective(a.get("filiale")), donnees["regle"], donnees["objet"]) in en_cours:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("redressement", donnees, a.get("filiale"), {
+                    "type": "suivi_redressement", "libelle": f"règle « {a['libelle']} »"}, k)
+                deja.add(k)
+                rapport["redressement"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"écart du plan de redressement non ouvert ({type(e).__name__}) : {self._sans_valeur(e)}")
+        return reste
+
 
     async def _ouvrir_parties_liees(self, cfg, rapport, registre, dans, reste, renouveler):
         """Dossier pour chaque écart sur partie liée de gravité suffisante ; un seul dossier ouvert par règle et objet."""
@@ -5356,6 +5552,7 @@ class Chaines:
                   "coussins": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "parties_liees": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "immobilisations": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
+                  "redressement": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -5371,7 +5568,7 @@ class Chaines:
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
                           "revue_etat", "creances", "liquidite", "grands_risques",
                           "solvabilite", "resistance", "production_obligation", "change", "taux", "operationnel",
-                          "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations"):
+                          "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -5666,7 +5863,7 @@ class Chaines:
         if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances",
                            "liquidite", "grands_risques", "solvabilite", "resistance",
                            "production_obligation", "change", "taux", "operationnel", "concentration",
-                           "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations") \
+                           "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

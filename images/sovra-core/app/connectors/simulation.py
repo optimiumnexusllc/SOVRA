@@ -219,6 +219,10 @@ def generate(entity, params, solution):
         from ..immobilisations import generer_demo as _im_demo
         from .. import settings as _st
         return _im_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity == "jalon_plan_redressement":     # registre FICTIF du plan de redressement (CEMAC)
+        from ..redressement import generer_demo as _red_demo
+        from .. import settings as _st
+        return _red_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity == "engagement_partie_liee":     # parties liées FICTIVES, codes internes sans nom
         from ..parties_liees import generer_demo as _pl_demo
         from .. import settings as _st
