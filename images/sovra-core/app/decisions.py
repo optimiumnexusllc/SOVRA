@@ -119,6 +119,9 @@ DEFAUT = {
         # parties liées (régularisation par le conseil, réduction, alignement des conditions, déduction, ou aucune
         # mesure face à un écart grave) : une personne hors du dossier, puis la direction
         "decision_parties_liees": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # immobilisations et participations (cession, demande de dérogation, renforcement des fonds propres, déduction,
+        # ou aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
+        "decision_immobilisations": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -152,6 +155,7 @@ LIBELLES_TYPES = {
     "decision_levier": "Mesure de ratio de levier",
     "decision_coussins": "Mesure sur les coussins et les distributions",
     "decision_parties_liees": "Mesure sur un engagement envers une partie liée",
+    "decision_immobilisations": "Mesure sur les immobilisations et participations",
     "autre": "Action", "*": "Autres demandes"}
 
 

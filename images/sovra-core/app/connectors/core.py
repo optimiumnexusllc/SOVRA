@@ -69,6 +69,8 @@ ENTITIES = {
     "composante_levier": ["date_arrete", "composante", "montant", "facteur_conversion", "devise"],
     "distribution_prudentielle": ["date", "nature", "montant", "statut", "exercice", "reference", "devise"],
     "exposition_pays": ["date_arrete", "pays", "apr_credit", "devise"],
+    "element_immobilise": ["date_arrete", "element", "type", "categorie_entite", "part_capital", "montant",
+                           "date_acquisition", "devise"],
     "engagement_partie_liee": ["date_arrete", "contrepartie", "categorie", "nature", "montant", "montant_pondere",
                                "droits_vote", "taux", "taux_reference", "autorisation_conseil", "classement",
                                "date_octroi", "devise"],
@@ -98,7 +100,7 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
 # « encours ») ; leur module rejette lui-même un montant ambigu (« 12.500 ») au lieu de le deviner.
 BRUTS = {"composante_levier": {"montant"}, "reglement_intrajournalier": {"montant"}, "encours_secteur": {"encours"},
          "distribution_prudentielle": {"montant"}, "exposition_pays": {"apr_credit"},
-         "engagement_partie_liee": {"montant", "montant_pondere"}}
+         "engagement_partie_liee": {"montant", "montant_pondere"}, "element_immobilise": {"montant"}}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -167,6 +169,10 @@ CAPABILITIES = {
     "prudentiel.exposition_levier": ("composante_levier", "Composantes de l'exposition de levier par arrêté : bilan, "
                                                           "dérivés, opérations sur titres, hors bilan avec facteur de "
                                                           "conversion, déductions (depuis)"),
+    "prudentiel.immobilisations": ("element_immobilise", "Inventaire des immobilisations et participations à chaque "
+                                                         "arrêté : code interne, type, catégorie de l'entité détenue, "
+                                                         "part du capital, valeur nette comptable, date d'acquisition ; "
+                                                         "ressources permanentes (depuis)"),
     "risques.parties_liees": ("engagement_partie_liee", "Engagements sur parties liées à chaque arrêté : code interne "
                                                          "de la contrepartie (jamais son nom), catégorie, droits de vote, "
                                                          "encours, taux et taux de la grille, autorisation du conseil, "

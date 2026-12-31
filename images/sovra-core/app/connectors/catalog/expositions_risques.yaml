@@ -36,6 +36,11 @@
 #     (dividende, rachat, remuneration_variable, coupon), sa date, son montant et son statut (proposee, approuvee,
 #     versee), sa référence (identifiant stable de la distribution, pour ne compter que sa dernière étape), dans la
 #     devise des fonds propres ; aucun bénéficiaire nominatif n'est lu ;
+#   • immobilisations : à chaque arrêté, chaque élément immobilisé, identifié par un CODE INTERNE : type
+#     (participation, exploitation, hors_exploitation, logement_personnel, bien_recouvrement, incorporelle,
+#     frais_etablissement, ressource_permanente), catégorie de l'entité détenue pour une participation (commerciale,
+#     etablissement_credit, etablissement_financier, assurance, immobiliere, prolongement, prestataire, portage), part du
+#     capital détenue (fraction), valeur nette comptable, date d'acquisition d'un bien issu du recouvrement ;
 #   • parties_liees : à chaque arrêté, chaque engagement sur une partie liée, identifiée par un CODE INTERNE (jamais
 #     son nom) : catégorie (actionnaire, administrateur, dirigeant, personnel, commissaire_aux_comptes,
 #     entreprise_liee, etablissement_credit, etat_actionnaire), droits de vote d'un actionnaire (fraction), nature
@@ -119,6 +124,14 @@ modes:
         reponse: {racine: A_RENSEIGNER}
         correspondance: {date: A_RENSEIGNER, nature: A_RENSEIGNER, montant: A_RENSEIGNER, statut: A_RENSEIGNER,
                          exercice: A_RENSEIGNER, reference: A_RENSEIGNER, devise: A_RENSEIGNER}
+      immobilisations:
+        capacite: prudentiel.immobilisations
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date_arrete: A_RENSEIGNER, element: A_RENSEIGNER, type: A_RENSEIGNER,
+                         categorie_entite: A_RENSEIGNER, part_capital: A_RENSEIGNER, montant: A_RENSEIGNER,
+                         date_acquisition: A_RENSEIGNER, devise: A_RENSEIGNER}
       parties_liees:
         capacite: risques.parties_liees
         parametres: [{nom: depuis}]
@@ -220,6 +233,15 @@ modes:
           SELECT A_RENSEIGNER AS date, A_RENSEIGNER AS nature, A_RENSEIGNER AS montant, A_RENSEIGNER AS statut,
           A_RENSEIGNER AS exercice, A_RENSEIGNER AS reference, A_RENSEIGNER AS devise FROM A_RENSEIGNER
           WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      immobilisations:
+        capacite: prudentiel.immobilisations
+        parametres: [{nom: depuis}]
+        max_lignes: 20000
+        requete: >-
+          SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS element, A_RENSEIGNER AS type,
+          A_RENSEIGNER AS categorie_entite, A_RENSEIGNER AS part_capital, A_RENSEIGNER AS montant,
+          A_RENSEIGNER AS date_acquisition, A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis
+          ORDER BY A_RENSEIGNER DESC
       parties_liees:
         capacite: risques.parties_liees
         parametres: [{nom: depuis}]

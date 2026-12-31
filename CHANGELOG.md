@@ -2,6 +2,52 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.63.0 — Immobilisations et participations
+
+Nouveau module prudentiel. Documentation : [docs/immobilisations-et-participations.md](docs/immobilisations-et-participations.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **UMOA (dispositif prudentiel, § 482 à 489)** :
+  - participation commerciale limitée à 25 % du capital de l'entreprise et à 15 % du T1 ;
+  - ensemble des participations commerciales limité à 60 % des fonds propres effectifs ; le plus élevé des deux dépassements est déduit du CET1 ;
+  - immobilisations hors exploitation limitées à 15 % du T1, logements du personnel exclus ;
+  - biens issus du recouvrement exclus pendant deux ans, avec un préavis avant l'échéance ;
+  - immobilisations et participations limitées à 100 % des fonds propres effectifs, nets des participations dans des établissements.
+- **CEMAC (règlements COBAC R-93/11 et R-93/05)** :
+  - chaque participation (au moins 10 % du capital) limitée à 15 % des fonds propres nets, l'ensemble à 45 % ;
+  - exclusions de l'article 4 ; seul le plus élevé des deux dépassements est déduit ;
+  - couverture des immobilisations corporelles et des titres de participation d'au moins 100 %.
+- **Déduction des fonds propres** et son effet sur le ratio ; **simulation** d'une nouvelle participation ou d'un nouvel immeuble.
+- **Dossier « Immobilisations et participations » (IMM)** :
+  - mesure décidée à quatre yeux : cession, réduction, renforcement des fonds propres, ressources permanentes, demande de dérogation… ;
+  - ouverture automatique sans doublon ;
+  - SOVRA n'achète, ne vend ni ne reclasse aucun actif.
+- **Tableau de bord prudentiel** : treizième domaine. **Console** : page « Immobilisations ».
+- **Connecteur** : opération `immobilisations` du profil `expositions_risques`. L'inventaire brut gardé pour la simulation ne quitte pas le serveur.
+
+### Corrigé après relecture indépendante
+- **Double déduction** : en UMOA, les excédents déjà déduits (participations, hors exploitation) ne sont plus déduits une seconde fois au titre du total des immobilisations.
+- **Biens issus du recouvrement** : l'âge est compté à aujourd'hui pour les alertes. Un bien qui a dépassé deux ans depuis l'inventaire n'est plus annoncé « proche de l'échéance ».
+- **Plusieurs lignes d'un même élément** :
+  - une date ou une part du capital inconnue sur une ligne n'est plus effacée par une autre ligne ;
+  - la catégorie la plus contrainte est retenue.
+- **CEMAC** : les fonds propres nets suffisent, CET1 et T1 ne sont plus exigés.
+- **Console** : le badge suit les écarts graves du serveur, limites individuelles comprises.
+- **Lecture tronquée** : l'arrêté le plus ancien, peut-être coupé, est retiré de l'historique.
+- **Devise des fonds propres** : prise sur les seules lignes de fonds propres lisibles.
+- **Tableau prudentiel** : en CEMAC, sans immobilisation à couvrir, l'indicateur montre les participations au lieu de disparaître.
+- **Ouverture automatique des dossiers** : les échéances datées (états réglementaires, calendrier) passent désormais avant les écarts prudentiels. Avec un treizième domaine, le plafond de 50 dossiers par passage les repoussait.
+- **Point contesté et conservé** : les biens récents issus du recouvrement restent hors du total des immobilisations, comme le prévoit le paragraphe 488.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité, captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- Le type et la catégorie de chaque élément sont repris de la banque.
+- Les ressources permanentes sont reprises de la banque, pas recalculées.
+- SOVRA ne sait pas si la déclaration a déjà opéré la déduction.
+- En CEMAC, seule la part du capital est lue, pas les droits de vote.
+
 ## 3.62.0 — Engagements sur parties liées
 
 Nouveau module prudentiel. Documentation : [docs/parties-liees.md](docs/parties-liees.md). Contenu paraphrasé, pas un avis juridique.

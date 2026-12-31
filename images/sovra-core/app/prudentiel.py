@@ -1,7 +1,7 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des douze contrôles prudentiels de SOVRA (risques de change, de taux,
-opérationnel, de concentration, liquidité intrajournalière, levier recalculé, coussins et parties liées compris) :
+Assemble, SANS RIEN RECALCULER, les résultats des treize contrôles prudentiels de SOVRA (risques de change, de taux,
+opérationnel, de concentration, liquidité intrajournalière, levier recalculé, coussins, parties liées et immobilisations compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -32,6 +32,8 @@ DOMAINES = {
     "levier": {"libelle": "Ratio de levier recalculé", "page": "levier", "chaine": "levier"},
     "coussins": {"libelle": "Coussins de fonds propres", "page": "coussins", "chaine": "coussins"},
     "parties_liees": {"libelle": "Parties liées", "page": "parties-liees", "chaine": "parties_liees"},
+    "immobilisations": {"libelle": "Immobilisations et participations", "page": "immobilisations",
+                        "chaine": "immobilisations"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -153,6 +155,23 @@ def indicateur(dom, bloc):
                           f"{_seuil(bloc.get('minimum'))}" + (" (référence de Bâle, indicative)" if bloc.get("indicatif") else "")
                           + (f" ; ratio déclaré {_fp(bloc['ratio_declare'])}" if bloc.get("ratio_declare") is not None else ""),
                 "brut": bloc["ratio"], "minimum": bloc.get("minimum")}
+    if dom == "immobilisations":
+        from .immobilisations import _bas as _pct_bas, _haut as _pct_haut
+        if bloc.get("couverture") is not None:          # CEMAC : couverture, comparée à un minimum
+            return {"libelle": "Couverture des immobilisations", "valeur": _pct_bas(bloc["couverture"]),
+                    "detail": f"minimum {_seuil((bloc.get('limites') or {}).get('couverture') or 1)} ; participations "
+                    f"{_pct_haut(bloc.get('ratio_participations'))} des fonds propres nets",
+                    "brut": bloc["couverture"], "minimum": (bloc.get("limites") or {}).get("couverture")}
+        if bloc.get("ratio_total") is not None:          # UMOA : total des immobilisations, comparé à une limite
+            return {"libelle": "Immobilisations et participations / fonds propres", "valeur": _pct_haut(bloc["ratio_total"]),
+                    "detail": f"limite {_seuil((bloc.get('limites') or {}).get('total') or 1)} ; hors exploitation "
+                    f"{_pct_haut(bloc.get('ratio_hors_exploitation'))} du T1",
+                    "brut": bloc["ratio_total"], "limite": (bloc.get("limites") or {}).get("total")}
+        if bloc.get("ratio_participations") is not None:  # rien à couvrir : les participations, face à leur limite
+            lim = (bloc.get("limites") or {}).get("globale")
+            return {"libelle": "Participations / fonds propres", "valeur": _pct_haut(bloc["ratio_participations"]),
+                    "detail": f"limite {_seuil(lim or 0)}", "brut": bloc["ratio_participations"], "limite": lim}
+        return None
     if dom == "parties_liees":
         if bloc.get("ratio") is None:
             return None
