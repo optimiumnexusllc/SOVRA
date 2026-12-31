@@ -64,6 +64,27 @@ Pour chaque ratio, SOVRA signale :
 - un **franchissement projeté** : la pente des moindres carrés sur les dernières valeurs (`points_tendance`, 8 par défaut) prolongée jusqu'au minimum ; signalé si la date estimée tombe dans l'horizon (`horizon_jours`, 30 jours par défaut). C'est une **projection linéaire indicative**, pas une prévision des flux ;
 - une donnée **manquante** (aucune valeur depuis 120 jours) ou **périmée** (`perime_ratios_jours`, 35 jours par défaut).
 
+## Établissements d'importance systémique (CEMAC)
+
+L'article 17 du règlement COBAC R-2018/03 permet à la COBAC de fixer, pour un établissement d'importance systémique, un rapport de liquidité supérieur de 50 % à la norme du règlement R-93/06, soit 150 %. C'est une **faculté** de la COBAC, pas une majoration automatique : SOVRA applique le minimum **notifié** que la banque saisit.
+
+- `liquidite.cemac.eis` (ou `liquidite.filiales.<code>.eis` pour un seul établissement) : un minimum (`1.5` = 150 %) ou une liste datée `{depuis, minimum}`. Le minimum renforcé ne vise que le rapport de liquidité ; il ne peut pas être plus bas que le minimum de base (plus strict seulement) ; un retour à la norme se saisit avec le minimum de base. Un minimum différent de 150 % ou saisi sans date est accepté (plus strict) mais signalé « à confirmer ».
+- Le minimum en vigueur à la date de chaque valeur sert à la juger : un épisode sous le minimum commence le jour où le minimum renforcé s'applique, pas avant.
+- Un minimum renforcé **annoncé** que le rapport actuel ne tiendrait pas ouvre l'écart `ratio_sous_minimum_annonce` (élevée), avant la date d'application.
+- Un établissement **désigné** d'importance systémique (niveau saisi dans les [coussins de fonds propres](coussins-de-fonds-propres.md)) sans minimum renforcé saisi reçoit l'écart `eis_minimum_a_verifier` (normale) : vérifier la notification ; l'écart dit si le rapport actuel tiendrait 150 %.
+- Saisi pour une filiale de l'UMOA, le minimum renforcé n'est pas appliqué et la configuration est signalée (gravité élevée).
+- Un minimum entré en vigueur après la dernière valeur reçue (déclaration mensuelle) reste signalé par `ratio_sous_minimum_annonce`, « depuis le … », tant qu'aucune valeur postérieure ne le juge ; un retour à la norme annoncé n'est jamais traité comme un renforcement.
+- Les clés de ces deux écarts contiennent la filiale : deux établissements désignés au même niveau ont chacun leur écart.
+
+```yaml
+liquidite:
+  cemac:
+    eis:
+      - {depuis: "2027-04-01", minimum: 1.5}   # date d'application notifiée par la COBAC
+  filiales:
+    GAB: {eis: [{depuis: "2027-04-01", minimum: 1.5}]}
+```
+
 ## Règles et gravités
 
 | Règle | Gravité | Ouvre un dossier par défaut |
@@ -72,12 +93,14 @@ Pour chaque ratio, SOVRA signale :
 | `reserves_a_risque` : solde moyen à tenir supérieur au dernier solde | élevée | oui |
 | `ratio_sous_minimum` | élevée | oui |
 | `ratio_franchissement_projete` | élevée | oui |
+| `ratio_sous_minimum_annonce` : minimum renforcé annoncé non tenu (CEMAC, R-2018/03) | élevée | oui |
+| `eis_minimum_a_verifier` : établissement désigné sans minimum renforcé saisi | normale | non |
 | `exigence_divergente` | normale | non |
 | `ratio_marge_faible` | normale | non |
 | `ratio_incoherent` | normale | non |
 | `donnee_manquante`, `donnee_perimee` | normale | non |
 
-Un écart garde la même clé tant qu'il dure : la période de constitution pour les réserves ; pour un ratio sous le minimum ou dans la marge d'alerte, la date de début de l'épisode en cours (un nouvel écart après un retour à la normale ouvre un nouveau dossier) ; le mois de la dernière valeur pour un franchissement projeté ou un ratio incohérent. Un dossier déjà ouvert, quel que soit son état, n'est pas rouvert pour la même clé. Les écarts de gravité normale s'ouvrent à la main depuis la console (bouton « Ouvrir un dossier ») : le serveur reprend l'écart qu'il a calculé, seule sa clé vient du navigateur.
+Un écart garde la même clé tant qu'il dure : la période de constitution pour les réserves ; pour un ratio sous le minimum ou dans la marge d'alerte, la date de début de l'épisode en cours (un nouvel écart après un retour à la normale ouvre un nouveau dossier) ; le mois de la dernière valeur pour un franchissement projeté ou un ratio incohérent. Quand l'écart couvre toute la fenêtre lue (120 jours), son début réel est inconnu : la clé prend une ancre fixe (`avant-fenetre`) pour ne pas ouvrir un dossier par jour. Un dossier déjà ouvert, quel que soit son état, n'est pas rouvert pour la même clé. Les écarts de gravité normale s'ouvrent à la main depuis la console (bouton « Ouvrir un dossier ») : le serveur reprend l'écart qu'il a calculé, seule sa clé vient du navigateur.
 
 ## Chaîne « Liquidité réglementaire »
 
@@ -110,7 +133,7 @@ liquidite:
       - ["2027-01-21", "2027-02-17"]
 ```
 
-Un coefficient ou un minimum plus bas que la valeur réglementaire, une clé inconnue, un calendrier dont les périodes se chevauchent ou durent plus de 62 jours empêchent SOVRA de démarrer.
+Un coefficient ou un minimum plus bas que la valeur réglementaire, un minimum renforcé (`eis`) en UMOA ou sous le minimum de base, une clé inconnue, un calendrier dont les périodes se chevauchent ou durent plus de 62 jours empêchent SOVRA de démarrer.
 
 ## Limites connues
 
@@ -120,4 +143,5 @@ Un coefficient ou un minimum plus bas que la valeur réglementaire, une clé inc
 - Les coefficients de réserves changent sur décision des comités de politique monétaire : une baisse de coefficient exige une nouvelle version de SOVRA (une configuration plus basse est refusée) ; d'ici là, SOVRA surestime l'exigence, jamais l'inverse.
 - Les jours ouvrés sont ceux du pays de chaque filiale (pays déclaré dans la configuration du groupe, fériés de son profil réglementaire).
 - Les opérations du connecteur reçoivent une date de début (`depuis`) ; les ratios se lisent sur 120 jours.
-- La démonstration montre une banque fictive de la zone UMOA par défaut ; `SOVRA_DEMO_ZONE=cemac` montre une banque fictive de la zone CEMAC (XAF, BEAC, COBAC). Le calendrier de constitution de la démonstration CEMAC est fictif (périodes de 28 jours).
+- Le minimum renforcé des établissements d'importance systémique est saisi par la banque : SOVRA ne lit pas la notification de la COBAC, et la majoration éventuelle d'autres ratios (transformation) n'est pas prévue par le texte repris.
+- La démonstration montre une banque fictive de la zone UMOA par défaut ; `SOVRA_DEMO_ZONE=cemac` montre une banque fictive de la zone CEMAC (XAF, BEAC, COBAC). Le calendrier de constitution de la démonstration CEMAC est fictif (périodes de 28 jours) ; l'établissement CEMAC de la démonstration reçoit un minimum renforcé fictif de 150 % à la date d'effet de sa désignation fictive (coussins).

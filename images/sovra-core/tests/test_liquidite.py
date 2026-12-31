@@ -445,3 +445,199 @@ def test_reponses_mal_formees_ecartees_sans_tout_faire_tomber():
             return ({"s": ["x", None], "a": None}.get(op, [])), {}
     r = run(Liquidite().executer(Reg({"a": _Conn({})}), auj=AUJ))
     assert any("mal formée" in e for e in r["erreurs"]) and any("impossible" in e for e in r["erreurs"])
+
+
+# ── 3.66 : établissements d'importance systémique (CEMAC, R-2018/03, art. 17) ─────────────────────────────────
+from app import coussins as COU                         # noqa: E402
+from app.liquidite import valider_eis, valider_filiales, minimum_eis, config_demo as liq_demo   # noqa: E402
+
+CEM = {"calendrier": [["2026-12-17", "2027-01-20"]]}
+
+
+def test_minimum_eis_valide_plus_strict_seulement():
+    reg = valider("cemac", {"cemac": {**CEM, "eis": [{"depuis": "2027-02-01", "minimum": 1.5}]}})
+    assert reg["eis"] == [(date(2027, 2, 1), 1.5)] and not reg["a_confirmer"]
+    with pytest.raises(ValueError, match="moins strict"):
+        valider("cemac", {"cemac": {"eis": [{"depuis": "2027-02-01", "minimum": 0.9}]}})
+    with pytest.raises(ValueError, match="CEMAC seulement"):
+        valider("umoa", {"umoa": {"eis": 1.5}})
+    with pytest.raises(ValueError, match="obligatoire"):
+        valider_eis([{"minimum": 1.5}, {"depuis": "2027-01-01", "minimum": 1.0}], "x")
+    with pytest.raises(ValueError, match="même|applicables"):
+        valider_eis([{"depuis": "2027-01-01", "minimum": 1.5}, {"depuis": "2027-01-01", "minimum": 1.6}], "x")
+    with pytest.raises(ValueError):
+        valider_eis(True, "x")
+    # base renforcée par la banque : le minimum EIS ne peut pas être plus bas
+    with pytest.raises(ValueError, match="au moins 110"):
+        valider("cemac", {"cemac": {"ratios": {"rapport_liquidite": {"minimum": 1.1}}, "eis": 1.05}})
+    cal, notes = valider_eis(1.4, "x")
+    assert cal == [(date.min, 1.4)] and len(notes) == 2           # sans date + différent de 150 %
+    assert minimum_eis([(date(2027, 2, 1), 1.5), (date(2028, 1, 1), 1.0)], date(2027, 6, 1)) == 1.5
+    assert minimum_eis([(date(2027, 2, 1), 1.5)], date(2027, 1, 31)) is None
+    with pytest.raises(ValueError, match="eis"):
+        valider_filiales({"filiales": {"TCH": {"autre": 1}}})
+
+
+def test_minimum_eis_en_vigueur_juge_le_rapport():
+    reg = valider("cemac", {"cemac": {**CEM, "eis": [{"depuis": "2026-12-01", "minimum": 1.5}]}})
+    infos, anoms, _ = analyser_ratios(serie("rapport_liquidite", [1.30] * 6) + serie("transformation", [0.8] * 6),
+                                      reg, P, AUJ)
+    a = next(a for a in anoms if a["regle"] == "ratio_sous_minimum")
+    assert a["minimum"] == 1.5 and "R-2018/03" in a["explication"]
+    rl = next(i for i in infos if i["ratio"] == "rapport_liquidite")
+    assert rl["minimum_eis"] == 1.5 and rl["minimum_base"] == 1.0
+    tr = next(i for i in infos if i["ratio"] == "transformation")
+    assert "minimum_eis" not in tr                      # le renforcement ne vise que le rapport de liquidité
+    # l'épisode est jugé contre le minimum en vigueur à chaque date : avant le 1er décembre, 130 % respectait 100 %
+    fin = AUJ - timedelta(days=1)
+    pts = [{"date": str(fin - timedelta(days=k)), "ratio": "rapport_liquidite", "numerateur": 1300,
+            "denominateur": 1000} for k in range(40, -1, -1)]
+    _, anoms, _ = analyser_ratios(pts, reg, P, AUJ)
+    a = next(a for a in anoms if a["regle"] == "ratio_sous_minimum")
+    assert a["cle"].endswith("2026-12-01")
+
+
+def test_minimum_eis_annonce_non_tenu():
+    reg = valider("cemac", {"cemac": {**CEM, "eis": [{"depuis": "2027-02-01", "minimum": 1.5}]}})
+    infos, anoms, _ = analyser_ratios(serie("rapport_liquidite", [1.30] * 6), reg, P, AUJ)
+    a = next(a for a in anoms if a["regle"] == "ratio_sous_minimum_annonce")
+    assert a["date_application"] == "2027-02-01" and "34 jours" in a["explication"]
+    assert REGLES["ratio_sous_minimum_annonce"][1] == "elevee"
+    assert not any(x["regle"] == "ratio_sous_minimum" for x in anoms)
+    rl = infos[0]
+    assert rl["minimum"] == 1.0 and rl["minima_annonces"] == [{"date": "2027-02-01", "minimum": 1.5}]
+    # tenu : rien
+    _, anoms, _ = analyser_ratios(serie("rapport_liquidite", [1.60] * 6), reg, P, AUJ)
+    assert not any(x["regle"] == "ratio_sous_minimum_annonce" for x in anoms)
+
+
+def test_designation_sans_minimum_renforce_a_verifier():
+    reg = valider("cemac", {"cemac": CEM})
+    _, anoms, _ = analyser_ratios(serie("rapport_liquidite", [1.30] * 6), reg, P, AUJ, designation="faible")
+    a = next(a for a in anoms if a["regle"] == "eis_minimum_a_verifier")
+    assert "150 %" in a["explication"] and "ne le respecterait pas" in a["explication"]
+    assert REGLES["eis_minimum_a_verifier"][1] == "normale"
+    _, anoms, _ = analyser_ratios(serie("rapport_liquidite", [1.30] * 6), reg, P, AUJ)
+    assert not any(x["regle"] == "eis_minimum_a_verifier" for x in anoms)
+    # UMOA : jamais
+    _, anoms, _ = analyser_ratios(serie("rlct", [1.30] * 6), valider("umoa", {}), P, AUJ, designation="faible")
+    assert not any(x["regle"] == "eis_minimum_a_verifier" for x in anoms)
+
+
+def test_designation_lue_dans_les_coussins():
+    c = COU.Coussins({"cemac": {"niveau_systemique": [{"niveau": "moyen", "depuis": "2026-01-01"},
+                                                      {"niveau": "aucun", "depuis": "2027-06-01"}]},
+                      "filiales": {"GAB": {"systemique": 0.0}, "TCH": {"systemique": 0.025}}})
+    assert c.designation("CMR", "cemac", AUJ) == "moyen"
+    assert c.designation("CMR", "cemac", date(2027, 7, 1)) is None
+    assert c.designation("GAB", "cemac", AUJ) is None
+    assert c.designation("TCH", "cemac", AUJ) == "eleve"          # taux égal à un niveau
+    assert c.designation("CMR", "umoa", AUJ) is None
+    # taux seul qui passe à zéro : fin de la désignation
+    reg = COU.valider("cemac", {"cemac": {"systemique": [{"taux": 0.01, "depuis": "2026-01-01"},
+                                                         {"taux": 0.0, "depuis": "2026-06-01"}]}})
+    assert COU.designation(reg, None, AUJ) is None
+    assert COU.designation(reg, None, date(2026, 3, 1)) == "faible"
+
+
+class _ConnE:
+    def __init__(self, cid, ops, filiale):
+        self.cfg, self.ops, self.cid, self.filiale = {"actif": True}, ops, cid, filiale
+
+
+class _RegE:
+    def __init__(self, lignes):
+        self.connectors = {"liq": _ConnE("liq", {"ratios": {"capacite": "prudentiel.liquidite"}}, "TCH")}
+        self.lignes = lignes
+
+    def filiale_de(self, c):
+        return c.filiale
+
+    async def call_meta(self, cid, op, params, user):
+        return self.lignes, {}
+
+
+def test_executer_filiale_eis_et_designation():
+    lignes = serie("rapport_liquidite", [1.30] * 6)
+    liq = Liquidite({"cemac": CEM, "filiales": {"TCH": {"eis": [{"depuis": "2026-12-01", "minimum": 1.5}]}}})
+
+    async def zone(f):
+        return "cemac"
+    r = run(liq.executer(_RegE(lignes), None, AUJ, zone_de=zone))
+    assert any(a["regle"] == "ratio_sous_minimum" and a["minimum"] == 1.5 for a in r["anomalies"])
+    # filiale UMOA : minimum renforcé non appliqué, configuration signalée
+    async def zone_u(f):
+        return "umoa"
+    r = run(liq.executer(_RegE(serie("rlct", [1.30] * 6)), None, AUJ, zone_de=zone_u))
+    assert any(a.get("objet") == "configuration_eis" and a["gravite"] == "elevee" for a in r["anomalies"])
+    # désignation lue par la fonction branchée ; une erreur de lecture ne bloque pas la liquidité
+    liq2 = Liquidite({"cemac": CEM})
+    liq2.designation_de = lambda f, z, d: "faible"
+    r = run(liq2.executer(_RegE(lignes), None, AUJ, zone_de=zone))
+    assert any(a["regle"] == "eis_minimum_a_verifier" for a in r["anomalies"])
+
+    def casse(f, z, d):
+        raise ValueError("x")
+    liq2.designation_de = casse
+    r = run(liq2.executer(_RegE(lignes), None, AUJ, zone_de=zone))
+    assert not any(a["regle"] == "eis_minimum_a_verifier" for a in r["anomalies"])
+
+
+def test_demo_cemac_minimum_annonce_aligne_sur_la_designation():
+    cfg = liq_demo(AUJ)
+    reg = valider("cemac", cfg)
+    dem = COU.config_demo(AUJ, "cemac")
+    effet = COU.valider("cemac", dem)["niveaux"][0][0]
+    assert reg["eis"] == [(effet, 1.5)] and effet > AUJ
+    assert "ratio_sous_minimum_annonce" in REGLES_LIQUIDITE and "eis_minimum_a_verifier" in REGLES_LIQUIDITE
+
+
+def test_corrections_relecture_eis():
+    # 1. minimum entré en vigueur après la dernière valeur (déclaration mensuelle) : toujours signalé
+    reg = valider("cemac", {"cemac": {**CEM, "eis": [{"depuis": "2026-12-15", "minimum": 1.5}]}})
+    pts = [{"date": "2026-11-30", "ratio": "rapport_liquidite", "numerateur": 1300, "denominateur": 1000}]
+    infos, anoms, _ = analyser_ratios(pts, reg, P, AUJ)
+    a = next(a for a in anoms if a["regle"] == "ratio_sous_minimum_annonce")
+    assert "depuis le 2026-12-15" in a["explication"] and a["cle"].endswith("2026-12-15")
+    assert infos[0]["minimum"] == 1.5
+    # 7. un retour à la norme annoncé n'est pas un minimum renforcé
+    reg = valider("cemac", {"cemac": {**CEM, "eis": [{"depuis": "2026-01-01", "minimum": 1.5},
+                                                     {"depuis": "2027-03-01", "minimum": 1.0}]}})
+    infos, anoms, _ = analyser_ratios(serie("rapport_liquidite", [0.95] * 6), reg, P, AUJ)
+    assert regles(a for a in anoms if a["ratio"] == "rapport_liquidite").count("ratio_sous_minimum_annonce") == 0
+    assert infos[0]["minima_annonces"] == []
+    # 2. écart qui couvre toute la fenêtre lue : clé fixe
+    fin = AUJ - timedelta(days=1)
+    pts = [{"date": str(fin - timedelta(days=k)), "ratio": "rlct", "numerateur": 900, "denominateur": 1000}
+           for k in range(118, -1, -1)]
+    _, anoms, _ = analyser_ratios(pts, valider("umoa", {}), P, AUJ)
+    assert next(a for a in anoms if a["regle"] == "ratio_sous_minimum")["cle"].endswith("avant-fenetre")
+    # 3. cible de 150 % même si la banque a relevé sa base à 110 %
+    reg = valider("cemac", {"cemac": {**CEM, "ratios": {"rapport_liquidite": {"minimum": 1.1}}}})
+    infos, anoms, _ = analyser_ratios(serie("rapport_liquidite", [1.55] * 6), reg, P, AUJ, designation="faible")
+    a = next(a for a in anoms if a["regle"] == "eis_minimum_a_verifier")
+    assert "150 %" in a["explication"] and "le respecterait" in a["explication"] and "165" not in a["explication"]
+    assert infos[0]["minimum_eis_possible"] == 1.5 and a["cle"] == "eis_minimum_a_verifier:rapport_liquidite:faible"
+    # 4. minimum d'une filiale contrôlé contre la base relevée par la banque
+    with pytest.raises(ValueError, match="au moins 120"):
+        Liquidite({"cemac": {"ratios": {"rapport_liquidite": {"minimum": 1.2}}}, "filiales": {"TCH": {"eis": 1.1}}})
+
+
+def test_designation_taux_filiale_corrige_et_releve():
+    c = COU.Coussins({"filiales": {"TCH": {"systemique": 0.005}, "GAB": {"systemique": 0.03},
+                                   "CMR": {"systemique": 0.02}}})
+    assert c.designation("TCH", "cemac", AUJ) == "faible"           # 0,5 % → 1 % retenu
+    assert c.designation("GAB", "cemac", AUJ) == "eleve"            # relèvement de l'article 16
+    assert c.designation("CMR", "cemac", AUJ) == "moyen"
+
+
+def test_cles_eis_par_filiale():
+    lignes = serie("rapport_liquidite", [1.30] * 6)
+    liq = Liquidite({"cemac": CEM})
+    liq.designation_de = lambda f, z, d: "faible"
+
+    async def zone(f):
+        return "cemac"
+    r = run(liq.executer(_RegE(lignes), None, AUJ, zone_de=zone))
+    a = next(a for a in r["anomalies"] if a["regle"] == "eis_minimum_a_verifier")
+    assert a["cle"] == "cemac:TCH:eis_minimum_a_verifier:rapport_liquidite:faible"

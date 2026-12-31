@@ -72,8 +72,9 @@ Ces valeurs sont des planchers ; la banque peut seulement être plus stricte :
 - **Application** : la surcharge s'ajoute au coussin de conservation et relève d'autant les seuils de restriction des distributions. Elle s'applique trois mois après la notification ; jusque-là, elle figure parmi les hausses annoncées, avec un écart si le CET1 disponible ne la couvre pas.
 - **Relèvement par la COBAC** (art. 16) : il se saisit dans `taux`, au moins le taux du niveau et au plus 3,5 %.
 - **Fin de désignation** : niveau `aucun`, à sa date.
+- **Liquidité renforcée** (art. 17) : la désignation en vigueur est lue par la [liquidité réglementaire](liquidite-reglementaire.md#établissements-dimportance-systémique-cemac), qui applique le minimum du rapport de liquidité notifié par la COBAC (jusqu'à 150 %) ou signale qu'il faut le vérifier.
 - **Cohérence** :
-  - un taux saisi seul (`systemique`) qui ne correspond à aucun niveau est signalé « à confirmer » ;
+  - un taux saisi seul (`systemique`) qui ne correspond à aucun niveau est signalé « à confirmer » ; il vaut désignation au niveau le plus élevé dont il atteint le taux (un relèvement part d'un niveau), et un taux nul y met fin ;
   - au-delà de 3,5 %, il est refusé : un coussin propre à la banque se saisit dans `interne` ;
   - niveau et taux ne peuvent pas être saisis ensemble.
 - **Obligations rappelées sur la page** :

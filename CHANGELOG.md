@@ -2,6 +2,44 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.66.0 — Liquidité renforcée des établissements d'importance systémique (CEMAC, R-2018/03, art. 17)
+
+L'article 17 du règlement COBAC R-2018/03 permet à la COBAC de fixer, pour un établissement d'importance systémique, un rapport de liquidité supérieur de 50 % à la norme du règlement R-93/06, soit 150 %. C'est une faculté : SOVRA applique le minimum notifié que la banque saisit, et relie la liquidité à la désignation saisie dans les coussins de fonds propres (3.65).
+
+### Ajouté
+
+- `liquidite.cemac.eis` et `liquidite.filiales.<code>.eis` : minimum renforcé du rapport de liquidité, daté (`depuis`) ou permanent ; jamais sous le minimum de base ; refusé en UMOA ; un minimum différent de 150 % ou sans date est signalé « à confirmer ».
+- Chaque valeur du rapport est jugée contre le minimum en vigueur à sa date (l'épisode sous le minimum commence le jour d'application, pas avant) ; l'écart cite le minimum renforcé notifié.
+- `ratio_sous_minimum_annonce` (élevée, ouvre un dossier) : un minimum renforcé annoncé que le rapport actuel ne tiendrait pas, avec le nombre de jours restants.
+- `eis_minimum_a_verifier` (normale) : un établissement désigné d'importance systémique, sans minimum renforcé saisi ; l'écart dit si le rapport actuel tiendrait 150 %.
+- Désignation lue dans la configuration des coussins (`Coussins.designation`) ; une configuration illisible ne bloque pas la liquidité.
+- Minimum renforcé saisi pour une filiale de l'UMOA : non appliqué, configuration signalée (élevée).
+- Coussins : un taux systémique saisi seul qui revient à zéro met fin à la désignation.
+- Console : minimum « renforcé » dans le tableau des ratios, carte « Importance systémique » (minimum en vigueur, annoncé ou à vérifier), notes à confirmer.
+- Démonstration CEMAC : minimum fictif de 150 % à la date d'effet de la désignation fictive des coussins.
+- Chaîne « Liquidité réglementaire » : les deux nouvelles règles.
+
+### Corrigé après relecture indépendante
+
+- Un minimum renforcé entré en vigueur après la dernière valeur reçue (déclaration mensuelle) n'était plus signalé : il l'est désormais (« depuis le … »), et la console affiche le minimum en vigueur aujourd'hui.
+- Un écart de ratio qui couvre toute la fenêtre lue (120 jours) changeait de clé chaque jour et aurait ouvert un dossier par jour : ancre fixe (correctif aussi valable pour les ratios UMOA, défaut antérieur).
+- Le taux de 150 % est calculé sur la norme de R-93/06, jamais sur la base relevée par la banque (aucun « 165 % » inventé).
+- Le minimum renforcé d'une filiale est contrôlé contre la base relevée par la banque.
+- La désignation lue par la liquidité applique la même correction que les coussins (taux de filiale sous 1 % porté à 1 %) ; un taux relevé (art. 16) vaut désignation au niveau dont il part.
+- Les clés des deux nouveaux écarts contiennent la filiale ; celle de l'écart « à vérifier » ne change plus au 1er janvier.
+- Un retour à la norme annoncé n'est plus traité comme un minimum renforcé.
+
+### Vérifié
+
+- Tests de la liquidité et des coussins : 100 ; suite complète du cœur (1200 réussis ; les 13 erreurs locales sont les tests PostgreSQL, joués en CI), outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, deux thèmes).
+
+### Limites connues
+
+- SOVRA ne lit pas la notification de la COBAC : la banque saisit le minimum renforcé et sa date d'application.
+- Seul le rapport de liquidité (R-93/06) est renforcé, comme le prévoit l'article 17 ; le coefficient de transformation ne l'est pas.
+- Les clés des écarts de liquidité existants restent préfixées par la zone seule (inchangées pour ne pas rouvrir les dossiers en cours) : dans un groupe à plusieurs filiales d'une même zone, deux écarts identiques peuvent partager une clé.
+- Une seconde rupture de plus de 120 jours sur le même ratio reprendrait l'ancre fixe du premier épisode.
+
 ## 3.65.0 — Surcharge systémique CEMAC (règlement COBAC R-2018/03)
 
 Complément du module [Coussins de fonds propres](docs/coussins-de-fonds-propres.md). Contenu paraphrasé, pas un avis juridique.

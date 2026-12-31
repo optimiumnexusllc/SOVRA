@@ -84,6 +84,10 @@ REGLES = {
     "ratio_franchissement_projete": ("Franchissement du minimum projeté à court terme", "elevee"),
     "ratio_marge_faible": ("Ratio de liquidité dans la marge d'alerte", "normale"),
     "ratio_incoherent": ("Ratio déclaré incohérent avec son numérateur et son dénominateur", "normale"),
+    "ratio_sous_minimum_annonce": ("Ratio sous le minimum renforcé annoncé (établissement d'importance systémique)",
+                                   "elevee"),
+    "eis_minimum_a_verifier": ("Établissement d'importance systémique : minimum de liquidité renforcé à vérifier",
+                               "normale"),
     "donnee_manquante": ("Donnée de liquidité manquante", "normale"),
     "donnee_perimee": ("Donnée de liquidité périmée", "normale"),
 }
@@ -96,6 +100,14 @@ BORNES = {"marge_alerte": (0.0, 0.5), "horizon_jours": (7, 90), "points_tendance
           "perime_soldes_jours": (1, 10), "perime_ratios_jours": (1, 92), "tolerance": (0, 10_000),
           "tolerance_ratio": (0, 0.02), "max_lignes": (100, 200_000)}
 ENTIERS = {"horizon_jours", "points_tendance", "perime_soldes_jours", "perime_ratios_jours", "max_lignes"}
+# Établissements d'importance systémique (CEMAC, règlement COBAC R-2018/03, article 17) : la COBAC PEUT fixer pour
+# eux un rapport de liquidité supérieur de 50 % à la norme du règlement R-93/06 (100 %), soit 150 %. C'est une
+# faculté, pas une majoration automatique : SOVRA applique le minimum NOTIFIÉ que la banque saisit
+# (liquidite.cemac.eis ou liquidite.filiales.<code>.eis) et, faute de saisie, signale à un établissement désigné
+# (niveau saisi dans « coussins ») qu'il faut vérifier la notification, avec l'écart au taux de 150 %.
+RATIO_EIS = "rapport_liquidite"
+MAJORATION_EIS = 0.50
+TEXTE_EIS = "règlement COBAC R-2018/03, art. 17"
 HISTORIQUE_JOURS = 75          # couvre la période close précédente et la période en cours
 FENETRE_RATIOS_JOURS = 120
 SERIE_MAX = 60
@@ -148,8 +160,8 @@ def valider(zone, cfg):
         raise ValueError(f"liquidite : zone « {zone} » inconnue (umoa ou cemac)")
     r = copy.deepcopy(REGIMES[zone])
     propre = (cfg or {}).get(zone) or {}
-    if not isinstance(propre, dict) or set(propre) - {"coefficients", "ratios", "calendrier"}:
-        raise ValueError(f"liquidite.{zone} : coefficients, ratios ou calendrier")
+    if not isinstance(propre, dict) or set(propre) - {"coefficients", "ratios", "calendrier", "eis"}:
+        raise ValueError(f"liquidite.{zone} : coefficients, ratios, calendrier ou eis")
     for k, v in (propre.get("coefficients") or {}).items():
         if k not in r["coefficients"]:
             raise ValueError(f"liquidite.{zone}.coefficients : « {k} » inconnu ({', '.join(r['coefficients'])})")
@@ -181,8 +193,67 @@ def valider(zone, cfg):
         r["calendrier"] = _valider_calendrier(cal)
     elif zone == "cemac":
         r["calendrier"] = []
+    r["a_confirmer"] = []
+    if "eis" in propre:
+        if zone != "cemac":
+            raise ValueError("liquidite.umoa.eis : CEMAC seulement (règlement COBAC R-2018/03, art. 17)")
+        r["eis"], r["a_confirmer"] = valider_eis(propre["eis"], "liquidite.cemac.eis", r["ratios"][RATIO_EIS]["minimum"])
+    else:
+        r["eis"] = []
     r["zone"] = zone
     return r
+
+
+def valider_eis(v, nom, base=1.0):
+    """Minimum du rapport de liquidité notifié par la COBAC à un établissement d'importance systémique : un nombre
+    (en vigueur depuis toujours) ou une liste de {depuis: AAAA-MM-JJ, minimum: fraction}. Jamais sous le minimum de
+    base (plus strict seulement) ; un retour à la norme se saisit avec le minimum de base. Renvoie (calendrier trié,
+    notes à confirmer)."""
+    notes = []
+    if isinstance(v, bool):
+        raise ValueError(f"{nom} : un minimum (1,5 = 150 %) ou une liste de {{depuis, minimum}}")
+    if isinstance(v, (int, float)):
+        v = [{"minimum": v}]
+        notes.append(f"{nom} : minimum saisi sans date, appliqué à tout l'historique ; saisir la date d'application "
+                     "notifiée par la COBAC")
+    if not isinstance(v, list) or not v:
+        raise ValueError(f"{nom} : un minimum (1,5 = 150 %) ou une liste de {{depuis, minimum}}")
+    cal, vues = [], set()
+    for i, x in enumerate(v):
+        if not isinstance(x, dict) or set(x) - {"depuis", "minimum"} or "minimum" not in x:
+            raise ValueError(f"{nom}[{i}] : {{depuis: AAAA-MM-JJ, minimum: fraction}}")
+        m = x["minimum"]
+        if isinstance(m, bool) or not isinstance(m, (int, float)) or not math.isfinite(m) or not 0 < m <= 10:
+            raise ValueError(f"{nom}[{i}].minimum : fraction entre 0 et 10 (1,5 = 150 %)")
+        if m + 1e-9 < base:
+            raise ValueError(f"{nom}[{i}].minimum : au moins {_pct(base, 0)} (minimum de base du rapport de "
+                             "liquidité) — un minimum plus bas serait moins strict")
+        if "depuis" in x:
+            d = _jour(x["depuis"])
+            if not d:
+                raise ValueError(f"{nom}[{i}].depuis : date AAAA-MM-JJ")
+        elif len(v) > 1:
+            raise ValueError(f"{nom}[{i}] : « depuis » obligatoire quand plusieurs minima sont saisis")
+        else:
+            d = date.min
+        if d in vues:
+            raise ValueError(f"{nom} : deux minima applicables le {d}")
+        vues.add(d)
+        majore = 1.0 * (1 + MAJORATION_EIS)
+        if abs(m - majore) > 1e-9 and abs(m - base) > 1e-9:
+            notes.append(f"{nom} : minimum de {_pct(m, 0)} — l'article 17 de R-2018/03 prévoit un rapport supérieur "
+                         f"de 50 % à la norme ({_pct(majore, 0)}) ; vérifier la notification")
+        cal.append((d, float(m)))
+    return sorted(cal), notes
+
+
+def minimum_eis(cal, d):
+    """Minimum renforcé en vigueur à la date d (None si aucun)."""
+    m = None
+    for depuis, v in cal or ():
+        if depuis <= d:
+            m = v
+    return m
 
 
 def _valider_calendrier(cal):
@@ -205,7 +276,7 @@ def _valider_calendrier(cal):
 
 def valider_parametres(cfg):
     cfg = dict(cfg or {})
-    inconnus = set(cfg) - set(PARAMETRES) - {"umoa", "cemac", "actif"}
+    inconnus = set(cfg) - set(PARAMETRES) - {"umoa", "cemac", "actif", "filiales"}
     if inconnus:
         raise ValueError(f"liquidite : clé(s) inconnue(s) {', '.join(sorted(inconnus))}")
     p = dict(PARAMETRES)
@@ -221,6 +292,21 @@ def valider_parametres(cfg):
             raise ValueError("liquidite.gravite_min : normale ou elevee")
         p["gravite_min"] = cfg["gravite_min"]
     return p
+
+
+def valider_filiales(cfg, base=None):
+    """Minimum renforcé propre à une filiale (la désignation systémique est celle d'un établissement)."""
+    out = {}
+    fil = (cfg or {}).get("filiales") or {}
+    if not isinstance(fil, dict):
+        raise ValueError("liquidite.filiales : {filiale: {eis: …}}")
+    for f, v in fil.items():
+        if not isinstance(v, dict) or set(v) != {"eis"}:
+            raise ValueError(f"liquidite.filiales.{f} : eis (minimum du rapport de liquidité notifié par la COBAC)")
+        cal, notes = valider_eis(v["eis"], f"liquidite.filiales.{f}.eis",
+                                 base if base is not None else REGIMES["cemac"]["ratios"][RATIO_EIS]["minimum"])
+        out[str(f)] = {"eis": cal, "a_confirmer": notes}
+    return out
 
 
 # ── Périodes de constitution ─────────────────────────────────────────────────────────────────────────────────
@@ -395,7 +481,10 @@ def tendance(points):
     return 0.0 if abs(pente) < 1e-9 else pente          # bruit d'arrondi : pas de tendance
 
 
-def analyser_ratios(lignes, reg, p, auj):
+def analyser_ratios(lignes, reg, p, auj, eis_cal=None, designation=None):
+    """eis_cal : minimum renforcé notifié [(depuis, minimum)] du rapport de liquidité (établissement d'importance
+    systémique, CEMAC) ; designation : niveau d'importance systémique en vigueur (module « coussins ») ou None."""
+    eis_cal = (reg.get("eis") or []) if eis_cal is None else eis_cal
     par, illisibles, anomalies, sortie = {}, 0, [], []
     for x in lignes:
         code = str(x.get("ratio") or "").strip().lower()
@@ -410,7 +499,17 @@ def analyser_ratios(lignes, reg, p, auj):
         par.setdefault(code, {})[d] = (v, incoherent, x)
     mois = auj.strftime("%Y-%m")
     for code, spec in reg["ratios"].items():
-        mini = spec["minimum"]
+        renforce = code == RATIO_EIS and reg.get("zone") == "cemac"
+
+        def mini_a(d, spec=spec, renforce=renforce):
+            m = minimum_eis(eis_cal, d) if renforce else None
+            return max(spec["minimum"], m) if m is not None else spec["minimum"]
+        mini = mini_a(auj)
+        eis_auj = minimum_eis(eis_cal, auj) if renforce else None
+        # hausses seulement (un retour à la norme n'est pas un minimum renforcé)
+        hausses = [(d, max(spec["minimum"], m)) for d, m in eis_cal
+                   if max(spec["minimum"], m) > mini_a(d - timedelta(days=1)) + 1e-9] if renforce else []
+        annonces = [(d, m) for d, m in hausses if d > auj]
         base = {"ratio": code, "libelle_ratio": spec["libelle"], "minimum": mini}
         serie = sorted((par.get(code) or {}).items())
         serie = [(d, t) for d, t in serie if (auj - d).days <= FENETRE_RATIOS_JOURS]
@@ -419,23 +518,33 @@ def analyser_ratios(lignes, reg, p, auj):
                               "explication": f"Aucune valeur du {spec['libelle']} reçue depuis "
                                              f"{FENETRE_RATIOS_JOURS} jours : le respect du minimum de "
                                              f"{_pct(mini, 0)} ne peut pas être suivi."})
-            sortie.append({**base, "valeur": None, "date": None, "serie": [], "reference": spec["reference"]})
+            sortie.append({**base, "valeur": None, "date": None, "serie": [], "reference": spec["reference"],
+                           **_infos_eis(renforce, spec, eis_auj, annonces, designation)})
             continue
         d_der, (v, incoherent, brut) = serie[-1]
+        mini = mini_a(d_der)       # minimum en vigueur à la date de la valeur jugée
+        base["minimum"] = mini
+        a_juger = [(d, m) for d, m in hausses if d > d_der]   # hausses que la dernière valeur n'a pas encore connues
         mois_d = d_der.strftime("%Y-%m")
 
         def episode(cond):
-            """Date de début de l'épisode en cours (valeurs consécutives qui remplissent la condition) : la clé reste
-            la même tant que l'écart dure, un nouvel écart après un retour à la normale ouvre un nouveau dossier."""
+            """Date de début de l'épisode en cours (valeurs consécutives qui remplissent la condition, chacune jugée
+            contre le minimum en vigueur à sa date) : la clé reste la même tant que l'écart dure, un nouvel écart
+            après un retour à la normale ouvre un nouveau dossier."""
             debut = d_der
             for d, t in reversed(serie):
-                if not cond(t[0]):
-                    break
+                if not cond(t[0], mini_a(d)):
+                    return debut
                 debut = d
-            return debut
+            # toute la fenêtre lue remplit la condition : le début réel est inconnu ; une ancre fixe garde la même
+            # clé chaque jour (sinon un nouveau dossier s'ouvrirait chaque jour)
+            return "avant-fenetre" if (serie[0][0] - (auj - timedelta(days=FENETRE_RATIOS_JOURS))).days <= 7 \
+                else debut
         pts = [(d, t[0]) for d, t in serie][-p["points_tendance"]:]
         pente = tendance(pts)
-        info = {**base, "valeur": round(v, 4), "date": str(d_der), "reference": spec["reference"],
+        info = {**base, "minimum": max(mini, mini_a(auj)), "valeur": round(v, 4), "date": str(d_der),
+                "reference": spec["reference"],
+                **_infos_eis(renforce, spec, eis_auj, annonces, designation),
                 "pente_jour": round(pente, 6) if pente is not None else None,
                 "serie": [{"date": str(d), "valeur": round(t[0], 4)} for d, t in serie][-SERIE_MAX:]}
         age = (auj - d_der).days
@@ -449,15 +558,20 @@ def analyser_ratios(lignes, reg, p, auj):
                               f"Le {spec['libelle']} déclaré le {d_der} ({_nombre(brut.get('valeur')):.2f} %) ne "
                               f"correspond pas à son numérateur divisé par son dénominateur ({_pct(v, 2)}) : SOVRA "
                               "retient la valeur recalculée ; vérifier le calcul de la banque."})
+        eis_der = minimum_eis(eis_cal, d_der) if renforce else None
+        source = (f"minimum renforcé notifié par la COBAC ({TEXTE_EIS})"
+                  if eis_der is not None and eis_der > spec["minimum"] + 1e-9
+                  else f"{reg['texte_ratios']}, {spec['reference']}")
         if v < mini:
-            anomalies.append({**base, "regle": "ratio_sous_minimum", "cle": _cle("ratio_sous_minimum", code, episode(lambda x: x < mini)),
+            anomalies.append({**base, "regle": "ratio_sous_minimum",
+                              "cle": _cle("ratio_sous_minimum", code, episode(lambda x, m: x < m)),
                               "valeur": v, "explication":
                               f"{spec['libelle']} à {_pct(v)} le {d_der}, sous le minimum de {_pct(mini, 0)} "
-                              f"({reg['texte_ratios']}, {spec['reference']})."})
+                              f"({source})."})
         else:
             if v < mini * (1 + p["marge_alerte"]):
                 anomalies.append({**base, "regle": "ratio_marge_faible", "cle": _cle("ratio_marge_faible", code,
-                                                                         episode(lambda x: mini <= x < mini * (1 + p["marge_alerte"]))),
+                                                                         episode(lambda x, m: m <= x < m * (1 + p["marge_alerte"]))),
                                   "valeur": v, "explication":
                                   f"{spec['libelle']} à {_pct(v)} le {d_der} : au-dessus du minimum de "
                                   f"{_pct(mini, 0)} mais dans la marge d'alerte interne de "
@@ -475,12 +589,49 @@ def analyser_ratios(lignes, reg, p, auj):
                                       f"rythme, le minimum de {_pct(mini, 0)} serait franchi vers le "
                                       f"{info['franchissement_estime']}. Projection linéaire indicative, pas une "
                                       "prévision des flux."})
+        for d_a, m_a in a_juger:
+            if v < m_a - 1e-12:
+                jours = (d_a - auj).days
+                quand = (f"passe à {_pct(m_a, 0)} le {d_a}, dans {jours} jour{'s' if jours > 1 else ''} ; au niveau "
+                         "actuel, il ne serait pas respecté" if jours > 0 else
+                         f"est de {_pct(m_a, 0)} depuis le {d_a}, après la dernière valeur reçue ; à ce niveau, il "
+                         "n'est pas respecté")
+                anomalies.append({**base, "regle": "ratio_sous_minimum_annonce", "valeur": v,
+                                  "cle": _cle("ratio_sous_minimum_annonce", code, d_a), "date_application": str(d_a),
+                                  "minimum_annonce": m_a, "explication":
+                                  f"{spec['libelle']} à {_pct(v)} le {d_der} : le minimum renforcé notifié par la "
+                                  f"COBAC ({TEXTE_EIS}) {quand} (écart de {_pct(m_a - v)})."})
+                break                       # le premier minimum renforcé non tenu suffit
+        if renforce and designation and eis_auj is None and not annonces:
+            cible = _cible_eis(spec)
+            couvre = "le respecterait" if v >= cible - 1e-12 else f"ne le respecterait pas (écart de {_pct(cible - v)})"
+            anomalies.append({**base, "regle": "eis_minimum_a_verifier", "valeur": v,
+                              "cle": _cle("eis_minimum_a_verifier", code, designation),
+                              "explication":
+                              f"Établissement désigné d'importance systémique (niveau {designation}, saisi dans les "
+                              f"coussins de fonds propres) : la COBAC peut fixer un rapport de liquidité supérieur de "
+                              f"50 % à la norme, soit {_pct(cible, 0)} ({TEXTE_EIS}). Aucun minimum renforcé n'est "
+                              f"saisi (liquidite.cemac.eis) : vérifier la notification. Au taux de {_pct(cible, 0)}, "
+                              f"le rapport actuel ({_pct(v)} le {d_der}) {couvre}."})
         sortie.append(info)
     return sortie, anomalies, illisibles
 
 
+def _cible_eis(spec):
+    """150 % : la norme de R-93/06 (100 %) majorée de 50 % (art. 17) ; jamais sous le minimum de la banque."""
+    return max(spec["minimum"], REGIMES["cemac"]["ratios"][RATIO_EIS]["minimum"] * (1 + MAJORATION_EIS))
+
+
+def _infos_eis(renforce, spec, eis_auj, annonces, designation):
+    if not renforce:
+        return {}
+    return {"minimum_base": spec["minimum"], "minimum_eis": eis_auj, "designation": designation,
+            "minimum_eis_possible": round(_cible_eis(spec), 4),
+            "minima_annonces": [{"date": str(d), "minimum": m} for d, m in annonces], "texte_eis": TEXTE_EIS}
+
+
 # ── Analyse d'une filiale ────────────────────────────────────────────────────────────────────────────────────
-def analyser(soldes, assiettes, ratios, reg, p, auj, cal=None):
+def analyser(soldes, assiettes, ratios, reg, p, auj, cal=None, eis_cal=None, designation=None, a_confirmer=None):
     devise = reg["devise"]
     par_compte, ill_s = _series(soldes, devise, auj)
     anomalies = []
@@ -558,7 +709,8 @@ def analyser(soldes, assiettes, ratios, reg, p, auj, cal=None):
                               "explication": f"Dernier solde du compte courant à la {reg['banque_centrale']} daté du "
                                              f"{dernier} ({retard} jours ouvrés) : la constitution suivie est en retard "
                                              "sur la réalité."})
-    infos_ratios, anom_ratios, ill_r = analyser_ratios(ratios, reg, p, auj)
+    infos_ratios, anom_ratios, ill_r = analyser_ratios(ratios, reg, p, auj,
+                                                       reg.get("eis") if eis_cal is None else eis_cal, designation)
     anomalies += anom_ratios
     serie = _serie_soldes(par_compte, auj)
     for a in anomalies:
@@ -569,6 +721,7 @@ def analyser(soldes, assiettes, ratios, reg, p, auj, cal=None):
     return {"devise": devise, "banque_centrale": reg["banque_centrale"], "reserves": reserves,
             "coefficients": reg["coefficients"], "texte_reserves": reg["texte_reserves"],
             "texte_ratios": reg["texte_ratios"], "ratios": infos_ratios, "serie_soldes": serie,
+            "a_confirmer": list(a_confirmer if a_confirmer is not None else reg.get("a_confirmer") or []),
             "anomalies": anomalies, "illisibles": ill_s + ill_r}
 
 
@@ -594,6 +747,8 @@ class Liquidite:
         self.cfg = dict(cfg or {})
         self.p = valider_parametres(self.cfg)
         self.regs = {z: valider(z, self.cfg) for z in REGIMES}
+        self.filiales = valider_filiales(self.cfg, self.regs["cemac"]["ratios"][RATIO_EIS]["minimum"])
+        self.designation_de = None     # branché par main : désignation systémique lue dans les coussins
         self.actif = self.cfg.get("actif", True) is not False
         if not self.actif:
             log.warning("liquidité : suivi DÉSACTIVÉ par la configuration (liquidite.actif: false)")
@@ -605,12 +760,17 @@ class Liquidite:
                 "ratios": {k: {"libelle": v["libelle"], "minimum": v["minimum"], "reference": v["reference"]}
                            for k, v in r["ratios"].items()},
                 "calendrier_renseigne": bool(r.get("calendrier")) if zone == "cemac" else None,
+                "eis": [{"depuis": None if d == date.min else str(d), "minimum": m} for d, m in r.get("eis") or []],
                 "marge_alerte": self.p["marge_alerte"], "horizon_jours": self.p["horizon_jours"],
                 "gravite_min": self.p["gravite_min"]}
 
-    async def executer(self, registre, filiale=None, auj=None, zone_de=None, cal=None, cal_de=None):
-        """« cal_de » : fonction asynchrone filiale → calendrier des jours ouvrés de SON pays (sinon « cal »)."""
+    async def executer(self, registre, filiale=None, auj=None, zone_de=None, cal=None, cal_de=None,
+                       designation_de=None):
+        """« cal_de » : fonction asynchrone filiale → calendrier des jours ouvrés de SON pays (sinon « cal ») ;
+        « designation_de » : fonction (filiale, zone, date) → niveau d'importance systémique en vigueur ou None
+        (configuration des coussins de fonds propres)."""
         auj = auj or datetime.now(timezone.utc).date()
+        designation_de = designation_de or self.designation_de
         par_f, erreurs = {}, []
         erreurs_f = []      # les mêmes erreurs, rattachées à leur filiale (tableau prudentiel)
 
@@ -665,10 +825,33 @@ class Liquidite:
             zone = (await zone_de(f_c)) if zone_de else "umoa"
             zone = zone if zone in self.regs else "umoa"
             cal_f = (await cal_de(f_c)) if cal_de else cal
-            r = analyser(b["soldes"], b["assiettes"], b["ratios"], self.regs[zone], self.p, auj, cal_f)
+            reg = self.regs[zone]
+            propre = self.filiales.get(str(f_c)) if f_c is not None else None
+            eis_cal, notes = (propre["eis"], reg["a_confirmer"] + propre["a_confirmer"]) if propre else (None, None)
+            conf = []
+            if propre and zone != "cemac":
+                eis_cal = []
+                conf.append({"regle": "donnee_manquante", "gravite": "elevee", "objet": "configuration_eis",
+                             "cle": _cle("donnee_manquante", "configuration_eis", auj.strftime("%Y-%m")),
+                             "explication": f"Minimum de liquidité renforcé (liquidite.filiales.{f_c}.eis) saisi pour "
+                                            "une filiale de l'UMOA : il relève du règlement COBAC R-2018/03 (CEMAC) "
+                                            "et n'est pas appliqué ; le minimum UMOA se renforce dans "
+                                            "liquidite.umoa.ratios."})
+            try:
+                desig = designation_de(f_c, zone, auj) if designation_de and zone == "cemac" else None
+            except Exception as e:          # une configuration des coussins illisible ne bloque pas la liquidité
+                log.warning("liquidité : désignation systémique de %s illisible : %s", f_c, e)
+                desig = None
+            r = analyser(b["soldes"], b["assiettes"], b["ratios"], reg, self.p, auj, cal_f, eis_cal, desig, notes)
+            for a in conf:
+                lib, grav = REGLES[a["regle"]]
+                r["anomalies"].append({**a, "libelle": lib, "devise": None})
             for a in r["anomalies"]:
                 a["filiale"], a["zone"] = f_c, zone
-                a["cle"] = f"{zone}:{a['cle']}"
+                # les règles des établissements d'importance systémique visent un établissement : la filiale est
+                # dans la clé (deux filiales désignées au même niveau ne partagent pas un écart)
+                propre_f = a["regle"] in ("eis_minimum_a_verifier", "ratio_sous_minimum_annonce") and f_c
+                a["cle"] = f"{zone}:{f_c}:{a['cle']}" if propre_f else f"{zone}:{a['cle']}"
             manque = {"soldes", "assiettes", "ratios"} - b["sources"]
             r.update(filiale=f_c, zone=zone, sources=sorted(b["sources"]), sources_absentes=sorted(manque))
             resultats.append(r)
@@ -699,6 +882,17 @@ def calendrier_demo(today=None):
     k0 = (today - ANCRE_CALENDRIER_DEMO).days // 28 - 26
     return [[str(ANCRE_CALENDRIER_DEMO + timedelta(days=28 * k)),
              str(ANCRE_CALENDRIER_DEMO + timedelta(days=28 * k + 27))] for k in range(k0, k0 + 53)]
+
+
+def config_demo(today=None):
+    """Configuration FICTIVE de démonstration : calendrier BEAC fictif et, pour l'établissement CEMAC désigné
+    d'importance systémique dans la démonstration des coussins, un minimum renforcé du rapport de liquidité de 150 %
+    notifié pour la même date d'effet (R-2018/03, art. 17). Aucune notification réelle."""
+    from .coussins import _ajouter_mois, DELAI_APPLICATION_MOIS
+    today = today or datetime.now(timezone.utc).date()
+    effet = _ajouter_mois(_ajouter_mois(today, -2), DELAI_APPLICATION_MOIS)
+    return {"cemac": {"calendrier": calendrier_demo(today),
+                      "eis": [{"depuis": str(effet), "minimum": 1.0 + MAJORATION_EIS}]}}
 
 
 def generer_demo(entite, today, zone="umoa"):

@@ -25,13 +25,17 @@ type Ratio = {
   readonly ratio: string; readonly libelle_ratio: string; readonly minimum: number; readonly valeur: number | null
   readonly date: string | null; readonly reference: string; readonly pente_jour?: number | null
   readonly franchissement_estime?: string; readonly serie: readonly Point[]
+  // établissement d'importance systémique (CEMAC, R-2018/03, art. 17) : rapport de liquidité seulement
+  readonly minimum_base?: number; readonly minimum_eis?: number | null; readonly designation?: string | null
+  readonly minimum_eis_possible?: number; readonly texte_eis?: string
+  readonly minima_annonces?: readonly { readonly date: string; readonly minimum: number }[]
 }
 type Filiale = {
   readonly filiale: string | null; readonly zone: string; readonly devise: string; readonly banque_centrale: string
   readonly reserves: { readonly courante?: Periode; readonly precedente?: Periode }
   readonly coefficients: Readonly<Record<string, number>>; readonly texte_reserves: string; readonly texte_ratios: string
   readonly ratios: readonly Ratio[]; readonly serie_soldes: readonly { readonly date: string; readonly solde: number }[]
-  readonly sources_absentes: readonly string[]
+  readonly sources_absentes: readonly string[]; readonly a_confirmer?: readonly string[]
 }
 type Etat = {
   readonly le: string; readonly filiales: readonly Filiale[]; readonly anomalies: readonly Anomalie[]
@@ -86,6 +90,30 @@ function milliards(v: number): string {
 }
 
 const MS_JOUR = 86400000
+const NIVEAUX: Record<string, string> = { faible: 'faible', moyen: 'moyenne', eleve: 'élevée' }
+
+function renforce(r: Ratio): boolean {
+  return r.minimum_eis != null && r.minimum_base != null && r.minimum_eis > r.minimum_base
+}
+
+// Établissement d'importance systémique : minimum renforcé en vigueur, annoncé, ou à vérifier
+function NoteEis({ r }: { r: Ratio }): JSX.Element | null {
+  if (r.minimum_base == null) return null
+  const annonces = r.minima_annonces ?? []
+  const lignes: string[] = []
+  if (renforce(r)) lignes.push(`${r.libelle_ratio} : minimum renforcé de ${pct(r.minimum_eis, 0)} notifié par la COBAC au lieu de ${pct(r.minimum_base, 0)} (${r.texte_eis ?? ''}).`)
+  annonces.forEach(a => lignes.push(`Au ${a.date} : minimum renforcé de ${pct(a.minimum, 0)} notifié pour le ${r.libelle_ratio.toLowerCase()}.`))
+  if (r.designation && r.minimum_eis == null && annonces.length === 0) {
+    lignes.push(`Établissement désigné d’importance systémique ${NIVEAUX[r.designation] ?? r.designation} : la COBAC peut porter le minimum à ${pct(r.minimum_eis_possible, 0)} (${r.texte_eis ?? ''}) ; aucun minimum renforcé n’est saisi.`)
+  }
+  if (lignes.length === 0) return null
+  return (
+    <div className="mt-3 rounded-lg border border-line px-3 py-2 text-xs">
+      <div className="label">Importance systémique</div>
+      {lignes.map(l => <p key={l} className="mt-1">{l}</p>)}
+    </div>
+  )
+}
 
 function proche(r: Ratio, horizon: number): boolean {
   if (!r.franchissement_estime || !r.date) return false
@@ -241,11 +269,13 @@ function BlocRatios({ f, marge, horizon }: { f: Filiale; marge: number; horizon:
             <tr key={r.ratio} className="border-t border-line align-top">
               <th scope="row" className="py-1 font-normal">{r.libelle_ratio}<div className="text-[11px] text-muted">{r.reference}{r.date ? ` · ${r.date}` : ' · aucune valeur'}</div></th>
               <td className="whitespace-nowrap pl-3 text-right"><Badge tone={tonRatio(r, marge, horizon)}>{pct(r.valeur)}</Badge></td>
-              <td className="whitespace-nowrap pl-3 text-right tabular-nums">{pct(r.minimum, 0)}</td>
+              <td className="whitespace-nowrap pl-3 text-right tabular-nums">{pct(r.minimum, 0)}{renforce(r) ? <div className="text-[11px] text-muted">renforcé</div> : null}</td>
               <td className="whitespace-nowrap pl-3 text-right text-xs tabular-nums">{r.pente_jour == null ? '—' : `${num(r.pente_jour * PCT, POINTS_PAR_JOUR)} pt/j`}{proche(r, horizon) ? <div className="text-bad">minimum vers le {r.franchissement_estime}</div> : null}</td>
             </tr>))}
         </tbody>
       </table>
+      {f.ratios.map(r => <NoteEis key={`eis:${r.ratio}`} r={r} />)}
+      {(f.a_confirmer ?? []).length > 0 && <p className="mt-2 text-xs text-muted">À confirmer : {(f.a_confirmer ?? []).join(' ; ')}.</p>}
     </Card>
   )
 }

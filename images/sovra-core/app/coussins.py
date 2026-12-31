@@ -72,7 +72,7 @@ OBLIGATIONS_EIS_CEMAC = [
     "plan de redressement adopté par l'organe délibérant, mis à jour au moins une fois par an et remis à la COBAC au "
     "plus tard le 1er mars (art. 19 à 21) ; la COBAC peut exiger des modifications, dont la suspension de dividendes",
     "en cas de manquement, compte rendu mensuel de la mise en œuvre du plan (art. 22)",
-    "la COBAC peut fixer un rapport de liquidité supérieur de 50 % à la norme du règlement R-93/06 (art. 17)",
+    "la COBAC peut fixer un rapport de liquidité supérieur de 50 % à la norme du règlement R-93/06 (art. 17) ; SOVRA applique le minimum notifié saisi dans la liquidité réglementaire (liquidite.cemac.eis)",
     "déclarations supplémentaires sur les risques, les fonds propres et la liquidité, selon le Secrétariat général (art. 18)",
 ]
 REGIMES = {
@@ -353,6 +353,32 @@ def niveau_du_taux(t):
     return next((n for n, v in NIVEAUX_CEMAC.items() if abs(v - t) < EPS), None)
 
 
+def _niveaux_depuis_taux(cal_sys):
+    """Un taux saisi seul vaut désignation : le niveau le plus élevé dont le taux ne dépasse pas le taux saisi (un
+    relèvement de l'article 16 part d'un niveau) ; un taux nul y met fin ; sous 1 %, aucun niveau ne correspond."""
+    out = []
+    for d, t in cal_sys:
+        n = "aucun" if t <= EPS else max((k for k, v in NIVEAUX_CEMAC.items() if v <= t + EPS),
+                                         key=NIVEAUX_CEMAC.get, default=None)
+        if n and (out or n != "aucun"):
+            out.append((d, n, "taux"))
+    return out
+
+
+def designation(reg, propre, d):
+    """Niveau d'importance systémique (R-2018/03) en vigueur à la date d pour une filiale CEMAC, ou None."""
+    if reg.get("zone") != "cemac":
+        return None
+    propre = propre or {}
+    cal_sys = propre.get("systemique", reg["systemique"])
+    if not isinstance(cal_sys, list):
+        cal_sys = _systemique(cal_sys, "systemique")
+    if propre.get("taux_saisi"):       # même correction que l'analyse : sous 1 %, 1 % retenu
+        cal_sys = [(dd, controle_taux_cemac(t)[0]) for dd, t in cal_sys]
+    niveaux = propre.get("niveaux", [] if "systemique" in propre else reg.get("niveaux") or [])
+    return niveau_a(niveaux or _niveaux_depuis_taux(cal_sys), d)
+
+
 def controle_taux_cemac(t, qui=""):
     """(taux retenu, note) pour un taux CEMAC saisi sans niveau : sous 1 % il serait moins strict que toute
     désignation (1 % retenu) ; au-delà de 3,5 % il est compté en entier (plus strict) mais à confirmer ; entre les
@@ -581,8 +607,7 @@ def analyser(solvabilite, distributions, pays, reg, p, auj, propre=None, sources
         cal_sys = corrige
     systemique = taux_a(cal_sys, auj)
     if reg["zone"] == "cemac" and not niveaux:
-        # un taux saisi seul qui correspond exactement à un niveau vaut désignation (libellé, obligations)
-        niveaux = [(d, niveau_du_taux(t) or "aucun", "taux") for d, t in cal_sys if t > EPS and niveau_du_taux(t)] or []
+        niveaux = _niveaux_depuis_taux(cal_sys)
     niv_auj = niveau_a(niveaux, auj)
     a_venir = [(d, n, o) for d, n, *rest in niveaux for o in [rest[0] if rest else "depuis"] if d > auj]
     infos_sys = {"niveau": niv_auj, "niveau_libelle": LIBELLES_NIVEAUX.get(niv_auj) if niv_auj else None,
@@ -902,6 +927,11 @@ class Coussins:
         if not self.actif:
             log.warning("coussins : contrôle DÉSACTIVÉ par la configuration (coussins.actif: false)")
 
+    def designation(self, filiale, zone, d):
+        """Niveau d'importance systémique en vigueur (lu par la liquidité réglementaire, art. 17 de R-2018/03)."""
+        reg = self.regs.get(zone)
+        return designation(reg, self.filiales.get(str(filiale)) if filiale is not None else None, d) if reg else None
+
     async def executer(self, registre, filiale=None, auj=None, zone_de=None):
         auj = auj or datetime.now(timezone.utc).date()
         par_f, erreurs, erreurs_f = {}, [], []
@@ -998,8 +1028,8 @@ def config_demo(today, zone="umoa"):
     du taux contracyclique à 1 % annoncée à cinq mois. CEMAC : désignation « importance systémique faible » notifiée
     il y a deux mois (R-2018/03), applicable trois mois après. Aucune désignation réelle."""
     if zone == "cemac":
-        # établissement désigné d'importance systémique faible, notifié il y a deux mois : surcharge de 1 % dans un mois
-    # environ (le jour exact suit la date de démarrage du service de démonstration)
+        # établissement désigné d'importance systémique faible, notifié il y a deux mois : surcharge de 1 % dans un
+        # mois environ (le jour exact suit la date de démarrage du service de démonstration)
         notif = _ajouter_mois(today, -2)
         return {"cemac": {"niveau_systemique": [{"niveau": "faible", "notification": str(notif)}]}}
     effet = (today.replace(day=1) + timedelta(days=160)).replace(day=1)

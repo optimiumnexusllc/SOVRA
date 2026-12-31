@@ -207,10 +207,9 @@ async def lifespan(app):
     STATE["creances"] = STATE["chaines"].creances = Creances(bank.get("creances"))
     STATE["chaines"].zone_de = _zone_de
     from .liquidite import Liquidite
-    from .liquidite import calendrier_demo
+    from .liquidite import config_demo as _liquidite_demo
     STATE["liquidite"] = STATE["chaines"].liquidite = Liquidite(
-        bank.get("liquidite") if bank.get("liquidite") is not None else
-        ({"cemac": {"calendrier": calendrier_demo()}} if settings.DEMO else None))
+        bank.get("liquidite") if bank.get("liquidite") is not None else (_liquidite_demo() if settings.DEMO else None))
     from .grands_risques import GrandsRisques
     STATE["grands_risques"] = STATE["chaines"].grands_risques = GrandsRisques(bank.get("grands_risques"))
     from .solvabilite import Solvabilite
@@ -244,6 +243,8 @@ async def lifespan(app):
         bank.get("coussins") if bank.get("coussins") is not None else
         (_coussins_demo(datetime.now(timezone.utc).date(), settings.DEMO_ZONE) if settings.DEMO else None),
         {z: r["minima"] for z, r in STATE["solvabilite"].regs.items()})
+    # la liquidité lit la désignation systémique saisie dans les coussins (R-2018/03, art. 17)
+    STATE["liquidite"].designation_de = STATE["coussins"].designation
     from .immobilisations import Immobilisations
     STATE["immobilisations"] = STATE["chaines"].immobilisations = Immobilisations(bank.get("immobilisations"))
     from .parties_liees import PartiesLiees

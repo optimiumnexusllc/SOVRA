@@ -5,7 +5,7 @@ id: cemac
 nom: "Pack réglementaire CEMAC"
 zone: "Communauté Économique et Monétaire de l'Afrique Centrale (Cameroun, Centrafrique, Congo, Gabon, Guinée équatoriale, Tchad)"
 autorites: ["BEAC", "COBAC", "ANIF (dans chaque État)", "GABAC", "CNEF (dans chaque État)"]
-version: "2026.12.3"
+version: "2026.12.4"
 veille_le: "2026-12-02"
 devise: XAF
 avertissement: >-
@@ -27,7 +27,7 @@ references:
   - {code: COBAC-R-2025-02, titre: "Règlement COBAC R-2025/02 du 10 décembre 2025 portant fixation du capital social minimum des établissements de crédit", date: "2025-12-10", autorite: COBAC, domaine: prudentiel, statut: en_vigueur,
      note: "Porte le capital social minimum des banques de 10 à 25 milliards de FCFA, entrée en vigueur au 1er janvier 2026 ; vérifier les délais de mise en conformité accordés."}
   - {code: COBAC-R-2010-02, titre: "Règlement COBAC R-2010/02 relatif à la division des risques, modifié par le règlement COBAC R-2020/01 du 15 avril 2020", date: "2010-09-22", autorite: COBAC, domaine: prudentiel, statut: en_vigueur}
-  - {code: COBAC-R-93-06, titre: "Règlement COBAC R-93/06 relatif à la liquidité des établissements de crédit (rapport de liquidité, modifié par R-94/01)", date: "1993", autorite: COBAC, domaine: prudentiel, statut: en_vigueur, note: "Rapport minimum de 100 % entre disponibilités et exigibilités à moins d'un mois ; suivi par SOVRA (docs/liquidite-reglementaire.md). Vérifier qu'aucun règlement plus récent ne s'y substitue."}
+  - {code: COBAC-R-93-06, titre: "Règlement COBAC R-93/06 relatif à la liquidité des établissements de crédit (rapport de liquidité, modifié par R-94/01)", date: "1993", autorite: COBAC, domaine: prudentiel, statut: en_vigueur, note: "Rapport minimum de 100 % entre disponibilités et exigibilités à moins d'un mois (la COBAC peut le porter à 150 % pour un établissement d'importance systémique, R-2018/03 art. 17) ; suivi par SOVRA (docs/liquidite-reglementaire.md). Vérifier qu'aucun règlement plus récent ne s'y substitue."}
   - {code: COBAC-R-93-07, titre: "Règlement COBAC R-93/07 relatif au coefficient de transformation à long terme", date: "1993", autorite: COBAC, domaine: prudentiel, statut: en_vigueur, note: "Coefficient au moins égal à 50 % ; suivi par SOVRA."}
   - {code: BEAC-D-02-CPM-2016, titre: "Décision n°02/CPM/2016 relative au dispositif des réserves obligatoires dans la CEMAC", date: "2016", autorite: BEAC, domaine: prudentiel, statut: en_vigueur, note: "Coefficients fixés par le Comité de Politique Monétaire : 6,50 % sur les exigibilités à vue et 4,00 % à terme, maintenus le 14 décembre 2026 ; calendrier des périodes de constitution publié chaque année par la BEAC."}
   - {code: COBAC-R-2018-01, titre: "Règlement COBAC R-2018/01 relatif à la classification, à la comptabilisation et au provisionnement des créances", date: "2018", autorite: COBAC, domaine: risques, statut: en_vigueur}
@@ -103,7 +103,7 @@ domaines:
       - "Risque de taux (docs/risque-de-taux.md) : impasses par bande de refixation, six chocs de la méthode standard de Bâle, perte de valeur économique rapportée au seuil de repérage de 15 % des fonds propres de base (aucun seuil local trouvé : la banque peut seulement l'abaisser) ; chocs du franc CFA à paramétrer ; mesures à quatre yeux."
       - "Grands risques (docs/grands-risques.md) : expositions retenues agrégées par groupe de clients liés, limite individuelle de 25 % et limite globale de 800 % des fonds propres nets (R-2010/02 modifié par R-2020/01), grands risques à partir de 10 %, engagements sur les parties liées ; mesures à quatre yeux."
       - "Coussins de fonds propres (docs/coussins-de-fonds-propres.md) : niveau d'importance systémique notifié par la COBAC (faible, moyen, élevé) traduit en surcharge de 1 %, 1,5 % ou 2,5 % trois mois après la notification, relèvement de l'article 16 au plus 3,5 %, hausse annoncée et obligations du plan de redressement rappelées ; mesures à quatre yeux."
-      - "Liquidité réglementaire (docs/liquidite-reglementaire.md) : rapport de liquidité (R-93/06) et coefficient de transformation (R-93/07) suivis chaque jour ; réserves obligatoires suivies sur le compte courant à la BEAC selon le calendrier de constitution saisi par la banque."
+      - "Liquidité réglementaire (docs/liquidite-reglementaire.md) : rapport de liquidité (R-93/06) et coefficient de transformation (R-93/07) suivis chaque jour ; réserves obligatoires suivies sur le compte courant à la BEAC selon le calendrier de constitution saisi par la banque ; minimum renforcé du rapport de liquidité notifié à un établissement d'importance systémique (R-2018/03, art. 17, jusqu'à 150 %) appliqué, ou à vérifier si la banque est désignée."
     vigilance:
       - "Normes chiffrées non préremplies dans ce pack : elles ont évolué par paliers et doivent être confirmées par la direction des risques."
 

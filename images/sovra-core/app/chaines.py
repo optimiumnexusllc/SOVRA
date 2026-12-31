@@ -1772,9 +1772,10 @@ CREANCES = {
 
 # ══ Chaîne 11 : liquidité réglementaire (réserves obligatoires et ratios de liquidité) ═══════
 REGLES_LIQUIDITE = ["reserves_insuffisantes", "reserves_a_risque", "exigence_divergente", "ratio_sous_minimum",
-                    "ratio_franchissement_projete", "ratio_marge_faible", "ratio_incoherent", "donnee_manquante",
-                    "donnee_perimee", "autre"]
-REGLES_LIQ_SEVERES = ("reserves_insuffisantes", "reserves_a_risque", "ratio_sous_minimum", "ratio_franchissement_projete")
+                    "ratio_franchissement_projete", "ratio_marge_faible", "ratio_incoherent", "ratio_sous_minimum_annonce",
+                    "eis_minimum_a_verifier", "donnee_manquante", "donnee_perimee", "autre"]
+REGLES_LIQ_SEVERES = ("reserves_insuffisantes", "reserves_a_risque", "ratio_sous_minimum", "ratio_franchissement_projete",
+                      "ratio_sous_minimum_annonce")
 MESURES_LIQUIDITE = ["refinancement_banque_centrale", "emprunt_interbancaire", "cession_titres",
                      "ralentissement_credits", "correction_donnees", "aucune_mesure"]
 MESURES_MONTANT = ("refinancement_banque_centrale", "emprunt_interbancaire", "cession_titres")
