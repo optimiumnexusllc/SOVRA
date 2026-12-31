@@ -28,6 +28,7 @@ L'article 17 du règlement COBAC R-2018/03 permet à la COBAC de fixer, pour un 
 - La désignation lue par la liquidité applique la même correction que les coussins (taux de filiale sous 1 % porté à 1 %) ; un taux relevé (art. 16) vaut désignation au niveau dont il part.
 - Les clés des deux nouveaux écarts contiennent la filiale ; celle de l'écart « à vérifier » ne change plus au 1er janvier.
 - Un retour à la norme annoncé n'est plus traité comme un minimum renforcé.
+- Test de l'attaque par fréquence (3.23) rendu déterministe : les ex aequo dépendaient du hachage aléatoire des chaînes (38 % à 52 % selon l'exécution, échec ponctuel en CI) ; il mesure désormais 46 % avant brouillage et 2 % après, quel que soit le hachage.
 
 ### Vérifié
 

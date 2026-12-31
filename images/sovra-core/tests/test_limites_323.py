@@ -53,7 +53,8 @@ def _corpus(n_passages=600, vocab=4000, mots=120, graine=7):
 def _attaque_frequence(jetons_par_passage, mots_v, emp_seau):
     """L'attaquant (administrateur de la base) classe les seaux par fréquence documentaire et les associe, rang
     pour rang, aux mots les plus fréquents de la langue. Taux de réussite sur les 50 mots les plus fréquents."""
-    df = collections.Counter(t for js in jetons_par_passage for t in set(js))
+    # ordre déterministe (sinon les ex aequo dépendent du hachage aléatoire des chaînes et le taux varie)
+    df = collections.Counter(t for js in jetons_par_passage for t in sorted(set(js)))
     classes = [t for t, _ in df.most_common(50)]
     return sum(1 for i, t in enumerate(classes) if t in emp_seau(mots_v[i])) / 50
 
