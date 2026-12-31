@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, ArrowLeftRight, Umbrella, Waves, Siren, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, ArrowLeftRight, Umbrella, Handshake, Waves, Siren, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -41,11 +41,12 @@ import Concentration from './pages/Concentration'
 import Intrajournalier from './pages/Intrajournalier'
 import Levier from './pages/Levier'
 import Coussins from './pages/Coussins'
+import PartiesLiees from './pages/PartiesLiees'
 
 // pages de pilotage : rôles qui les voient (les mêmes que l'API)
 const PRUDENTIEL: readonly string[] = ['direction', 'conformite', 'responsable', 'analyste-risque']
 const ROLES_PILOTAGE: Readonly<Record<string, readonly string[]>> = {
-  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL,
+  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL,
 }
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
@@ -78,6 +79,7 @@ const NAV = [
   { id: 'intrajournalier', label: 'Liquidité intrajournalière', icon: Clock, section: 'Métier' },
   { id: 'levier', label: 'Ratio de levier', icon: Percent, section: 'Métier' },
   { id: 'coussins', label: 'Coussins de fonds propres', icon: Umbrella, section: 'Métier' },
+  { id: 'parties-liees', label: 'Parties liées', icon: Handshake, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -163,6 +165,7 @@ export default function App({ config }: { config: Config }) {
       case 'intrajournalier': return <Intrajournalier />
       case 'levier': return <Levier />
       case 'coussins': return <Coussins />
+      case 'parties-liees': return <PartiesLiees />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

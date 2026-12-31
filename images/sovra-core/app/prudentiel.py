@@ -1,7 +1,7 @@
 """SOVRA Core — tableau de bord prudentiel : vue unique de la direction, par filiale.
 
-Assemble, SANS RIEN RECALCULER, les résultats des onze contrôles prudentiels de SOVRA (risques de change, de taux,
-opérationnel, de concentration, liquidité intrajournalière, levier recalculé et coussins compris) :
+Assemble, SANS RIEN RECALCULER, les résultats des douze contrôles prudentiels de SOVRA (risques de change, de taux,
+opérationnel, de concentration, liquidité intrajournalière, levier recalculé, coussins et parties liées compris) :
   • solvabilité (app/solvabilite.py) — ratios de fonds propres et de levier ;
   • liquidité réglementaire (app/liquidite.py) — réserves obligatoires et ratios de liquidité ;
   • grands risques (app/grands_risques.py) — division des risques ;
@@ -31,6 +31,7 @@ DOMAINES = {
     "intrajournalier": {"libelle": "Liquidité intrajournalière", "page": "intrajournalier", "chaine": "intrajournalier"},
     "levier": {"libelle": "Ratio de levier recalculé", "page": "levier", "chaine": "levier"},
     "coussins": {"libelle": "Coussins de fonds propres", "page": "coussins", "chaine": "coussins"},
+    "parties_liees": {"libelle": "Parties liées", "page": "parties-liees", "chaine": "parties_liees"},
 }
 ETATS = ("conforme", "vigilance", "alerte", "indisponible")
 LIBELLES_ETATS = {"conforme": "Conforme", "vigilance": "Vigilance", "alerte": "Alerte", "indisponible": "Indisponible"}
@@ -152,6 +153,13 @@ def indicateur(dom, bloc):
                           f"{_seuil(bloc.get('minimum'))}" + (" (référence de Bâle, indicative)" if bloc.get("indicatif") else "")
                           + (f" ; ratio déclaré {_fp(bloc['ratio_declare'])}" if bloc.get("ratio_declare") is not None else ""),
                 "brut": bloc["ratio"], "minimum": bloc.get("minimum")}
+    if dom == "parties_liees":
+        if bloc.get("ratio") is None:
+            return None
+        from .parties_liees import _pct as _pct_haut     # arrondi vers le haut à côté d'une limite maximale
+        return {"libelle": f"Engagements / {bloc.get('fonds_propres_libelle') or 'fonds propres'}",
+                "valeur": _pct_haut(bloc["ratio"]), "detail": f"limite {_seuil(bloc.get('limite'))} ; arrêté du "
+                f"{bloc.get('date_arrete') or '—'}", "brut": bloc["ratio"], "limite": bloc.get("limite")}
     if dom == "coussins":
         if bloc.get("ratio_disponible") is None:
             return None

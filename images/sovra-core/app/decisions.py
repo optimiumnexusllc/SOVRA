@@ -116,6 +116,9 @@ DEFAUT = {
         # coussins de fonds propres (suspension ou réduction d'une distribution, plan de conservation, renforcement du
         # CET1, ou aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
         "decision_coussins": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # parties liées (régularisation par le conseil, réduction, alignement des conditions, déduction, ou aucune
+        # mesure face à un écart grave) : une personne hors du dossier, puis la direction
+        "decision_parties_liees": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -148,6 +151,7 @@ LIBELLES_TYPES = {
     "decision_intrajournalier": "Mesure de liquidité intrajournalière",
     "decision_levier": "Mesure de ratio de levier",
     "decision_coussins": "Mesure sur les coussins et les distributions",
+    "decision_parties_liees": "Mesure sur un engagement envers une partie liée",
     "autre": "Action", "*": "Autres demandes"}
 
 

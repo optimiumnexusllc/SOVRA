@@ -2,6 +2,61 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.62.0 — Engagements sur parties liées
+
+Nouveau module prudentiel. Documentation : [docs/parties-liees.md](docs/parties-liees.md). Contenu paraphrasé, pas un avis juridique.
+
+### Ce qui est livré
+- **Limite globale** des engagements sur les actionnaires, administrateurs, dirigeants, personnel et entreprises liées :
+  - UMOA : créances brutes, au plus 20 % des fonds propres effectifs (état EP 38) ;
+  - CEMAC : engagements pondérés, au plus 15 % des fonds propres nets (règlement COBAC R-93/13) ;
+  - exclusions : établissements de crédit, État actionnaire en CEMAC, titres publics en UMOA sur option (avis temporaire de la BCEAO, désactivé par défaut).
+- **Déduction des fonds propres nets (CEMAC)** au-delà de 5 % par contrepartie visée, avec son effet sur la solvabilité.
+- **Autorisation du conseil** exigée pour les actionnaires, administrateurs et dirigeants ; la banque peut ajouter des catégories, jamais en retirer.
+- **Conditions de marché** : taux comparé à la grille clientèle, personnel dispensé par défaut.
+- **Engagements douteux** sur une partie liée ; limite individuelle interne facultative ; simulation d'un nouvel engagement.
+- **Confidentialité** : les contreparties sont identifiées par code interne, aucun nom n'est lu.
+- **Dossier « Parties liées » (PLI)** :
+  - mesure décidée à quatre yeux : régularisation par le conseil, réduction, alignement des conditions, déduction… ;
+  - signataires extérieurs à la partie liée ;
+  - ouverture automatique sans doublon.
+- **Tableau de bord prudentiel** : douzième domaine. **Console** : page « Parties liées ».
+- **Connecteur** : opération `parties_liees` du profil `expositions_risques`.
+
+### Corrigé après relecture indépendante
+- **Lignes d'une même contrepartie** : regroupées en un seul écart par contrepartie et nature. Avant, le second écart et son montant ne parvenaient à aucun dossier.
+- **Codes proches** (« ACT 001 », « ACT/001 ») : plus jamais confondus dans les clés.
+- **Arrêté partiel** : un arrêté manifestement incomplet ne remplace plus l'arrêté complet, ce qui pouvait masquer un dépassement de limite.
+- **Taux et droits de vote** :
+  - exigés en fraction ; un pourcentage n'est plus comparé à une fraction ;
+  - un champ secondaire illisible n'écarte plus l'encours de la limite.
+- **Devises** : une ligne dans une autre devise reste contrôlée (autorisation, conditions, classement).
+- **Déduction** : une contrepartie déclarée sous plusieurs catégories est jugée selon la plus contraignante, quel que soit l'ordre des lignes.
+- **Simulation** :
+  - elle retrouve toute contrepartie, pas seulement les 50 premières ;
+  - elle signale une déduction indéterminée et la limite individuelle.
+- **UMOA** : la norme porte sur les créances brutes ; un encours pondéré ne la desserre plus.
+- **Affichage** :
+  - ratio arrondi vers le haut dans le tableau prudentiel ;
+  - limite affichée exactement ;
+  - solvabilité et droits de vote tronqués.
+- **Lecture des sources** :
+  - une lecture tronquée qui couvre l'arrêté jugé ne bloque plus les dossiers ;
+  - une seconde source réussie efface l'échec de la première.
+- **Autres** :
+  - devise des fonds propres prise sur les lignes retenues ;
+  - pas d'alerte de limite quand il n'y a aucun engagement ;
+  - historique limité aux fonds propres récents ;
+  - doublons signalés avec une gravité élevée.
+
+### Vérifié
+- Suites de tests du cœur et de l'outillage, lint Python et YAML, compilation et tests de la console, accessibilité, captures UMOA, CEMAC et marque blanche.
+
+### Limites connues
+- La catégorie de chaque contrepartie est reprise de la banque : les liens entre personnes et entreprises ne sont pas reconstitués.
+- Un code agrégé (« tout le personnel ») fausse la déduction et la limite individuelle : un code par personne est attendu.
+- SOVRA ne sait pas si la déclaration a déjà opéré la déduction.
+
 ## 3.61.0 — Coussins de fonds propres et distributions
 
 Nouveau module prudentiel. Documentation : [docs/coussins-de-fonds-propres.md](docs/coussins-de-fonds-propres.md). Contenu paraphrasé, pas un avis juridique.

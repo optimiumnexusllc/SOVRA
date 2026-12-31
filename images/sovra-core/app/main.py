@@ -244,6 +244,8 @@ async def lifespan(app):
         bank.get("coussins") if bank.get("coussins") is not None else
         (_coussins_demo(datetime.now(timezone.utc).date(), settings.DEMO_ZONE) if settings.DEMO else None),
         {z: r["minima"] for z, r in STATE["solvabilite"].regs.items()})
+    from .parties_liees import PartiesLiees
+    STATE["parties_liees"] = STATE["chaines"].parties_liees = PartiesLiees(bank.get("parties_liees"))
     from . import resistance as _resistance
     (STATE["resistance_scenarios"], STATE["resistance_illustratifs"],
      STATE["resistance_actif"]) = _resistance.valider(bank.get("resistance"))
@@ -262,7 +264,8 @@ async def lifespan(app):
                            decision_transmission=chaine_hook, decision_change=chaine_hook,
                            decision_taux=chaine_hook, decision_operationnel=chaine_hook,
                            decision_concentration=chaine_hook, decision_intrajournalier=chaine_hook,
-                           decision_levier=chaine_hook, decision_coussins=chaine_hook)
+                           decision_levier=chaine_hook, decision_coussins=chaine_hook,
+                           decision_parties_liees=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -2750,7 +2753,8 @@ async def _prudentiel_resultats(force=False):
                   "concentration": lambda: S["concentration"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "intrajournalier": lambda: S["intrajournalier"].executer(tools.REGISTRY, None, zone_de=_zone_de),
                   "levier": lambda: S["levier"].executer(tools.REGISTRY, None, zone_de=_zone_de),
-                  "coussins": lambda: S["coussins"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
+                  "coussins": lambda: S["coussins"].executer(tools.REGISTRY, None, zone_de=_zone_de),
+                  "parties_liees": lambda: S["parties_liees"].executer(tools.REGISTRY, None, zone_de=_zone_de)}
         actifs = {d: f for d, f in appels.items() if getattr(S[d], "actif", True)}
         sorties = await asyncio.gather(*(asyncio.wait_for(f(), _PRUD_DELAI_S) for f in actifs.values()),
                                        return_exceptions=True)
@@ -2762,7 +2766,7 @@ async def _prudentiel_resultats(force=False):
             res[d] = x
         # risques de change, de taux et opérationnel NON RACCORDÉS (aucune source) : domaines non suivis par cette
         # instance, plutôt qu'« indisponibles » sur chaque filiale après la mise à jour
-        for dom in ("change", "taux", "operationnel", "concentration", "intrajournalier", "levier", "coussins"):
+        for dom in ("change", "taux", "operationnel", "concentration", "intrajournalier", "levier", "coussins", "parties_liees"):
             c = res.get(dom)
             if isinstance(c, dict) and not c.get("filiales") and all(str(e).startswith("aucune source")
                                                                    for e in c.get("erreurs") or []) \
@@ -2770,7 +2774,7 @@ async def _prudentiel_resultats(force=False):
                 res.pop(dom)
         dossiers = []
         for ch_id in ("solvabilite", "liquidite", "grands_risques", "creances", "change", "taux", "operationnel",
-                      "concentration", "intrajournalier", "levier", "coussins"):
+                      "concentration", "intrajournalier", "levier", "coussins", "parties_liees"):
             dossiers += [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": ch_id})
                          if d.get("did") and not d.get("illisible")]
         r = {"_t": _t.time(), "resultats": res, "dossiers": dossiers}
@@ -3320,6 +3324,109 @@ async def levier_simuler(body: _SimulerLevier, user=Depends(auth.require(*LEVIER
         raise HTTPException(404, "aucun contrôle du levier pour cette filiale")
     res = simuler(f, body.exposition, body.facteur_conversion, body.variation_fonds_propres)
     await audit.record("levier.simulation", user.get("name"), None, sous_minimum=res.get("sous_minimum"))
+    return res
+
+
+# ── Engagements sur parties liées (limite globale, déduction, autorisation, conditions) ─────────────────────────────────────
+PARTIES_LIEES_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_PLI_CACHE, _PLI_VERROU = {}, asyncio.Lock()
+
+
+async def _parties_liees_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _PLI_VERROU:
+        r = _PLI_CACHE.get(f or "*")
+        if not r or (force and _t.time() - r["_t"] > 60) or _t.time() - r["_t"] > _CONTROLE_CACHE_S:
+            r = await S["parties_liees"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _PLI_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/parties-liees")
+async def parties_liees_etat(force: bool = False, user=Depends(auth.require(*PARTIES_LIEES_ROLES))):
+    """Engagements sur parties liées rapportés aux fonds propres, limite globale, déduction (CEMAC), contreparties par
+    code interne, autorisations, conditions, historique, écarts et dossiers."""
+    r = await _parties_liees_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "parties_liees"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "parties_liees"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_parties_liees
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_parties_liees(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("parties_liees.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "date": r["date"], "erreurs": r.get("erreurs") or [], "actif": S["parties_liees"].actif,
+            "parametres": {k: S["parties_liees"].p[k] for k in ("marge_points", "tolerance_taux", "exclure_titres_publics", "personnel_conditions_exemptees", "gravite_min")},
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies"} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirPartiesLiees(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/parties-liees/ouvrir")
+async def parties_liees_ouvrir(body: _OuvrirPartiesLiees,
+                              user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _parties_liees_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_parties_liees
+    donnees = donnees_parties_liees(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "parties_liees"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("parties_liees", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+class _SimulerPartiesLiees(BaseModel):
+    filiale: str | None = Field(default=None, max_length=80)
+    montant: float = Field(gt=0, le=1e15)
+    categorie: str = Field(default="actionnaire", max_length=40)
+    droits_vote: float | None = Field(default=None, ge=0, le=1)
+    contrepartie: str | None = Field(default=None, max_length=80)
+
+
+@app.post("/api/parties-liees/simuler")
+async def parties_liees_simuler(body: _SimulerPartiesLiees, user=Depends(auth.require(*PARTIES_LIEES_ROLES))):
+    """Effet d'un nouvel engagement sur une partie liée sur la limite globale et la déduction. Ne modifie rien."""
+    from .parties_liees import simuler
+    r = await _parties_liees_calcul(user)
+    f = next((x for x in r["filiales"] if groupe.dans_filiale_active(user, x.get("filiale"))
+              and (body.filiale is None or _normaliser_filiale(x.get("filiale")) == _normaliser_filiale(body.filiale))),
+             None)
+    if f is None:
+        raise HTTPException(404, "aucun calcul des parties liées pour cette filiale")
+    res = simuler(f, S["parties_liees"].regs[f["zone"]], body.montant, body.categorie, body.droits_vote,
+                  body.contrepartie)
+    await audit.record("parties_liees.simulation", user.get("name"), None, depasse=res.get("depasse"))
     return res
 
 

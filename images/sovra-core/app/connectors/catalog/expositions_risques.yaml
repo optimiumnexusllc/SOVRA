@@ -36,6 +36,11 @@
 #     (dividende, rachat, remuneration_variable, coupon), sa date, son montant et son statut (proposee, approuvee,
 #     versee), sa référence (identifiant stable de la distribution, pour ne compter que sa dernière étape), dans la
 #     devise des fonds propres ; aucun bénéficiaire nominatif n'est lu ;
+#   • parties_liees : à chaque arrêté, chaque engagement sur une partie liée, identifiée par un CODE INTERNE (jamais
+#     son nom) : catégorie (actionnaire, administrateur, dirigeant, personnel, commissaire_aux_comptes,
+#     entreprise_liee, etablissement_credit, etat_actionnaire), droits de vote d'un actionnaire (fraction), nature
+#     (credit, garantie, titre, titre_public, autre), encours et encours pondéré, taux consenti et taux de la grille
+#     clientèle pour le même produit, référence de l'autorisation du conseil, classement (sain, douteux…) ;
 #   • expositions_pays (facultatif) : à chaque arrêté, les actifs pondérés du risque de crédit ventilés par pays de
 #     l'exposition (code ISO à deux lettres), pour pondérer les taux contracycliques.
 # La reconnaissance et la recette de mise en service vérifient le résultat avant activation (quatre yeux).
@@ -114,6 +119,16 @@ modes:
         reponse: {racine: A_RENSEIGNER}
         correspondance: {date: A_RENSEIGNER, nature: A_RENSEIGNER, montant: A_RENSEIGNER, statut: A_RENSEIGNER,
                          exercice: A_RENSEIGNER, reference: A_RENSEIGNER, devise: A_RENSEIGNER}
+      parties_liees:
+        capacite: risques.parties_liees
+        parametres: [{nom: depuis}]
+        requete_http: {methode: GET, chemin: A_RENSEIGNER}
+        reponse: {racine: A_RENSEIGNER}
+        correspondance: {date_arrete: A_RENSEIGNER, contrepartie: A_RENSEIGNER, categorie: A_RENSEIGNER,
+                         nature: A_RENSEIGNER, montant: A_RENSEIGNER, montant_pondere: A_RENSEIGNER,
+                         droits_vote: A_RENSEIGNER, taux: A_RENSEIGNER, taux_reference: A_RENSEIGNER,
+                         autorisation_conseil: A_RENSEIGNER, classement: A_RENSEIGNER, date_octroi: A_RENSEIGNER,
+                         devise: A_RENSEIGNER}
       expositions_pays:
         capacite: prudentiel.expositions_pays
         parametres: [{nom: depuis}]
@@ -205,6 +220,16 @@ modes:
           SELECT A_RENSEIGNER AS date, A_RENSEIGNER AS nature, A_RENSEIGNER AS montant, A_RENSEIGNER AS statut,
           A_RENSEIGNER AS exercice, A_RENSEIGNER AS reference, A_RENSEIGNER AS devise FROM A_RENSEIGNER
           WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
+      parties_liees:
+        capacite: risques.parties_liees
+        parametres: [{nom: depuis}]
+        max_lignes: 20000
+        requete: >-
+          SELECT A_RENSEIGNER AS date_arrete, A_RENSEIGNER AS contrepartie, A_RENSEIGNER AS categorie,
+          A_RENSEIGNER AS nature, A_RENSEIGNER AS montant, A_RENSEIGNER AS montant_pondere,
+          A_RENSEIGNER AS droits_vote, A_RENSEIGNER AS taux, A_RENSEIGNER AS taux_reference,
+          A_RENSEIGNER AS autorisation_conseil, A_RENSEIGNER AS classement, A_RENSEIGNER AS date_octroi,
+          A_RENSEIGNER AS devise FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
       expositions_pays:
         capacite: prudentiel.expositions_pays
         parametres: [{nom: depuis}]

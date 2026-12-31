@@ -69,6 +69,9 @@ ENTITIES = {
     "composante_levier": ["date_arrete", "composante", "montant", "facteur_conversion", "devise"],
     "distribution_prudentielle": ["date", "nature", "montant", "statut", "exercice", "reference", "devise"],
     "exposition_pays": ["date_arrete", "pays", "apr_credit", "devise"],
+    "engagement_partie_liee": ["date_arrete", "contrepartie", "categorie", "nature", "montant", "montant_pondere",
+                               "droits_vote", "taux", "taux_reference", "autorisation_conseil", "classement",
+                               "date_octroi", "devise"],
     "reglement_intrajournalier": ["horodatage", "sens", "montant", "contrepartie", "systeme", "heure_limite", "devise"],
     "liquidite_intrajournaliere": ["date", "solde_ouverture", "titres_mobilisables", "lignes_intrajournalieres", "devise"],
     "incident_operationnel": ["incident_id", "categorie", "ligne_metier", "date_survenance", "date_decouverte",
@@ -94,7 +97,8 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
 # (app/levier.py), les distributions et la ventilation par pays (app/coussins.py) : pour ces entités, les champs ci-dessous restent BRUTS même s'ils portent un nom de NUMERIC (« montant »,
 # « encours ») ; leur module rejette lui-même un montant ambigu (« 12.500 ») au lieu de le deviner.
 BRUTS = {"composante_levier": {"montant"}, "reglement_intrajournalier": {"montant"}, "encours_secteur": {"encours"},
-         "distribution_prudentielle": {"montant"}, "exposition_pays": {"apr_credit"}}
+         "distribution_prudentielle": {"montant"}, "exposition_pays": {"apr_credit"},
+         "engagement_partie_liee": {"montant", "montant_pondere"}}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -163,6 +167,10 @@ CAPABILITIES = {
     "prudentiel.exposition_levier": ("composante_levier", "Composantes de l'exposition de levier par arrêté : bilan, "
                                                           "dérivés, opérations sur titres, hors bilan avec facteur de "
                                                           "conversion, déductions (depuis)"),
+    "risques.parties_liees": ("engagement_partie_liee", "Engagements sur parties liées à chaque arrêté : code interne "
+                                                         "de la contrepartie (jamais son nom), catégorie, droits de vote, "
+                                                         "encours, taux et taux de la grille, autorisation du conseil, "
+                                                         "classement (depuis)"),
     "prudentiel.distributions": ("distribution_prudentielle", "Résultat distribuable et distributions : dividendes, "
                                                               "rachats d'actions, rémunérations variables, coupons, "
                                                               "avec leur statut (proposée, approuvée, versée) (depuis)"),

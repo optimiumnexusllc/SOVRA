@@ -215,6 +215,10 @@ def generate(entity, params, solution):
         from ..levier import generer_demo as _lev_demo
         from .. import settings as _st
         return _lev_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity == "engagement_partie_liee":     # parties liées FICTIVES, codes internes sans nom
+        from ..parties_liees import generer_demo as _pl_demo
+        from .. import settings as _st
+        return _pl_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity in ("distribution_prudentielle", "exposition_pays"):   # distributions FICTIVES (coussins)
         from ..coussins import generer_demo as _cou_demo
         from .. import settings as _st
