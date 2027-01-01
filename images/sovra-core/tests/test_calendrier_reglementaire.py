@@ -248,11 +248,23 @@ def test_remise_tardive_dans_le_dossier_exige_un_motif(monkeypatch):
     assert PREPARATION_JOURS["annuelle"] == 30
 
 
+def _jour_fixe(monkeypatch, jour=None):
+    """Date de calcul fixe pour le calendrier et l'ouverture des dossiers de production : la démonstration n'a pas
+    toujours une échéance dans le délai de préparation (le 1er janvier, par exemple), ce qui rendait ces tests
+    dépendants du jour où ils tournent."""
+    from datetime import date as _d
+    from app import chaines
+    j = jour or _d(2026, 12, 29)
+    monkeypatch.setattr(obligations, "today", lambda: j)
+    monkeypatch.setattr(chaines, "_aujourdhui", lambda: j)
+
+
 def test_api_calendrier(monkeypatch):
     from fastapi.testclient import TestClient
     from app import main, settings
     monkeypatch.setattr(settings, "DEMO", True)
     monkeypatch.setattr(settings, "AUTH_MODE", "demo")
+    _jour_fixe(monkeypatch)
     with TestClient(main.app) as c:
         j = c.get("/api/calendrier").json()
         assert j["evenements"] and j["indicateurs"][0]["echues_12m"] > 0
@@ -320,8 +332,7 @@ def test_attestation_manuelle_refusee_pendant_un_dossier(monkeypatch):
     from app import main, settings
     monkeypatch.setattr(settings, "DEMO", True)
     monkeypatch.setattr(settings, "AUTH_MODE", "demo")
-    monkeypatch.setattr(obligations, "today", obligations.today.__wrapped__ if hasattr(obligations.today, "__wrapped__")
-                        else (lambda: __import__("datetime").datetime.now(__import__("datetime").timezone.utc).date()))
+    _jour_fixe(monkeypatch)
     with TestClient(main.app) as c:
         e = next(x for x in c.get("/api/calendrier").json()["evenements"] if x["dossier"] and x["statut"] != "fait")
         r = c.post("/api/calendrier/realisation", json={"obligation": e["obligation"], "periode": e["periode"],

@@ -1,19 +1,21 @@
-# ═══ Profil NEXUS : registre du plan de redressement (établissement d'importance systémique, CEMAC) ═══
+# ═══ Profil NEXUS : registre du plan de redressement (CEMAC : établissement d'importance systémique ; UMOA : plan préventif) ═══
 # Source : le registre tenu par la conformité ou le secrétariat du conseil (tableur exporté en CSV, ou table de
-# l'outil de gouvernance). Règlement COBAC R-2018/03, art. 19 à 23 (contenu paraphrasé, pas un avis juridique).
+# l'outil de gouvernance). CEMAC : règlement COBAC R-2018/03, art. 19 à 23 ; UMOA : circulaire n° 008-2026/CB/CS
+# (contenu paraphrasé, pas un avis juridique).
 # HONNÊTETÉ : aucune table ni aucun fichier n'est supposé ici. Une ligne par jalon :
 #   • date : AAAA-MM-JJ ;
-#   • evenement : adoption (par l'organe délibérant), remise (au Secrétariat général de la COBAC), decision_cobac,
+#   • evenement : adoption (par l'organe délibérant), remise (au superviseur), decision_cobac (alias decision_superviseur),
 #     activation (mise en œuvre ordonnée), rapport_mensuel (compte rendu remis), levee (fin de la mise en œuvre) ;
 #   • plan : référence interne du plan (ex. PR-2027) ;
-#   • issue (décision du Secrétariat général) : accepte, mesures, rejete ;
-#   • rubriques (adoption) : codes des rubriques de l'article 20 couvertes, séparés par des virgules — strategie,
-#     recapitalisation, financements, organisation, cessions, moyens, financement_urgence, liquidation.
+#   • issue (décision du superviseur) : accepte, mesures, rejete ;
+#   • rubriques (adoption) : codes des rubriques couvertes, séparés par des virgules — CEMAC (article 20) : strategie,
+#     recapitalisation, financements, organisation, cessions, moyens, financement_urgence, liquidation ; UMOA : les
+#     codes paramétrés par la banque (redressement.umoa.rubriques).
 # Aucun contenu du plan n'est lu : seulement ses jalons. Lecture seule ; la recette vérifie le résultat (quatre yeux).
 nom: Registre du plan de redressement
 editeur: Conformité ou secrétariat du conseil
 ressource: gouvernance
-description: "Jalons du plan de redressement d'un établissement d'importance systémique : adoption, remise à la COBAC, décisions, mise en œuvre, comptes rendus mensuels."
+description: "Jalons du plan de redressement (CEMAC : établissement d'importance systémique ; UMOA : plan préventif) : adoption, remise au superviseur, décisions, mise en œuvre, comptes rendus."
 mode_conseille: fichiers
 roles: [conformite, responsable, direction]
 modes:

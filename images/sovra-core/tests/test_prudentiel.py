@@ -195,10 +195,10 @@ def test_redressement_jamais_masque_par_omission():
     res["redressement"] = RuntimeError("délai")
     d = synthese(res, [], AUJ, lambda f: True)["filiales"][0]["domaines"]
     assert d["redressement"]["etat"] == "indisponible" and "RuntimeError" in d["redressement"]["motif_indisponible"]
-    # UMOA : sans objet même si le contrôle a échoué
+    # UMOA : le plan préventif est exigé de tout établissement → indisponible aussi
     res = resultats_demo("umoa")
     res["redressement"] = RuntimeError("délai")
-    assert "redressement" not in synthese(res, [], AUJ, lambda f: True)["filiales"][0]["domaines"]
+    assert synthese(res, [], AUJ, lambda f: True)["filiales"][0]["domaines"]["redressement"]["etat"] == "indisponible"
     # désignation illisible pour une filiale CEMAC : indisponible, pas « sans objet »
     res = resultats_demo("cemac")
     res["redressement"] = {"filiales": [], "anomalies": [], "erreurs": ["désignation systémique illisible (ValueError)"],

@@ -8,8 +8,8 @@ id: umoa
 nom: "Pack réglementaire UMOA"
 zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
 autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
-version: "2026.12.2"
-veille_le: "2026-12-02"
+version: "2026.12.3"
+veille_le: "2026-12-31"
 devise: XOF
 avertissement: >-
   Fiches de synthèse établies à partir des textes publics à la date de veille. Elles ne remplacent ni les textes
@@ -27,6 +27,10 @@ references:
   - {code: CIRC-05-2017, titre: "Circulaire n°05-2017/CB/C relative à la gestion de la conformité aux normes en vigueur", date: "2017-09-27", autorite: "Commission Bancaire", domaine: conformite, statut: en_vigueur, note: "En vigueur depuis le 2 juillet 2018 ; listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
   - {code: CIRC-011-04-2026, titre: "Circulaire n°011-04-2026 portant sur la gestion de la conformité (mise à jour des circulaires de 2017)", date: "2026-04", autorite: "Commission Bancaire", domaine: conformite, statut: a_confirmer,
      note: "Signalée par des praticiens de la conformité comme mise à jour des circulaires de 2017 ; absente de la page officielle des circulaires de la Commission Bancaire consultée le 2 décembre 2026. Texte officiel à obtenir auprès de la Commission Bancaire ; en attendant, la circulaire n°05-2017 reste la référence publiée."}
+  - {code: CIRC-008-2026, titre: "Circulaire n° 008-2026/CB/CS relative aux modalités d'élaboration et de communication des plans préventifs de redressement des établissements agréés et des compagnies financières dans l'UMOA", date: "2026-12-01", autorite: "Commission Bancaire", domaine: prudentiel, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (31 décembre 2026). Le document publié est numérisé : SOVRA n'a pas pu en lire les articles ; échéance, contenu et délais sont saisis par la banque (redressement.umoa)."}
+  - {code: CIRC-001-2020, titre: "Circulaire n°001-2020/CB/C du 27 mars 2020 relative aux plans préventifs de redressement des établissements assujettis au contrôle de la Commission Bancaire de l'UMOA", date: "2020-03-27", autorite: "Commission Bancaire", domaine: prudentiel, statut: a_confirmer,
+     note: "Même objet que la circulaire n° 008-2026/CB/CS : son abrogation ou son maintien est à confirmer par la conformité."}
   - {code: DP-2016, titre: "Décision n°013/24/06/2016/CM/UMOA portant dispositif prudentiel applicable aux établissements de crédit et compagnies financières (Bâle II / Bâle III)", date: "2016-06-24", autorite: "Conseil des Ministres de l'UMOA", domaine: prudentiel, statut: en_vigueur,
      note: "En vigueur depuis le 1er janvier 2018, avec une montée en charge progressive des normes."}
   - {code: I-003-05-2017, titre: "Instruction n°003-05-2017 relative à la déclaration des états périodiques des établissements de crédit", date: "2017-05-05", autorite: BCEAO, domaine: reporting, statut: en_vigueur}
@@ -128,8 +132,9 @@ domaines:
 
   - id: prudentiel
     titre: "Normes prudentielles (Bâle II / Bâle III)"
-    references: [DP-2016]
+    references: [DP-2016, CIRC-008-2026]
     obligations:
+      - "Chaque établissement élabore et communique à la Commission Bancaire un plan préventif de redressement prévoyant les mesures envisagées pour rétablir son équilibre financier en cas de détérioration significative (circulaire n° 008-2026/CB/CS)."
       - "Ratio de solvabilité total : au moins 11,5 % des actifs pondérés par les risques (norme publiée par la Commission Bancaire)."
       - "Ratio de levier : au moins 3 %."
       - "Division des risques : les engagements sur une même contrepartie ou un groupe lié sont limités à 25 % des fonds propres de base."
@@ -141,10 +146,12 @@ domaines:
       - "Risque de change (docs/risque-de-change.md) : positions par devise et position globale rapportées aux fonds propres de base ; aucune limite de position dans les textes repris : limites internes de la banque, signalées tant qu'elles manquent ; mesures à quatre yeux."
       - "Risque de taux (docs/risque-de-taux.md) : impasses par bande de refixation, six chocs de la méthode standard de Bâle, perte de valeur économique rapportée au seuil de repérage de 15 % des fonds propres de base (aucun seuil local trouvé : la banque peut seulement l'abaisser) ; chocs du franc CFA à paramétrer ; mesures à quatre yeux."
       - "Grands risques (docs/grands-risques.md) : actifs pondérés par client ou groupe de clients liés rapportés aux fonds propres de base (limite de 25 %, grands risques à partir de 10 %, état EP29), marge disponible par groupe, simulation d'un nouveau concours ; mesures à quatre yeux."
+      - "Plan de redressement (docs/plan-de-redressement.md) : plan préventif de redressement de l'UMOA suivi par ses jalons (adoption, remise, décision, mise en œuvre) ; échéance annuelle, validité, rubriques et délais saisis par la banque d'après la circulaire n° 008-2026/CB/CS, rien n'étant prérempli ; mesures à quatre yeux."
       - "Liquidité réglementaire (docs/liquidite-reglementaire.md) : RLCT et RLLT (au moins 100 %, § 582 et 583 du dispositif) suivis chaque jour à partir du numérateur et du dénominateur calculés par la banque ; réserves obligatoires (coefficient du Comité de Politique Monétaire, période du 16 au 15) suivies sur le compte courant à la BCEAO."
     vigilance:
       - "Les calculs réglementaires officiels restent ceux du système de reporting de la banque : SOVRA aide à analyser, il ne remplace pas la déclaration."
       - "Le coefficient de réserves obligatoires change sur décision du Comité de Politique Monétaire (maintenu à 3 % le 9 septembre 2026) : le confirmer à chaque réunion."
+      - "La BCEAO a publié le 1er décembre 2026 une série de circulaires n° 001 à 012-2026/CB/CS (administrateurs et dirigeants, gouvernance, contrôle interne, conformité, réclamations, gestion des risques, commissariat aux comptes, plans préventifs de redressement, astreintes, autorisations préalables, cybersécurité, publication des sanctions) : leur articulation avec les circulaires de 2017 et 2020 reprises dans ce pack est à confirmer par la conformité."
 
   - id: reporting
     titre: "Reporting réglementaire et états financiers"
@@ -306,6 +313,14 @@ assistants:
       - {question: "Pendant combien de temps conserver un dossier de domiciliation d'importation ?", attendu: {contient: ["dix ans"], outils: [rechercher_documents]}}
 
 obligations:
+  - id: plan-preventif-redressement
+    libelle: "Plan préventif de redressement élaboré et communiqué à la Commission Bancaire"
+    references: [CIRC-008-2026]
+    roles: [responsable]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Circulaire n° 008-2026/CB/CS : échéance et périodicité à paramétrer d'après le texte (non lisible par SOVRA) ; les jalons sont suivis par le module « Plan de redressement » (docs/plan-de-redressement.md, redressement.umoa)."
   - id: rapport-risques-annuel
     libelle: "Rapport annuel sur le dispositif global de gestion des risques, validé par l'organe délibérant, transmis à la Commission Bancaire"
     references: [CIRC-04-2017]

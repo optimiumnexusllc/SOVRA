@@ -3178,7 +3178,8 @@ LEVIER = {
 REGLES_REDRESSEMENT = ["plan_non_remis", "plan_remis_en_retard", "echeance_proche", "plan_perime", "plan_incomplet",
                        "contenu_non_renseigne", "remise_sans_adoption", "decision_attendue", "nouveau_plan_a_remettre",
                        "mesures_exigees", "rapport_mensuel_manquant", "retablissement_depasse",
-                       "activation_a_envisager", "ligne_illisible", "donnee_manquante", "autre"]
+                       "activation_a_envisager", "parametrage_requis", "ligne_illisible", "donnee_manquante",
+                       "autre"]
 REGLES_RED_SEVERES = ("plan_non_remis", "plan_perime", "plan_incomplet", "remise_sans_adoption",
                       "nouveau_plan_a_remettre", "rapport_mensuel_manquant", "retablissement_depasse")
 MESURES_REDRESSEMENT = ["preparation_plan", "mise_a_jour_plan", "adoption_organe", "remise_plan",
@@ -3189,7 +3190,7 @@ MESURES_RED_ENGAGEANTES = ("adoption_organe", "remise_plan", "mise_en_oeuvre_mes
 LIBELLES_MESURES_RED = {"preparation_plan": "Préparation du plan de redressement",
                         "mise_a_jour_plan": "Mise à jour du plan (rubriques, validité de douze mois)",
                         "adoption_organe": "Présentation du plan à l'organe délibérant pour adoption",
-                        "remise_plan": "Remise du plan au Secrétariat général de la COBAC",
+                        "remise_plan": "Remise du plan au superviseur (COBAC ou Commission Bancaire de l'UMOA)",
                         "mise_en_oeuvre_mesures": "Mise en œuvre des mesures exigées ou du plan",
                         "rapport_mensuel": "Remise du compte rendu mensuel de mise en œuvre",
                         "saisine_direction": "Saisine de la direction générale et du conseil",
@@ -3214,7 +3215,7 @@ async def _red_note(ch, d):
         "",
         "### À décider",
         "- Avis de la revue : mesure retenue ; toute mesure engageante (adoption par l'organe délibérant, remise au "
-        "Secrétariat général de la COBAC, mise en œuvre, compte rendu) est décidée à quatre yeux puis accomplie par la "
+        "superviseur, mise en œuvre, compte rendu) est décidée à quatre yeux puis accomplie par la "
         "banque, sa référence attestée. SOVRA ne rédige ni ne remet le plan.",
     ])
     faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "objet", "constat", "analyse", "cause",
@@ -3272,10 +3273,11 @@ def _red_apres_cloture(ch, d):
 REDRESSEMENT = {
     "id": "redressement", "nom": "Plan de redressement", "titre": "Plan de redressement d'un établissement d'importance systémique",
     "prefixe": "RED",
-    "description": "Établissement d'importance systémique (CEMAC, R-2018/03) : plan non remis au 1er mars, périmé ou "
-                   "incomplet, remis sans adoption, rejeté, mise en œuvre ordonnée sans compte rendu mensuel ou "
-                   "au-delà de trois mois, manquement en cours : analyse de la conformité, note rédigée, revue, mesure "
-                   "décidée à quatre yeux ; la banque rédige et remet le plan.",
+    "description": "Établissement d'importance systémique de la CEMAC (R-2018/03) ou plan préventif de redressement "
+                   "de l'UMOA : plan non remis à l'échéance, périmé ou incomplet, remis sans adoption, rejeté, mise en "
+                   "œuvre sans compte rendu mensuel ou au-delà du délai de rétablissement, manquement en cours : "
+                   "analyse de la conformité, note rédigée, revue, mesure décidée à quatre yeux ; la banque rédige et "
+                   "remet le plan.",
     "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 15,
     "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure accomplie",
                "donnees_corrigees": "Registre corrigé"},

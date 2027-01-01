@@ -3,6 +3,7 @@ seuils prudentiels, pays), confirmation des textes sur pièce et validation des 
 import asyncio
 import shutil
 from datetime import date
+from datetime import datetime as _dt, timezone as _tz
 
 import pytest
 import yaml
@@ -11,6 +12,8 @@ from fastapi.testclient import TestClient
 from app import feries, obligations, packs, profil
 from app.decisions import DEFAUT
 from app.main import app
+
+_AN = _dt.now(_tz.utc).year      # le profil montre les fériés de l'année en cours et de la suivante
 
 
 # ── Jours fériés et échéances en jours ouvrés ────────────────────────────────────────────────────────────────
@@ -80,7 +83,7 @@ def test_profile_changes_matrix_only_after_two_signatures(c):
     mx["regles"]["geste_commercial"][0]["jusqua"] = 150_000  # la banque ajuste un palier avant de soumettre
     a = c.post("/api/profil/demande", json={"proposition": {
         "zone": "umoa", "pays": ["SN", "CI"], "matrice": mx, "parametres": {"ratio_solvabilite_total_min": 0.13},
-        "feries": {"ajouts": [{"date": "2026-12-26", "libelle": "Pont de Noël accordé par l'État"}], "retraits": []}},
+        "feries": {"ajouts": [{"date": f"{_AN}-12-26", "libelle": "Pont de Noël accordé par l'État"}], "retraits": []}},
         "motif": "Mise en service SOVRA"}).json()
     a = c.get(f"/api/approvals/{a['id']}").json()  # planifiée par la matrice : deux signatures distinctes
     assert a["kind"] == "profil_reglementaire" and len(a["signatures"]) == 2
@@ -93,7 +96,7 @@ def test_profile_changes_matrix_only_after_two_signatures(c):
     assert m["devise"] == "XOF" and m["regles"]["geste_commercial"][0]["jusqua"] == 150_000
     v = c.get("/api/profil").json()
     assert v["version"] == 1 and v["profil"]["pays"] == ["SN", "CI"] and v["valide_par"]
-    assert any(f["date"] == "2026-12-26" and f["source"] == "banque" for f in v["feries"]["2026"])
+    assert any(f["date"] == f"{_AN}-12-26" and f["source"] == "banque" for f in v["feries"][str(_AN)])
     # une demande chiffrée en euros est convertie à la parité fixe avant de choisir le palier
     from app.main import S
     plan = S["decisions"].plan({"kind": "derogation_credit", "risk": "modere",

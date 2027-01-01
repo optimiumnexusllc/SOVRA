@@ -15,10 +15,13 @@ type Anomalie = {
 }
 type Echeance = { readonly date: string; readonly statut: string; readonly remise: string | null }
 type Rubrique = { readonly code: string; readonly libelle: string; readonly present: boolean | null }
-type Plan = { readonly reference: string | null; readonly adoption: string; readonly expire_le: string; readonly elements: readonly Rubrique[] }
+type Plan = {
+  readonly reference: string | null; readonly adoption: string; readonly expire_le: string | null
+  readonly elements: readonly Rubrique[]; readonly rubriques_declarees?: readonly string[] | null
+}
 type Activation = {
-  readonly date: string; readonly active: boolean; readonly levee: string | null; readonly rapports_dus: number
-  readonly rapports_remis: number; readonly retablissement_le: string
+  readonly date: string; readonly active: boolean; readonly levee: string | null; readonly rapports_dus: number | null
+  readonly rapports_remis: number; readonly retablissement_le: string | null
 }
 type Jalon = { readonly date: string; readonly evenement: string; readonly plan: string | null; readonly issue?: string; readonly elements?: readonly string[] | null }
 type Filiale = {
@@ -27,7 +30,8 @@ type Filiale = {
   readonly echeances?: readonly Echeance[]; readonly prochaine_echeance?: string | null; readonly plan?: Plan | null
   readonly decision?: { readonly date: string; readonly issue: string } | null; readonly activation?: Activation | null
   readonly jalons: readonly Jalon[]; readonly elements_requis: readonly { readonly code: string; readonly libelle: string }[]
-  readonly texte: string
+  readonly texte: string; readonly superviseur?: string
+  readonly regime?: { readonly echeance: string | null; readonly validite_mois: number | null; readonly parametre_par_la_banque: boolean }
 }
 type Etat = {
   readonly le: string; readonly filiales: readonly Filiale[]; readonly anomalies: readonly Anomalie[]
@@ -46,8 +50,8 @@ const STATUTS: Record<string, { ton: Ton; libelle: string }> = {
 }
 const NIVEAUX: Record<string, string> = { faible: 'faible', moyen: 'moyenne', eleve: 'élevée' }
 const EVENEMENTS: Record<string, string> = {
-  adoption: 'Adoption par l’organe délibérant', remise: 'Remise au Secrétariat général de la COBAC',
-  decision_cobac: 'Décision du Secrétariat général', activation: 'Mise en œuvre ordonnée',
+  adoption: 'Adoption par l’organe délibérant', remise: 'Remise au superviseur',
+  decision_cobac: 'Décision du superviseur', activation: 'Mise en œuvre',
   rapport_mensuel: 'Compte rendu mensuel remis', levee: 'Levée de la mise en œuvre',
 }
 const ISSUES: Record<string, string> = { accepte: 'accepté', mesures: 'mesures exigées', rejete: 'rejeté' }
@@ -60,9 +64,15 @@ function indiceDesignation(f: Filiale | undefined): string {
   return d.depuis ? `en vigueur depuis le ${d.depuis}` : 'en vigueur'
 }
 
+function indiceEcheance(f: Filiale | undefined): string {
+  if (f?.prochaine_echeance) return `remise au plus tard le ${f.prochaine_echeance}${f.superviseur ? ` au ${f.superviseur}` : ''}`
+  if (f?.regime && f.regime.echeance === null) return 'échéance annuelle à paramétrer (redressement.umoa)'
+  return 'aucune échéance à venir'
+}
+
 function indiceRubriques(f: Filiale | undefined, couvertes: number | null): string {
   if (!f?.plan) return 'aucun plan adopté enregistré'
-  const base = `plan ${f.plan.reference ?? ''} adopté le ${f.plan.adoption}, valable jusqu’au ${f.plan.expire_le}`
+  const base = `plan ${f.plan.reference ?? ''} adopté le ${f.plan.adoption}${f.plan.expire_le ? `, valable jusqu’au ${f.plan.expire_le}` : ' (validité à paramétrer)'}`
   return couvertes === null ? `${base} ; rubriques non renseignées` : base
 }
 
@@ -92,7 +102,7 @@ function libelleRubrique(present: boolean | null): string {
 
 function texteVide(data: Etat | null, error: string | null): string {
   if (!data) return error ?? ''
-  if (data.filiales.some(f => f.applicable)) return 'Plan remis à temps, adopté depuis moins de douze mois, complet ; aucune mise en œuvre en souffrance.'
+  if (data.filiales.some(f => f.applicable)) return 'Plan remis à temps, dans sa durée de validité, complet ; aucune mise en œuvre en souffrance.'
   return data.filiales[0]?.motif ?? 'Aucun établissement désigné d’importance systémique (coussins de fonds propres) : le plan de redressement n’est pas exigé.'
 }
 
@@ -110,14 +120,14 @@ export default function Redressement(): JSX.Element {
   return (
     <div className="mx-auto max-w-[1400px]">
       <PageHeader title="Plan de redressement" icon={LifeBuoy}
-        subtitle="Établissement d’importance systémique (CEMAC, règlement COBAC R-2018/03) : plan adopté par l’organe délibérant pour douze mois, remis au Secrétariat général au plus tard le 1er mars, rubriques de l’article 20, réponse dans le mois, mise en œuvre ordonnée et comptes rendus mensuels. SOVRA suit les jalons ; la banque rédige et remet le plan." />
+        subtitle="CEMAC : établissement d’importance systémique (règlement COBAC R-2018/03), plan adopté pour douze mois et remis au plus tard le 1er mars, huit rubriques, réponse dans le mois, comptes rendus mensuels. UMOA : plan préventif de redressement de tout établissement (circulaire n° 008-2026/CB/CS), modalités saisies par la banque. SOVRA suit les jalons ; la banque rédige et remet le plan." />
       {f?.designation && <p className="mb-3 text-[13px]">Établissement désigné d’importance systémique {NIVEAUX[f.designation.niveau] ?? f.designation.niveau}{f.filiale ? ` (filiale ${f.filiale})` : ''} — {indiceDesignation(f)}.</p>}
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4 stagger">
         <Stat label="Jours avant l’échéance" value={joursAvant(f?.prochaine_echeance, data?.le)} icon={CalendarClock} tone="#3b82f6"
-          hint={f?.prochaine_echeance ? `remise au plus tard le ${f.prochaine_echeance} (art. 21)` : 'aucune échéance à venir'} />
+          hint={indiceEcheance(f)} />
         <Stat label="Rubriques couvertes" value={f?.plan ? r.couvertes : null} suffix={`/ ${r.total || f?.elements_requis.length || 0}`} icon={ListChecks} tone="#10b981"
           hint={indiceRubriques(f, r.couvertes)} />
-        <Stat label="Comptes rendus manquants" value={f?.activation ? Math.max(0, f.activation.rapports_dus - f.activation.rapports_remis) : null} icon={ShieldAlert}
+        <Stat label="Comptes rendus manquants" value={f?.activation && f.activation.rapports_dus !== null ? Math.max(0, f.activation.rapports_dus - f.activation.rapports_remis) : null} icon={ShieldAlert}
           hint={f?.activation ? `mise en œuvre ordonnée le ${f.activation.date}` : 'aucune mise en œuvre ordonnée'} />
         <Stat label="Écarts graves" value={data ? graves : null} icon={CheckCircle2} tone="#ef4444"
           hint={data ? `sur ${data.anomalies.length} écart(s) ; ${data.actif ? `ouverture automatique à partir de « ${GRAVITE[data.parametres.gravite_min]?.libelle ?? data.parametres.gravite_min} »` : 'suivi désactivé par la configuration'}` : ''} />
@@ -142,8 +152,10 @@ export default function Redressement(): JSX.Element {
 function BlocEcheances({ f }: { f: Filiale }): JSX.Element {
   return (
     <Card className="p-5">
-      <div className="label">Échéances du 1er mars{f.filiale ? ` · filiale ${f.filiale}` : ''}</div>
-      <table className="mt-2 w-full text-left text-[13px]">
+      <div className="label">Échéances de remise{f.filiale ? ` · filiale ${f.filiale}` : ''}</div>
+      <p className="mt-1 text-xs text-muted">{f.texte}{f.regime?.parametre_par_la_banque ? ' — modalités saisies par la banque (aucune valeur préremplie)' : ''}.</p>
+      {(f.echeances ?? []).length === 0 && <p className="mt-1 text-xs text-muted">Échéance annuelle non paramétrée : aucune échéance n’est jugée.</p>}
+      {(f.echeances ?? []).length > 0 && <table className="mt-2 w-full text-left text-[13px]">
         <caption className="sr-only">Échéances de remise du plan de redressement</caption>
         <thead><tr className="text-xs text-muted"><th scope="col" className="py-1 font-normal">Échéance</th><th scope="col" className="font-normal">État</th><th scope="col" className="text-right font-normal">Remise</th></tr></thead>
         <tbody>
@@ -157,7 +169,7 @@ function BlocEcheances({ f }: { f: Filiale }): JSX.Element {
               </tr>)
           })}
         </tbody>
-      </table>
+      </table>}
       <div className="label mt-4">Jalons enregistrés</div>
       {f.jalons.length === 0 ? <p className="mt-1 text-xs text-muted">Aucun jalon dans le registre.</p> : (
         <ul className="mt-1 space-y-1 text-[13px]">
@@ -175,22 +187,29 @@ function BlocPlan({ f, delai }: { f: Filiale; delai: number }): JSX.Element {
   const a = f.activation
   return (
     <Card className="p-5">
-      <div className="label">Rubriques de l’article 20{f.plan?.reference ? ` · ${f.plan.reference}` : ''}</div>
-      {f.plan ? (
+      <div className="label">Rubriques du plan{f.plan?.reference ? ` · ${f.plan.reference}` : ''}</div>
+      {f.plan && f.plan.elements.length === 0 && <p className="mt-1 text-xs text-muted">Rubriques requises non paramétrées : contenu non évalué{f.plan.rubriques_declarees?.length ? ` (rubriques déclarées : ${f.plan.rubriques_declarees.join(', ')})` : ''}.</p>}
+      {f.plan && f.plan.elements.length > 0 ? (
         <ul className="mt-2 space-y-1 text-[13px]">
           {f.plan.elements.map(e => (
             <li key={e.code} className="flex items-center justify-between gap-3">
               <span>{e.libelle}</span><Badge tone={tonRubrique(e.present)}>{libelleRubrique(e.present)}</Badge>
             </li>))}
         </ul>
-      ) : <p className="mt-1 text-xs text-muted">Aucune adoption enregistrée : les huit rubriques restent à couvrir ({f.elements_requis.map(e => e.libelle).join(' ; ')}).</p>}
-      {f.decision && <p className="mt-3 text-xs">Décision du Secrétariat général le {f.decision.date} : {ISSUES[f.decision.issue] ?? f.decision.issue}.</p>}
-      <div className="label mt-4">Mise en œuvre (art. 22)</div>
-      {a ? (
-        <p className="mt-1 text-[13px]">Ordonnée le {a.date}{a.active ? ', en cours' : `, levée le ${a.levee ?? '—'}`} ; comptes rendus mensuels : {a.rapports_remis} remis sur {a.rapports_dus} attendus (délai interne de {delai} jours après la fin du mois) ; retour dans les normes attendu le {a.retablissement_le} (art. 19).</p>
-      ) : <p className="mt-1 text-xs text-muted">Aucune mise en œuvre ordonnée.</p>}
+      ) : null}
+      {!f.plan && <p className="mt-1 text-xs text-muted">Aucune adoption enregistrée{f.elements_requis.length ? ` : rubriques à couvrir — ${f.elements_requis.map(e => e.libelle).join(' ; ')}` : ''}.</p>}
+      {f.decision && <p className="mt-3 text-xs">Décision du {f.superviseur ?? 'superviseur'} le {f.decision.date} : {ISSUES[f.decision.issue] ?? f.decision.issue}.</p>}
+      <div className="label mt-4">Mise en œuvre</div>
+      {a ? <p className="mt-1 text-[13px]">{texteActivation(a, delai)}</p> : <p className="mt-1 text-xs text-muted">Aucune mise en œuvre enregistrée.</p>}
     </Card>
   )
+}
+
+function texteActivation(a: Activation, delai: number): string {
+  const etat = a.active ? 'en cours' : `levée le ${a.levee ?? '—'}`
+  const rapports = a.rapports_dus === null ? `${a.rapports_remis} compte(s) rendu(s) enregistré(s)` : `comptes rendus mensuels : ${a.rapports_remis} remis sur ${a.rapports_dus} attendus (délai interne de ${delai} jours après la fin du mois)`
+  const retab = a.retablissement_le ? ` ; retour dans les normes attendu le ${a.retablissement_le}` : ''
+  return `Depuis le ${a.date}, ${etat} ; ${rapports}${retab}.`
 }
 
 function LigneEcart({ a, onDone }: { a: Anomalie; onDone: () => void }): JSX.Element {

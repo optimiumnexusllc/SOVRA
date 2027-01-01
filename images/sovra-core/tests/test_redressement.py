@@ -44,8 +44,8 @@ def test_echeances_du_premier_mars():
 
 
 def test_non_applicable_hors_cemac_ou_sans_designation():
-    r = analyser([], None, P, AUJ, "umoa")
-    assert not r["applicable"] and not r["anomalies"]
+    r = analyser([], None, P, AUJ, "umoa")           # UMOA : exigé de tous, modalités à paramétrer
+    assert r["applicable"] and [a["regle"] for a in r["anomalies"]] == ["parametrage_requis"]
     r = analyser([], {"niveau": None, "depuis": None, "a_venir": None}, P, AUJ)
     assert not r["applicable"]
 
@@ -221,7 +221,8 @@ def test_executer():
         return "umoa"
     red.periode_designation = lambda f, z, d: None
     r = run(red.executer(_R([], None), None, AUJ, zone_de=zu))
-    assert [f["applicable"] for f in r["filiales"]] == [False] and r["anomalies"] == []
+    assert [f["applicable"] for f in r["filiales"]] == [True]
+    assert sorted({a["regle"] for a in r["anomalies"]}) == ["activation_a_envisager", "parametrage_requis"]
 
 
 def test_donnees_dossier_et_demo():
@@ -229,7 +230,7 @@ def test_donnees_dossier_et_demo():
          "cle": "cemac:plan_non_remis:2027-03-01", "objet": None}
     d = donnees_redressement(a)
     assert d["regle"] == "plan_non_remis" and d["reference_anomalie"] == a["cle"]
-    assert generer_demo(AUJ, "umoa") == []
+    assert [j["evenement"] for j in generer_demo(AUJ, "umoa")] == ["adoption", "remise"]
     demo = generer_demo(date(2026, 12, 31), "cemac")
     assert demo[0]["evenement"] == "adoption" and "liquidation" not in demo[0]["elements"]
     dem = COU.config_demo(date(2026, 12, 31), "cemac")
@@ -316,3 +317,125 @@ def test_manquements_cle_historique_et_erreur_par_filiale():
     a = next(a for a in r["anomalies"] if a["regle"] == "activation_a_envisager")
     assert a["cle"].endswith(_court("cemac:ratio_sous_minimum:rapport_liquidite:2027-02-01"))
     assert r["erreurs_filiales"] and r["erreurs_filiales"][0]["filiale"] == "TCH"
+
+
+# ── 3.69 : plan préventif de redressement de l'UMOA (modalités saisies par la banque) ─────────────────────────────
+UMOA_CFG = {"umoa": {"echeance": "04-30", "validite_mois": 12, "rubriques": {"indicateurs": "Indicateurs et seuils",
+                                                                          "options": "Options de redressement"},
+                     "delai_decision_mois": 2, "delai_nouveau_plan_mois": 1, "comptes_rendus_mensuels": True,
+                     "retablissement_mois": 6, "suivi_depuis": "2026-01-01", "adoption_requise": True}}
+
+
+def test_parametres_umoa_valides_et_refuses():
+    p = valider_parametres(UMOA_CFG)
+    assert p["umoa"]["echeance"] == (4, 30) and p["umoa"]["rubriques"]["options"] == "Options de redressement"
+    for bad in ({"echeance": "31-04"}, {"echeance": "02-29"}, {"validite_mois": 0}, {"rubriques": {}},
+                {"rubriques": {"a b": "x"}}, {"comptes_rendus_mensuels": "oui"}, {"inconnu": 1},
+                {"suivi_depuis": "hier"}):
+        with pytest.raises(ValueError):
+            valider_parametres({"umoa": bad})
+    assert valider_parametres({})["umoa"] == {}
+
+
+def test_umoa_parametre_juge_echeances_rubriques_et_delais():
+    p = valider_parametres(UMOA_CFG)
+    auj = date(2027, 5, 10)
+    r = analyser([], None, p, auj, "umoa")
+    assert r["applicable"] and r["designation"] is None
+    cles = {a["cle"]: a for a in r["anomalies"] if a["regle"] == "plan_non_remis"}
+    assert set(cles) == {"plan_non_remis:2026-04-30", "plan_non_remis:2027-04-30"}   # suivi depuis 2026-01-01
+    assert "008-2026/CB/CS" in cles["plan_non_remis:2027-04-30"]["explication"]
+    assert analyser([], None, valider_parametres({"umoa": {**UMOA_CFG["umoa"], "suivi_depuis": "2026-05-01"}}), auj,
+                    "umoa")["echeances"][0]["date"] == "2027-04-30"
+    jal = [j("2027-04-01", "adoption", elements="indicateurs"), j("2027-04-20", "remise"),
+           j("2027-06-01", "decision_superviseur", issue="rejete")]
+    p = valider_parametres({"umoa": {**UMOA_CFG["umoa"], "suivi_depuis": "2026-05-01"}})
+    r = analyser(jal, None, p, date(2027, 7, 5), "umoa")
+    rs = regles(r)
+    assert "plan_incomplet" in rs and "nouveau_plan_a_remettre" in rs and "plan_non_remis" not in rs
+    assert "Options de redressement" in next(a for a in r["anomalies"] if a["regle"] == "plan_incomplet")["explication"]
+    r = analyser(jal[:2], None, p, date(2027, 6, 25), "umoa")
+    assert "decision_attendue" in regles(r)                       # délai de deux mois saisi par la banque
+    r = analyser(jal[:2] + [j("2027-05-01", "activation")], None, p, date(2028, 1, 5), "umoa")
+    assert "retablissement_depasse" in regles(r) and "rapport_mensuel_manquant" in regles(r)
+
+
+def test_umoa_sans_parametrage_aucun_delai_invente():
+    jal = [j("2026-01-10", "adoption", elements="options_libres"), j("2026-01-20", "remise"),
+           j("2026-02-01", "decision_cobac", issue="rejete"), j("2026-03-01", "activation")]
+    r = analyser(jal, None, P, date(2027, 6, 1), "umoa")
+    rs = regles(r)
+    assert rs.count("parametrage_requis") == 1
+    for x in ("plan_non_remis", "plan_perime", "plan_incomplet", "decision_attendue", "rapport_mensuel_manquant",
+              "retablissement_depasse"):
+        assert x not in rs
+    a = next(a for a in r["anomalies"] if a["regle"] == "nouveau_plan_a_remettre")
+    assert a["date_limite"] is None and "à paramétrer" in a["explication"]
+    assert r["plan"]["rubriques_declarees"] == ["options_libres"] and r["plan"]["expire_le"] is None
+    # manquement : plan à tenir prêt, texte UMOA
+    mq = [{"domaine": "solvabilite", "cle": "umoa:x", "libelle": "Solvabilité — ratio global sous le minimum"}]
+    r = analyser([], None, P, AUJ, "umoa", manquements=mq)
+    assert "Commission Bancaire peut en exiger" in next(a for a in r["anomalies"]
+                                                         if a["regle"] == "activation_a_envisager")["explication"]
+
+
+def test_corrections_relecture_umoa():
+    # 1. sans date de début du suivi, aucune échéance UMOA jugée ; historique borné (aucun glissement d'un an)
+    p = valider_parametres({"umoa": {"echeance": "04-30"}})
+    r = analyser([], None, p, date(2027, 5, 10), "umoa")
+    assert r["echeances"] == [] and "suivi_depuis" in next(a for a in r["anomalies"]
+                                                           if a["regle"] == "parametrage_requis")["explication"]
+    cfg = {**UMOA_CFG["umoa"], "suivi_depuis": "2015-01-01"}
+    jal = [j(f"{y}-04-15", "remise") for y in range(2024, 2028)] + \
+          [j(f"{y}-04-01", "adoption", elements="indicateurs,options") for y in range(2024, 2028)]
+    r = analyser(jal, None, valider_parametres({"umoa": cfg}), date(2027, 5, 10), "umoa")
+    assert {e["statut"] for e in r["echeances"]} == {"remis", "a_venir"} and "plan_non_remis" not in regles(r)
+    assert "plan_remis_en_retard" not in regles(r)
+    # 2. remise sans adoption : seulement si l'exigence est paramétrée
+    jal = [j("2025-11-20", "adoption"), j("2026-12-15", "remise")]
+    assert "remise_sans_adoption" not in regles(analyser(jal, None, P, date(2027, 1, 5), "umoa"))
+    # 3. tout paramètre manquant est signalé ; « paramétré » seulement quand tout est saisi
+    p = valider_parametres({"umoa": {"echeance": "04-30", "validite_mois": 12, "rubriques": {"a": "A"}}})
+    txt = next(a for a in analyser([], None, p, AUJ, "umoa")["anomalies"] if a["regle"] == "parametrage_requis")
+    assert "delai_decision_mois" in txt["explication"] and "comptes_rendus_mensuels" in txt["explication"]
+    assert txt["lecture_complete"] is False                       # jamais ouvert seul en dossier
+    assert "parametrage_requis" not in regles(analyser([], None, valider_parametres(UMOA_CFG), AUJ, "umoa"))
+    # rejet sans délai paramétré : normal, sans date
+    r = analyser([j("2026-01-20", "remise"), j("2026-02-01", "decision_cobac", issue="rejete")], None, P, AUJ, "umoa")
+    a = next(a for a in r["anomalies"] if a["regle"] == "nouveau_plan_a_remettre")
+    assert a["gravite"] == "normale" and a["date_limite"] is None
+
+
+def test_executer_manquements_une_fois_et_lecture_cemac_non_designee():
+    appels = []
+
+    class _Compte:
+        actif = True
+
+        async def executer(self, registre, filiale=None, auj=None, zone_de=None):
+            appels.append(filiale)
+            return {"anomalies": []}
+
+    class _Reg2:
+        def __init__(self):
+            self.connectors = {"a": _C("UA"), "b": _C("UB")}
+
+        def filiale_de(self, c):
+            return c.filiale
+
+        async def call_meta(self, cid, op, params, user):
+            return [], {}
+
+    async def zu(f):
+        return "umoa"
+    red = Redressement({})
+    red.sources_manquements = {"solvabilite": _Compte(), "liquidite": _Compte()}
+    r = run(red.executer(_Reg2(), None, AUJ, zone_de=zu))
+    assert len(r["filiales"]) == 2 and appels == [None, None]         # une fois par module, pas par filiale
+
+    async def zc(f):
+        return "cemac"
+    red = Redressement({})
+    red.periode_designation = lambda f, z, d: {"niveau": None, "depuis": None, "a_venir": None}
+    r = run(red.executer(_RCasse([]), None, AUJ, zone_de=zc))
+    assert r["filiales"] == [] and r["erreurs_filiales"] == [] and r["erreurs"] == []

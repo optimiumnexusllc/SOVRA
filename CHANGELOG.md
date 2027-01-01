@@ -2,6 +2,46 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.69.0 — Plan préventif de redressement de l'UMOA (modalités saisies par la banque) ; veille des circulaires de décembre 2026
+
+Dans l'UMOA, chaque établissement assujetti élabore et communique à la Commission Bancaire un plan préventif de redressement ; la circulaire n° 008-2026/CB/CS du 1er décembre 2026 en fixe les modalités. Son document publié est numérisé et n'a pas pu être lu : SOVRA suit le plan sans préremplir aucune échéance, aucune rubrique et aucun délai.
+
+### Ajouté
+
+- Plan de redressement étendu à l'UMOA : tout établissement (sans désignation), mêmes jalons que la CEMAC (adoption, remise, décision, mise en œuvre, comptes rendus, levée).
+- `redressement.umoa` : échéance annuelle (« MM-JJ »), durée de validité, rubriques ({code: libellé}), délais de réponse et de nouveau plan, comptes rendus mensuels, délai de rétablissement, date de début du suivi ; chaque jugement n'est fait que si sa valeur est saisie ; écart `parametrage_requis` tant que l'échéance, la validité ou les rubriques manquent.
+- Règles pilotées par le régime de la zone : CEMAC inchangée (R-2018/03, 1er mars, huit rubriques, délais d'un mois, trois mois de rétablissement) ; textes et références adaptés à l'UMOA (Commission Bancaire).
+- Jalons : alias `decision_superviseur` ; rubriques libres affichées quand aucune liste n'est paramétrée.
+- Tableau de bord prudentiel : tuile « Plan de redressement » pour toute filiale de l'UMOA (« échéance à paramétrer » tant que les modalités manquent).
+- Pack UMOA 2026.12.3 : circulaire n° 008-2026/CB/CS (titre et date vérifiés sur la page officielle de la BCEAO) et obligation « plan préventif de redressement » à paramétrer ; circulaire n° 001-2020/CB/C « à confirmer » ; signalement de la série de circulaires n° 001 à 012-2026/CB/CS du 1er décembre 2026, dont l'articulation avec les circulaires de 2017 reprises dans le pack est à confirmer.
+- Démonstration UMOA : plan préventif fictif adopté et communiqué, modalités non paramétrées.
+
+### Corrigé
+
+- Deux tests du calendrier réglementaire dépendaient du jour d'exécution (échec le 1er janvier : aucune échéance de la démonstration dans le délai de préparation) : date de calcul fixe.
+
+### Corrigé après relecture indépendante
+
+- Sans date de début du suivi, aucune échéance UMOA n'est jugée (cinq ans d'échéances, antérieures à la circulaire, auraient été reprochés) ; aucune échéance dont la fenêtre précède l'historique lu n'est examinée (une remise ancienne non lue faisait glisser chaque remise d'un an et produisait un faux « plan non remis »), en UMOA comme en CEMAC.
+- « Remise sans adoption » n'est plus jugée en UMOA avec les valeurs de la CEMAC : seulement si `adoption_requise` et `validite_mois` sont saisis.
+- Chaque paramètre UMOA manquant est signalé (délais, comptes rendus mensuels, rétablissement, adoption, début du suivi) ; « inconnu » n'est plus lu comme « non exigé » ; l'écart de paramétrage n'ouvre jamais seul de dossier.
+- Rejet sans délai paramétré : signalé en gravité normale, sans date limite.
+- Manquements de solvabilité et de liquidité calculés une fois pour toutes les filiales (et non deux fois par filiale, au risque de dépasser le délai du tableau de bord).
+- Lecture partielle du registre : clé stable, gravité normale pour une UMOA non paramétrée ; registre non raccordé : clé stable.
+- Une filiale de la CEMAC non désignée dont la lecture échoue n'apparaît plus « indisponible » au tableau de bord.
+- Ciblage des filiales du groupe par la zone effective (profil), comme l'analyse.
+- Console : « validité à paramétrer » au lieu de « valable jusqu'au null » ; tableau de bord : rubriques déclarées comptées quand la liste requise n'est pas paramétrée.
+- Deux autres tests dépendaient du jour d'exécution (liquidité : données de démonstration datées du 29 décembre analysées au jour réel ; profil réglementaire : fériés de l'année 2026 attendus en 2027) : rendus indépendants de la date.
+
+### Vérifié
+
+- Tests du plan de redressement, du tableau prudentiel, de la liquidité, des chaînes, des packs et du calendrier ; suite complète du cœur (1226 réussis ; les 13 erreurs locales sont les tests PostgreSQL, joués en CI), outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, 37 pages, deux thèmes : 0 violation).
+
+### Limites connues
+
+- La circulaire n° 008-2026/CB/CS n'a pas pu être lue (document numérisé) : toutes ses modalités sont à saisir par la banque ; sans elles, le suivi UMOA se limite aux jalons, aux rubriques déclarées et aux manquements en cours.
+- L'articulation des circulaires n° 001 à 012-2026/CB/CS avec les circulaires de 2017 reprises dans le pack UMOA reste à confirmer (chantier de veille).
+
 ## 3.68.0 — Plan de redressement au tableau de bord prudentiel ; clés de liquidité par filiale
 
 Deux limites de la 3.66 et de la 3.67 sont levées.

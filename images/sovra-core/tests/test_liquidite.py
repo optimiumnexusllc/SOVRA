@@ -220,9 +220,9 @@ class _Reg:
         return self.connectors[cid].donnees.get(op, []), {}
 
 
-def _demo():
-    return {"s": generer_demo("solde_banque_centrale", AUJ), "a": generer_demo("assiette_reserves", AUJ),
-            "r": generer_demo("ratio_liquidite", AUJ)}
+def _demo(jour=AUJ):
+    return {"s": generer_demo("solde_banque_centrale", jour), "a": generer_demo("assiette_reserves", jour),
+            "r": generer_demo("ratio_liquidite", jour)}
 
 
 def test_execution_par_zone():
@@ -328,7 +328,10 @@ def test_ouverture_automatique_sans_doublon_et_manuelle_sans_usurpation():
     async def go():
         st, dec, ch = _moteur()
         ch.liquidite = Liquidite()
-        reg = _Reg({"a": _Conn(_demo())})
+        # l'ouverture automatique calcule au jour réel : la démonstration est générée pour ce même jour (sinon le
+        # test dépendait de l'écart entre la date fixe des données et la date d'exécution — échec le 1er janvier)
+        from datetime import datetime, timezone
+        reg = _Reg({"a": _Conn(_demo(datetime.now(timezone.utc).date()))})
         ch.params["ouverture_auto"]["actif"] = True
         r1 = await ch.ouvertures_automatiques(reg)
         r2 = await ch.ouvertures_automatiques(reg)

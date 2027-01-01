@@ -185,10 +185,13 @@ def indicateur(dom, bloc):
         connues = [e for e in els if e.get("present") is not None]
         ech = bloc.get("echeances") or []
         passee = next((e for e in reversed(ech) if e.get("statut") != "a_venir"), None)
-        return {"libelle": "Prochaine remise du plan", "valeur": bloc.get("prochaine_echeance") or "—",
+        return {"libelle": "Prochaine remise du plan", "valeur": bloc.get("prochaine_echeance") or
+                ("échéance à paramétrer" if (bloc.get("regime") or {}).get("echeance") is None else "—"),
                 "detail": (f"plan {plan.get('reference') or ''} adopté le {plan['adoption']}, "
                            + (f"{sum(1 for e in connues if e['present'])} rubrique(s) sur {len(els)}" if connues
-                              else "rubriques non renseignées") if plan else "aucun plan adopté enregistré")
+                              else f"{len(plan['rubriques_declarees'])} rubrique(s) déclarée(s), liste requise à "
+                              "paramétrer" if plan.get("rubriques_declarees") else "rubriques non renseignées")
+                           if plan else "aucun plan adopté enregistré")
                 + (f" ; échéance du {passee['date']} : {passee['statut'].replace('_', ' ')}" if passee else "")
                 + ("" if bloc.get("en_vigueur") else " ; désignation pas encore applicable"),
                 "brut": None}
@@ -321,11 +324,10 @@ def synthese(resultats, dossiers, auj, voir, normaliser=None, attendues=()):
                 continue              # domaine non suivi par cette instance (ni calculé, ni désactivé)
             src = x["domaines"].get(dom)
             if meta.get("si_applicable") and (src is None or not (src["bloc"] or {}).get("applicable")):
-                # sans objet (aucune désignation) : pas de tuile — SAUF si le contrôle n'a pas pu le dire (échec,
-                # désactivation ou désignation illisible pour une filiale de la zone concernée) ou si un dossier
-                # du domaine reste ouvert : jamais masqué par omission
-                inconnu = (erreurs_dom.get(dom) or partiels.get((dom, f))) and x.get("zone") in (None, "cemac") \
-                    and (src is None or not (src["bloc"] or {}).get("zone") == "umoa")
+                # sans objet (établissement CEMAC non désigné) : pas de tuile — SAUF si le contrôle n'a pas pu le
+                # dire (échec, désactivation, désignation illisible) ou si un dossier du domaine reste ouvert :
+                # jamais masqué par omission (en UMOA, le plan préventif est exigé de tout établissement)
+                inconnu = erreurs_dom.get(dom) or partiels.get((dom, f))
                 if not inconnu and not ouverts.get((f, dom), {}).get("ouverts"):
                     continue
             anoms = src["anomalies"] if src else []
