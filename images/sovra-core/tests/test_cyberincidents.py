@@ -56,7 +56,7 @@ def test_lecture_jamais_devinee():
 def test_notification_en_retard_imminente_et_tardive():
     r = analyser([inc("I1", 11)], P, T0)
     a = next(a for a in r["anomalies"] if a["regle"] == "notification_en_retard")
-    assert a["gravite"] == "critique" and "1 h" in a["explication"] and a["cle"] == "etape:i1:notification"
+    assert a["gravite"] == "critique" and "1 h" in a["explication"] and a["cle"] == "etape:i1:notification:retard"
     r = analyser([inc("I1", 8)], P, T0)                            # reste 2 h sur 10 : imminent (25 %)
     assert "etape_imminente" in regles(r) and r["compteurs"]["majeurs_ouverts"] == 1
     r = analyser([inc("I1", 5)], P, T0)                            # reste 5 h : rien
@@ -124,7 +124,7 @@ def test_executer_et_dossier():
         return "umoa"
     r = asyncio.run(Cyberincidents({}).executer(_R([inc("I1", 11)]), None, T0, zone_de=zu))
     a = next(a for a in r["anomalies"] if a["regle"] == "notification_en_retard")
-    assert a["cle"] == "umoa:etape:i1:notification"
+    assert a["cle"] == "umoa:etape:i1:notification:retard"
     d = donnees_cyberincident({**a, "libelle": "x"})
     assert d["regle"] == "notification_en_retard" and d["reference_anomalie"] == a["cle"]
     r = asyncio.run(Cyberincidents({}).executer(_R([], casse=True), None, T0, zone_de=zu))
@@ -140,10 +140,11 @@ def test_demo():
 
 def test_corrections_relecture():
     from app.cyberincidents import _duree
-    # imminence puis retard : même clé (un seul dossier, aggravé)
-    k1 = next(a for a in analyser([inc("I1", 8)], P, T0)["anomalies"] if a["regle"] == "etape_imminente")["cle"]
-    k2 = next(a for a in analyser([inc("I1", 11)], P, T0)["anomalies"] if a["regle"] == "notification_en_retard")["cle"]
-    assert k1 == k2
+    # imminence puis retard : même objet (un dossier ouvert couvre les deux), clés distinctes (un dossier
+    # d'imminence clos n'empêche pas l'ouverture du retard)
+    a1 = next(a for a in analyser([inc("I1", 8)], P, T0)["anomalies"] if a["regle"] == "etape_imminente")
+    a2 = next(a for a in analyser([inc("I1", 11)], P, T0)["anomalies"] if a["regle"] == "notification_en_retard")
+    assert a1["objet"] == a2["objet"] and a1["cle"] != a2["cle"]
     # « à qualifier » mais notifié : suivi comme majeur
     r = analyser([inc("Q", 40, q="a_qualifier", notification_initiale=iso(T0 - timedelta(hours=35)))], P, T0)
     assert "etape_en_retard" in regles(r) and "suivi comme majeur" in r["anomalies"][0]["explication"]

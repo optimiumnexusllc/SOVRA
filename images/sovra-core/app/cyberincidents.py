@@ -225,7 +225,9 @@ def analyser_incident(inc, p, maintenant, note=None):
         dues[k] = due
         e["echeance"] = due.isoformat()
         objet = f"{cref}:{k}"
-        cle_etape = _cle("etape", cref, k)         # même clé en imminence et en retard : un seul dossier, aggravé
+        # même OBJET en imminence et en retard (un dossier ouvert couvre les deux) ; clés distinctes : un dossier
+        # d'imminence clos n'empêche pas l'ouverture du retard
+        cle_etape = _cle("etape", cref, k)
         suffixe = f" {note}" if note else ""
         if fait:
             if fait > due:
@@ -239,7 +241,7 @@ def analyser_incident(inc, p, maintenant, note=None):
         elif maintenant > due:
             e["etat"] = "en_retard"
             regle = "notification_en_retard" if k == "notification" else "etape_en_retard"
-            anomalies.append({"regle": regle, "objet": objet, "cle": cle_etape,
+            anomalies.append({"regle": regle, "objet": objet, "cle": cle_etape + ":retard",
                               "explication": f"Incident {ref} détecté le {_loc(inc['detection'], p)} : {lib.lower()} "
                                              f"{'attendue' if k == 'notification' else 'attendu'} au plus tard le {_loc(due, p)}, en retard de "
                                              f"{_duree((maintenant - due).total_seconds() / 3600)} ({_source(k, p)}). "
@@ -249,7 +251,7 @@ def analyser_incident(inc, p, maintenant, note=None):
             e["etat"] = "a_faire"
             e["reste_heures"] = round(reste, 2)
             if reste <= h * p["imminence_pct"] / 100:
-                anomalies.append({"regle": "etape_imminente", "objet": objet, "cle": cle_etape,
+                anomalies.append({"regle": "etape_imminente", "objet": objet, "cle": cle_etape + ":imminent",
                                   "explication": f"Incident {ref} : {lib.lower()} à faire avant le {_loc(due, p)}, "
                                                  f"dans {_duree(reste)} ({_source(k, p)}).{suffixe}"})
         etapes.append(e)
@@ -280,7 +282,7 @@ def analyser(lignes, p, maintenant, zone="umoa", source=True, filiale=None):
     incidents, illisibles, doubles = lire_incidents(lignes or [], p, maintenant, fuseau)
     anomalies, mois = [], maintenant.strftime("%Y-%m")
     for ref in doubles:
-        anomalies.append({"regle": "reference_en_double", "objet": _court(ref.lower()),
+        anomalies.append({"regle": "reference_en_double", "objet": f"doublon:{_court(ref.lower())}",
                           "cle": _cle("reference_en_double", _court(ref.lower())),
                           "explication": f"Référence {ref} présente plusieurs fois dans le registre (une ligne par "
                                          "changement d'état ?) : aucune ligne n'est retenue au hasard, l'incident "
@@ -315,7 +317,7 @@ def analyser(lignes, p, maintenant, zone="umoa", source=True, filiale=None):
             reste = (due - maintenant).total_seconds() / 3600
             v["echeance_si_majeur"] = due.isoformat()
             if reste <= p["delais"]["notification"] * QUALIFICATION_ALERTE_PCT / 100:
-                anomalies.append({"regle": "qualification_en_attente", "objet": inc["reference"][:80],
+                anomalies.append({"regle": "qualification_en_attente", "objet": f"qualification:{_court(inc['reference'].lower())}",
                                   "cle": _cle("qualification_en_attente", _court(inc["reference"])),
                                   "explication": f"Incident {inc['reference']} détecté le {_loc(inc['detection'], p)}, "
                                                  "toujours « à qualifier » : s'il est majeur, la notification initiale "

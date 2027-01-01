@@ -128,6 +128,9 @@ DEFAUT = {
         # cyberincident (notification, point ou rapport au superviseur, saisine de la direction, ou aucune mesure face à
         # un écart grave) : une personne hors du dossier, puis la direction
         "decision_cyberincident": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # plan de cybersécurité (remise à la Commission Bancaire, saisine de l'organe délibérant, ou aucune mesure face
+        # à un écart grave) : une personne hors du dossier, puis la direction
+        "decision_cybersecurite": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -164,6 +167,7 @@ LIBELLES_TYPES = {
     "decision_immobilisations": "Mesure sur les immobilisations et participations",
     "decision_redressement": "Mesure sur le plan de redressement",
     "decision_cyberincident": "Mesure sur un cyberincident majeur",
+    "decision_cybersecurite": "Mesure sur le plan de cybersécurité",
     "autre": "Action", "*": "Autres demandes"}
 
 

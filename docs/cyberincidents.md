@@ -57,6 +57,6 @@ cyberincidents:
 - Texte officiel non lu : délais, points de départ et définition de l'incident majeur à confirmer par le RSSI et la conformité.
 - CEMAC : aucun texte équivalent n'est repris ; le suivi n'y est pas appliqué.
 - Les autres exigences rapportées (fonction cybersécurité indépendante, RSSI, auto-évaluation, suivi trimestriel, tests) figurent dans le pack UMOA et le calendrier réglementaire, pas dans ce module.
-- L'ouverture automatique des dossiers suit la cadence du moteur (`ouverture_auto.intervalle_h`, six heures par défaut) : elle ne suffit pas pour des délais en heures. La page, recalculée chaque minute, et l'ouverture manuelle d'un dossier sont le moyen de suivi en temps réel ; resserrer l'intervalle pour ce module est recommandé. Les dossiers de cyberincidents passent en tête de l'ouverture automatique, après les commandes.
+- Les dossiers de cyberincidents sont ouverts par un **passage rapproché** (`chaines.ouverture_auto.cyberincidents_intervalle_min`, 30 minutes par défaut, de 5 à 360), en plus du passage général (`intervalle_h`, six heures). Entre deux passages, la page, recalculée chaque minute, et l'ouverture manuelle d'un dossier restent le suivi en temps réel. Un dossier d'imminence ouvert couvre le retard de la même étape ; s'il a été clos, le retard ouvre son propre dossier.
 - Un incident détecté avant la période lue (`historique_jours`, 120 jours) n'est plus suivi, même si une étape reste due.
 - La démonstration montre des incidents fictifs datés par rapport à l'heure de démarrage.

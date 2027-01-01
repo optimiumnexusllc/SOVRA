@@ -1,0 +1,45 @@
+# ═══ Profil NEXUS : suivi du plan de mise en conformité cybersécurité (UMOA, circulaire n° 011-2026/CB/CS) ═══
+# Source : le suivi tenu par la fonction cybersécurité (outil de gouvernance, GRC, ou tableur exporté en CSV).
+# Contenu paraphrasé, pas un avis juridique ; obligations rapportées par la presse spécialisée et des guides de mise en
+# conformité, à confirmer sur le texte officiel (publié numérisé).
+# HONNÊTETÉ : aucune table ni aucun fichier n'est supposé ici. Une ligne par jalon ou par action ; dates AAAA-MM-JJ
+# (toute autre forme est écartée, jamais devinée) :
+#   • type : bilan_conformite, rapport_trimestriel (periode AAAA-Tn), action_correction (reference, libelle, echeance,
+#     statut ouverte|realisee|abandonnee, realise_le, responsable), rapport_tests_intrusion (periode = exercice couvert
+#     AAAA, remis_le, approuve_le), test_restauration (realise_le), evaluation_vulnerabilites (systeme, realise_le),
+#     nomination_rssi (realise_le, approuve_le, fonction dediee|direction_des_risques) ;
+#   • remis_le : date de remise à la Commission Bancaire ; approuve_le : date d'approbation par l'organe délibérant.
+# Aucune donnée personnelle : le responsable est une fonction (DSI, RSSI…), jamais un nom.
+# Tout le suivi est lu, sans fenêtre de dates : un jalon ancien (bilan, RSSI) sorti d'une fenêtre passerait pour non remis.
+# Lecture seule ; la recette vérifie le résultat (quatre yeux).
+nom: Plan de cybersécurité
+editeur: Fonction cybersécurité (RSSI)
+ressource: securite
+description: "Jalons du plan de mise en conformité cybersécurité (bilan, comptes rendus, actions de correction, tests d'intrusion, restauration, vulnérabilités, RSSI)."
+mode_conseille: fichiers
+roles: [conformite, responsable, analyste-risque, direction]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/plan_cybersecurite, recursif: false}
+    operations:
+      jalons:
+        capacite: securite.plan_cybersecurite
+        motif: "*.csv"
+        format: {type: csv, separateur: ";"}
+        fichiers_max: 20
+        max_lignes: 5000
+        correspondance: {type: TYPE, reference: REFERENCE, periode: PERIODE, libelle: LIBELLE, echeance: ECHEANCE,
+                         statut: STATUT, remis_le: REMIS_LE, approuve_le: APPROUVE_LE, realise_le: REALISE_LE,
+                         responsable: RESPONSABLE, systeme: SYSTEME, fonction: FONCTION}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:CYBERPLAN_DB_USER}", mot_de_passe: "${env:CYBERPLAN_DB_PASSWORD}"}
+    operations:
+      jalons:
+        capacite: securite.plan_cybersecurite
+        max_lignes: 5000
+        requete: >-
+          SELECT A_RENSEIGNER AS type, A_RENSEIGNER AS reference, A_RENSEIGNER AS periode, A_RENSEIGNER AS libelle,
+          A_RENSEIGNER AS echeance, A_RENSEIGNER AS statut, A_RENSEIGNER AS remis_le, A_RENSEIGNER AS approuve_le,
+          A_RENSEIGNER AS realise_le, A_RENSEIGNER AS responsable, A_RENSEIGNER AS systeme, A_RENSEIGNER AS fonction
+          FROM A_RENSEIGNER

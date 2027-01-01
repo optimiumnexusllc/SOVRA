@@ -2,6 +2,45 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.72.0 — Plan de mise en conformité cybersécurité (UMOA, circulaire n° 011-2026/CB/CS)
+
+La circulaire n° 011-2026/CB/CS de la Commission Bancaire de l'UMOA (en vigueur au 1er janvier 2027) organise le dispositif de cybersécurité des établissements et leur laisse dix-huit mois pour s'y conformer. Son texte publié est numérisé : les obligations suivies sont celles rapportées par la presse spécialisée et des guides de mise en conformité, présentées comme à confirmer ; la banque peut seulement les resserrer.
+
+### Ajouté
+
+- Module `app/cybersecurite.py` et page « Plan de cybersécurité » : bilan de conformité et échéancier des corrections (30 juin 2027), comptes rendus trimestriels de l'avancement (délai de remise fixé par la banque, aucun délai inventé), actions de correction (en retard, proches, planifiées après l'échéance de conformité, sans échéance, abandonnées), mise en conformité complète (30 juin 2028), rapport annuel sur les tests d'intrusion approuvé par l'organe délibérant avant sa remise (30 avril, à partir de 2028), test de restauration des sauvegardes (12 mois), évaluation des vulnérabilités de chaque système critique (3 mois), nomination du RSSI après approbation préalable, dérogation « fonction confiée à la direction des risques » refusée aux EBIS et aux holdings.
+- Chaîne « Plan de cybersécurité » (préfixe CYS) : analyse, note rédigée par l'IA, revue, décision à quatre yeux pour la remise à la Commission Bancaire, la saisine de l'organe délibérant ou l'absence de mesure face à un écart grave ; la replanification d'une action se clôt sans décision.
+- Profil de connecteur « Plan de cybersécurité » (CSV ou SQL, capacité `securite.plan_cybersecurite`) : dates `AAAA-MM-JJ` seulement ; horodatage, format local, date future, référence d'action en double écartés et signalés.
+- Passage rapproché des ouvertures automatiques pour les cyberincidents (`chaines.ouverture_auto.cyberincidents_intervalle_min`, 30 minutes par défaut) : lève la limite de la 3.71.0, où le passage général de six heures ne suffisait pas à des délais en heures.
+- Pack UMOA 2027.01.2 : obligation « rapport annuel sur les tests d'intrusion » (à paramétrer) ; les notes du bilan et du suivi trimestriel renvoient au module.
+
+### Corrigé
+
+- Cyberincidents : un dossier d'imminence clos empêchait l'ouverture du dossier de retard de la même étape (clé partagée). Les clés d'imminence et de retard sont maintenant distinctes, et un dossier ouvert couvre la même étape (même objet), en ouverture automatique comme manuelle.
+
+### Corrigé après relecture indépendante
+
+- Aucun suivi raccordé : les échéances calculées sur rien (bilan, tests, RSSI…) ne sont plus ouvertes automatiquement, elles auraient affirmé une absence de remise.
+- Aucune fenêtre de dates sur la lecture du suivi : un bilan ou une nomination du RSSI ancien serait sorti de la fenêtre et passé pour « non remis » (critique).
+- Objets des dossiers rangés par famille (`action:`, `doublon:`, `tests:`, `trimestriel:`, `vulnerabilites:`…) : un dossier sur une référence en double, ou une action nommée « bilan », ne bloque plus un autre écart ; même correction pour les cyberincidents (doublon, incident à qualifier).
+- Clés distinctes par règle (action sans échéance / planifiée après l'échéance, dérogation à vérifier / non permise) et retard d'action après l'échéance de conformité avec sa propre clé : l'aggravation ouvre un dossier même si le précédent a été clos.
+- Ligne illisible : objet stable, plus un dossier par mois.
+- Lecture partielle : les échéances proches, la conformité non atteinte et les évaluations de vulnérabilités ne sont plus ouvertes automatiquement.
+- Comptes rendus trimestriels dus jusqu'à la dernière action close après l'échéance de conformité (l'obligation disparaissait à la clôture).
+- Échéances périodiques jamais antérieures à l'entrée en vigueur ; prochaine remise du rapport sur les tests d'intrusion affichée hors fenêtre d'alerte.
+- Cyberincidents : un dossier ouvert avant la 3.72 (clé sans suffixe) n'est pas rouvert en double.
+
+### Vérifié
+
+- Tests du module (dates strictes, échéances, trimestres, tests d'intrusion, RSSI, lecture partielle, chaîne à quatre yeux, ouverture automatique imminence puis retard, passage rapproché, API) et des cyberincidents ; suite complète du cœur, outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, deux thèmes).
+
+### Limites connues
+
+- Texte officiel non lu : obligations, échéances, première année des tests d'intrusion et périodicité des évaluations de vulnérabilités à confirmer ; délai du compte rendu trimestriel à paramétrer par la banque.
+- Le passage rapproché des cyberincidents attend la fin d'un passage général en cours (verrou commun) ; le passage général traite les cyberincidents en premier.
+- Démonstration du 1er janvier 2027 : aucune évaluation de vulnérabilités ne peut encore être en retard (échéances jamais antérieures à l'entrée en vigueur).
+- CEMAC non couverte.
+
 ## 3.71.0 — Cyberincidents majeurs : délais de notification (UMOA, circulaire n° 011-2026/CB/CS)
 
 La circulaire n° 011-2026/CB/CS de la Commission Bancaire de l'UMOA (applicable au 1er janvier 2027) impose la notification des cyberincidents majeurs à la Commission Bancaire et à la BCEAO. Son texte publié est numérisé : les délais suivis sont ceux rapportés par la presse spécialisée et un guide de mise en conformité, présentés comme à confirmer, et la banque peut seulement les resserrer.

@@ -255,6 +255,8 @@ async def lifespan(app):
     STATE["redressement"].sources_manquements = {"solvabilite": STATE["solvabilite"], "liquidite": STATE["liquidite"]}
     from .cyberincidents import Cyberincidents
     STATE["cyberincidents"] = STATE["chaines"].cyberincidents = Cyberincidents(bank.get("cyberincidents"))
+    from .cybersecurite import Cybersecurite
+    STATE["cybersecurite"] = STATE["chaines"].cybersecurite = Cybersecurite(bank.get("cybersecurite"))
     from .parties_liees import PartiesLiees
     STATE["parties_liees"] = STATE["chaines"].parties_liees = PartiesLiees(bank.get("parties_liees"))
     from . import resistance as _resistance
@@ -277,7 +279,8 @@ async def lifespan(app):
                            decision_concentration=chaine_hook, decision_intrajournalier=chaine_hook,
                            decision_levier=chaine_hook, decision_coussins=chaine_hook,
                            decision_parties_liees=chaine_hook, decision_immobilisations=chaine_hook,
-                           decision_redressement=chaine_hook, decision_cyberincident=chaine_hook)
+                           decision_redressement=chaine_hook, decision_cyberincident=chaine_hook,
+                           decision_cybersecurite=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -320,7 +323,7 @@ async def lifespan(app):
 async def _arreter_traitement(decisions):
     """Rôle perdu : toutes les tâches de l'instance de traitement s'arrêtent AVANT qu'un autre processus les reprenne."""
     STATE["traitement"] = False
-    for k in ("menage", "slo", "diffusion", "federation", "reindex", "chaines_auto"):
+    for k in ("menage", "slo", "diffusion", "federation", "reindex", "chaines_auto", "chaines_urgences"):
         if t := STATE.pop(k, None):
             t.cancel()
     await STATE["surveillance"].stop()
@@ -355,6 +358,7 @@ def _demarrer_traitement(store, codex, decisions):
     from . import diffusion
     STATE["diffusion"] = asyncio.create_task(diffusion.loop(store))
     STATE["chaines_auto"] = asyncio.create_task(_chaines_auto_loop())
+    STATE["chaines_urgences"] = asyncio.create_task(_chaines_urgences_loop())
     if groupe.actif() and any(groupe.distante(f) for f in groupe.filiales()) and not groupe.instance_locale():
         STATE["federation"] = asyncio.create_task(_federation_loop(store, codex))
 
@@ -451,6 +455,23 @@ async def _chaines_auto_loop(premier=90):
         except Exception:   # jamais d'arrêt silencieux de la boucle : erreur journalisée, passage suivant au cycle
             logging.getLogger("sovra").exception("ouvertures automatiques des chaînes")
         await asyncio.sleep(max(1.0, heures) * 3600)
+
+
+async def _chaines_urgences_loop(premier=150):
+    """Passage rapproché des ouvertures automatiques limité aux cyberincidents (délais de notification en heures)."""
+    await asyncio.sleep(premier)
+    while True:
+        minutes = 30.0
+        try:
+            ch = STATE.get("chaines")
+            if ch:
+                minutes = float(ch.params["ouverture_auto"]["cyberincidents_intervalle_min"])
+                await ch.ouvertures_urgentes(tools.REGISTRY)
+        except asyncio.CancelledError:
+            raise
+        except Exception:   # jamais d'arrêt silencieux : erreur journalisée, passage suivant au cycle
+            logging.getLogger("sovra").exception("ouvertures urgentes (cyberincidents)")
+        await asyncio.sleep(max(5.0, minutes) * 60)
 
 
 async def _slo_loop(store):
@@ -3573,12 +3594,12 @@ async def cyberincidents_etat(force: bool = False, user=Depends(auth.require(*CY
                                                   {"chaine": "cyberincident"}):
         if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
             x = d.get("donnees") or {}
-            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("regle"), x.get("objet"))] = {
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("objet"))] = {
                 "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
     from .chaines import donnees_cyberincident
     for a in r["anomalies"]:
         if a["cle"] not in dossiers:
-            k = (_normaliser_filiale(a.get("filiale")), a["regle"], donnees_cyberincident(a)["objet"])
+            k = (_normaliser_filiale(a.get("filiale")), donnees_cyberincident(a)["objet"])
             if k in ouverts:
                 dossiers[a["cle"]] = ouverts[k]
     visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
@@ -3609,10 +3630,90 @@ async def cyberincidents_ouvrir(body: _OuvrirCyberincident,
                                                   {"chaine": "cyberincident"}):
         x = d.get("donnees") or {}
         if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
-                and x.get("regle") == donnees["regle"] and x.get("objet") == donnees["objet"]:
+                and (x.get("objet") == donnees["objet"] or x.get("reference_anomalie") == donnees["reference_anomalie"]):
             raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
     try:
         d = await (await _chaines()).creer("cyberincident", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+# ── Plan de mise en conformité cybersécurité (UMOA, circulaire n° 011-2026/CB/CS) ─────────────────────────────────────
+CYS_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
+_CYS_CACHE, _CYS_VERROU = {}, asyncio.Lock()
+
+
+async def _cys_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _CYS_VERROU:
+        r = _CYS_CACHE.get(f or "*")
+        # échéances en jours : cache de cinq minutes, recalcul forcé possible toutes les dix secondes
+        if not r or (force and _t.time() - r["_t"] > 10) or _t.time() - r["_t"] > 300:
+            r = await S["cybersecurite"].executer(tools.REGISTRY, f, zone_de=_zone_de)
+            r["_t"] = _t.time()
+            _CYS_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/cybersecurite")
+async def cybersecurite_etat(force: bool = False, user=Depends(auth.require(*CYS_ROLES))):
+    """Plan de cybersécurité : jalons (bilan, comptes rendus, tests, restauration, RSSI), actions de correction, écarts
+    et dossiers. SOVRA ne remet rien lui-même à la Commission Bancaire."""
+    r = await _cys_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "cybersecurite"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "cybersecurite"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_cybersecurite
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), donnees_cybersecurite(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("cybersecurite.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "erreurs": r.get("erreurs") or [], "actif": S["cybersecurite"].actif,
+            "parametres": {k: S["cybersecurite"].p[k] for k in ("gravite_min", "imminence_jours", "rapport_trimestriel_delai_jours")},
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies" and not k.startswith("_")} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirCybersecurite(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/cybersecurite/ouvrir")
+async def cybersecurite_ouvrir(body: _OuvrirCybersecurite,
+                              user=Depends(auth.require("conformite", "responsable", "analyste-risque"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _cys_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_cybersecurite
+    donnees = donnees_cybersecurite(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "cybersecurite"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and (x.get("objet") == donnees["objet"] or x.get("reference_anomalie") == donnees["reference_anomalie"]):
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("cybersecurite", donnees, user, confiance=True)
     except ChaineError as e:
         raise HTTPException(409, str(e))
     return {"id": d["did"], "reference": d["reference"]}
