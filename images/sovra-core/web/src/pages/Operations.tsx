@@ -34,7 +34,7 @@ type Facteur = { readonly facteur: string; readonly points: number }
 type Brouillon = { readonly texte: string; readonly source: string; readonly note?: string | null }
 type Productions = {
   readonly analyse?: { classe: string; mensualite: number; taux_endettement: number; reste_a_vivre: number; avertissement: string; politique: readonly { regle: string; respectee: boolean; constat: string; suite?: string }[] }
-  readonly qualification?: { libelle_categorie: string; gravite: string; source: string; echeance_reponse: string; delai_reponse_jours: number; indices?: string[]; signaux?: string[]; suspicion_fraude?: boolean; corrections?: Record<string, { propose: string; retenu: string }> }
+  readonly qualification?: { libelle_categorie: string; gravite: string; source: string; echeance_reponse: string; delai_reponse_jours: number; echeance_interne?: string; echeance_reglementaire?: string | null; source_reglementaire?: string; indices?: string[]; signaux?: string[]; suspicion_fraude?: boolean; corrections?: Record<string, { propose: string; retenu: string }> }
   readonly controles?: { niveau_precedent: string; niveau_calcule: string; points: number; periodicite_mois: number; facteurs: readonly Facteur[]; anomalies: readonly string[] }
   readonly priorisation?: { segment: string; priorite: string; points: number; contact_avant: string; facteurs: readonly Facteur[] }
   readonly diagnostic?: { niveau: string; points: number; contact_avant: string; avertissement: string; facteurs: readonly Facteur[]; offres: readonly { id: string; libelle: string; argument: string }[] }
@@ -161,6 +161,14 @@ function libelleEtat(d: Resume): string {
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
+type QualifEcheance = { readonly echeance_reponse: string; readonly delai_reponse_jours: number; readonly echeance_interne?: string; readonly echeance_reglementaire?: string | null; readonly source_reglementaire?: string }
+
+function libelleEcheance(q: QualifEcheance): string {
+  // plafond réglementaire retenu quand il tombe avant le délai interne de la banque
+  if (q.echeance_reglementaire && q.echeance_reglementaire === q.echeance_reponse && q.echeance_reglementaire !== q.echeance_interne) return `plafond réglementaire : ${q.source_reglementaire ?? ''}`
+  return `${q.delai_reponse_jours} j ouvrés, délai fixé par la banque`
+}
+
 export default function Operations(): JSX.Element {
   const { data, reload: reloadCat } = usePoll<{ chaines: Chaine[] }>('/api/chaines', RAFRAICHIR_CATALOGUE_MS)
   const chaines = data?.chaines ?? []
@@ -592,7 +600,7 @@ function ProductionsVue({ d }: { d: Dossier }): JSX.Element {
     </Bloc>}
     {p.qualification && <Bloc titre="Qualification" source={p.qualification.source}>
       <div className="flex flex-wrap items-center gap-2 text-sm"><Badge tone="info">{p.qualification.libelle_categorie}</Badge><Badge tone={PRIO[p.qualification.gravite].ton}>gravité {PRIO[p.qualification.gravite].libelle}</Badge>
-        <span className="text-xs text-muted">réponse attendue avant le {p.qualification.echeance_reponse} ({p.qualification.delai_reponse_jours} j ouvrés, délai fixé par la banque)</span></div>
+        <span className="text-xs text-muted">réponse attendue avant le {p.qualification.echeance_reponse} ({libelleEcheance(p.qualification)})</span></div>
       {!!(p.qualification.indices?.length || p.qualification.signaux?.length) && <div className="mt-1 text-xs text-muted">Mots relevés : {[...(p.qualification.indices ?? []), ...(p.qualification.signaux ?? [])].join(', ')}</div>}
       {p.qualification.suspicion_fraude && <div className="mt-1 text-xs font-semibold text-bad">Suspicion de fraude : vérifier les alertes de surveillance du client.</div>}
       {p.qualification.corrections && <div className="mt-1 text-xs">Corrigée par la personne qui instruit : {Object.entries(p.qualification.corrections).map(([k, x]) => `${k} ${lib(x.propose)} → ${lib(x.retenu)}`).join(' ; ')}</div>}

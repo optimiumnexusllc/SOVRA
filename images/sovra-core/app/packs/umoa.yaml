@@ -8,7 +8,7 @@ id: umoa
 nom: "Pack réglementaire UMOA"
 zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
 autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
-version: "2027.01.2"
+version: "2027.01.3"
 veille_le: "2027-01-01"
 devise: XOF
 avertissement: >-
@@ -78,8 +78,8 @@ references:
   - {code: I-15-07-2025-RFE, titre: "Instruction n°15-07-2025/RFE relative aux modalités de production des comptes rendus périodiques aux autorités", date: "2025-07-07", autorite: BCEAO, domaine: change, statut: en_vigueur}
   - {code: I-001-01-2024, titre: "Instruction n°001-01-2024 relative aux services de paiement dans l'UMOA", date: "2024-01-23", autorite: BCEAO, domaine: paiement, statut: en_vigueur,
      note: "Période transitoire close le 31 janvier 2025 (Avis n°004-03-2025)."}
-  - {code: CIRC-002-2020, titre: "Circulaire n°002-2020/CB/C relative au traitement des réclamations des clients des établissements assujettis", date: "2020-09-18", autorite: "Commission Bancaire", domaine: clientele, statut: a_confirmer, revalider: true,
-     note: "Même objet que la circulaire n° 005-2026/CB/CS, applicable au 1er janvier 2027 : son remplacement est probable mais n'a pas pu être vérifié sur le texte (document numérisé) — à confirmer par la conformité."}
+  - {code: CIRC-002-2020, titre: "Circulaire n°002-2020/CB/C relative au traitement des réclamations des clients des établissements assujettis", date: "2020-09-18", autorite: "Commission Bancaire", domaine: clientele, statut: abroge, remplace_par: CIRC-005-2026,
+     note: "Abrogée par la circulaire n° 005-2026/CB/CS à son entrée en vigueur, le 1er janvier 2027 (page officielle de la BCEAO)."}
   - {code: I-005-05-2015, titre: "Instruction n°005-05-2015 fixant les modalités de transmission des informations sur le crédit aux Bureaux d'Information sur le Crédit", date: "2015-05", autorite: BCEAO, domaine: clientele, statut: en_vigueur}
   - {code: I-006-05-2018, titre: "Instruction n°006-05-2018 fixant les modalités d'application des sanctions pécuniaires prononcées par la Commission Bancaire", date: "2018-05-16", autorite: BCEAO, domaine: cadre, statut: en_vigueur}
 
@@ -230,6 +230,7 @@ domaines:
       - "Les informations sur le crédit sont transmises selon les modalités fixées pour les Bureaux d'Information sur le Crédit."
     apport_sovra:
       - "Mission « Traitement d'une réclamation » : faits, règles applicables, projet de réponse, validation avant envoi par un humain."
+      - "Chaîne « Réclamations » : échéance de réponse plafonnée à un mois, ou dix jours calendaires pour une opération de paiement ou de monnaie électronique (reçue depuis le 1er janvier 2027) ; accusé de réception suivi ; page « Réclamations » : retards, échéances proches, taux de réponse dans les délais sur douze mois."
 
   - id: cybersecurite
     titre: "Cybersécurité et risques informatiques"
@@ -314,7 +315,7 @@ missions:
     icone: ClipboardCheck
     roles: [conseiller, conformite]
     description: "Instruit une réclamation : faits, règles applicables, projet de réponse ; la réponse est validée par un humain avant envoi."
-    prompt: "Tu instruis une réclamation client dans une banque de l'UMOA conformément à la circulaire n° 005-2026/CB/CS relative au traitement des réclamations (applicable au 1er janvier 2027 ; texte publié numérisé, exigences à vérifier dans la base réglementaire ; la circulaire n°002-2020/CB/C est « à confirmer »). Tu restes factuel, courtois et tu ne promets rien que la banque n'a pas décidé."
+    prompt: "Tu instruis une réclamation client dans une banque de l'UMOA conformément à la circulaire n° 005-2026/CB/CS relative au traitement des réclamations (applicable au 1er janvier 2027 ; texte publié numérisé, exigences à vérifier dans la base réglementaire ; elle abroge la circulaire n°002-2020/CB/C). Tu restes factuel, courtois et tu ne promets rien que la banque n'a pas décidé."
     budget: {max_outils: 10, max_secondes: 600}
     entrees:
       - {nom: reclamation_id, libelle: "Référence de la réclamation", exemple: "RC-2026-0098"}

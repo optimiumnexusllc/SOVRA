@@ -184,8 +184,12 @@ async def _vieillir(ch, did, jours, fin=0):
         j = ids.index(f["etape"]) if f.get("etape") in ids else n
         f["t"] = recule(f["t"], decalage(j) if f["type"] != "ouverture" else jours)
     q = (d.get("productions") or {}).get("qualification")
-    if q and q.get("echeance_reponse"):
-        q["echeance_reponse"] = recule(q["echeance_reponse"], jours)
+    if q and q.get("echeance_reponse") and not (d.get("donnees") or {}).get("recue_le"):
+        # réception = création : toutes les dates de la qualification reculent avec le dossier ; une date de réception
+        # saisie reste fixe, et ses échéances avec elle
+        for k in ("echeance_reponse", "recue_le", "echeance_interne", "echeance_reglementaire", "echeance_accuse"):
+            if q.get(k):
+                q[k] = recule(q[k], jours)
     pr = (d.get("productions") or {}).get("priorisation")
     if pr and pr.get("contact_avant"):
         pr["contact_avant"] = recule(pr["contact_avant"], jours)
@@ -264,7 +268,9 @@ async def seed_chaines(ch):
     await _vieillir(ch, d["did"], 1)
     d = await ch.creer("reclamation", {"client": "Pierre Gnamien", "canal": "courrier", "produit": "Crédit",
                                        "texte": "Troisième relance sans réponse sur l'erreur de taux de mon prêt. Sans "
-                                                "réponse sous huit jours, je saisis mon avocat et la BCEAO."}, P["fatou"])
+                                                "réponse sous huit jours, je saisis mon avocat et la BCEAO.",
+                                       "recue_le": (datetime.now(timezone.utc).date() - timedelta(days=35)).isoformat()},
+                       P["fatou"])
     d = await ch.avancer(d["did"], "instruction", {"constats": "Erreur de paramétrage du taux constatée sur deux échéances.",
                                                    "fondee": "oui", "indemnisation": 64000,
                                                    "cause_racine": "erreur_operationnelle"}, P["awa"])
@@ -273,7 +279,9 @@ async def seed_chaines(ch):
     await _vieillir(ch, d["did"], 3)
     d = await ch.creer("reclamation", {"client": "Rokia Traoré", "canal": "agence", "produit": "Agence",
                                        "texte": "Temps d'attente inacceptable en agence et accueil désagréable du guichet "
-                                                "ce matin."}, P["awa"])
+                                                "ce matin.",
+                                       "recue_le": (datetime.now(timezone.utc).date() - timedelta(days=29)).isoformat()},
+                       P["awa"])
     await _vieillir(ch, d["did"], 8)
 
     # Revue KYC

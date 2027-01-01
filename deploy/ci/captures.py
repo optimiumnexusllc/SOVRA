@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-ROUTES = ["accueil", "assistant", "agents", "prudentiel", "resistance", "calendrier", "operations", "tresorerie", "controle", "etats", "courriels", "creances", "liquidite", "grands-risques", "solvabilite", "change", "taux", "operationnel", "concentration", "intrajournalier", "levier", "coussins", "parties-liees", "immobilisations", "redressement", "cyberincidents", "cybersecurite", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
+ROUTES = ["accueil", "assistant", "agents", "prudentiel", "resistance", "calendrier", "operations", "tresorerie", "controle", "etats", "courriels", "creances", "liquidite", "grands-risques", "solvabilite", "change", "taux", "operationnel", "concentration", "intrajournalier", "levier", "coussins", "parties-liees", "immobilisations", "redressement", "cyberincidents", "cybersecurite", "reclamations", "connaissance", "decisions", "surveillance-flux", "dossiers", "risque",
           "connecteurs", "qualite", "conformite", "supervision", "sobriete", "groupe", "plateforme"]
 
 
@@ -46,7 +46,8 @@ async def main(base, sortie):
             await pg.goto(f"{base.rstrip('/')}/#operations")
             await pg.wait_for_load_state("load")
             await pg.wait_for_timeout(1500)
-            await pg.get_by_role("button", name=onglet, exact=True).first.click()
+            # l'onglet de la page des opérations, pas l'entrée de navigation du même nom (placée avant dans la page)
+            await pg.get_by_role("button", name=onglet, exact=True).last.click()
             await pg.wait_for_timeout(1200)
             await pg.get_by_text(dossier).first.click()
             await pg.wait_for_timeout(2000)

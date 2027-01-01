@@ -419,30 +419,80 @@ async def _reclamation_qualification(ch, d):
         except Exception as e:
             log.warning("classement IA indisponible : %s", e)
     q["libelle_categorie"] = CATEGORIES_RECLAMATION[q["categorie"]][0]
+    q["zone"] = (await ch.zone_de(d.get("filiale"))) if ch.zone_de else "umoa"
+    q["zone"] = q["zone"] if q["zone"] in ("umoa", "cemac") else "umoa"
     _echeance_reclamation(ch, d, q)
     return q
 
 
 def _echeance_reclamation(ch, d, q):
-    """Délai de réponse fixé par la banque selon la gravité, compté en jours ouvrés depuis la réception."""
+    """Délai de réponse fixé par la banque selon la gravité, compté en jours ouvrés depuis la RÉCEPTION (date déclarée
+    à l'enregistrement, sinon création du dossier), plafonné par le délai réglementaire de la zone (UMOA, circulaire
+    n° 005-2026/CB/CS : un mois, dix jours calendaires pour une opération de paiement ou de monnaie électronique) —
+    l'échéance retenue est toujours la plus proche."""
+    from . import reclamations as R
+    x = d["donnees"]
     delai = ch.cfg("reclamation", "delais_reponse_jours")[q["gravite"]]
     q["delai_reponse_jours"] = delai
     d["priorite"] = q["gravite"]
     cal = ch._cal_f(d.get("filiale"))      # jours ouvrés du pays de la filiale du dossier
-    q["echeance_reponse"] = ajouter_jours_ouvres(_date(d["cree_le"]), delai, cal).isoformat()
-    globale = ajouter_jours_ouvres(_date(d["cree_le"]), DEFINITIONS["reclamation"]["sla_total_jours"], cal).isoformat()
+    recue = min(_date(x["recue_le"]), _date(d["cree_le"])) if x.get("recue_le") else _date(d["cree_le"])
+    q["recue_le"] = recue.isoformat()
+    interne = ajouter_jours_ouvres(recue, delai, cal).isoformat()
+    q["echeance_interne"] = interne
+    p = R.valider({k: v for k, v in ch.cfg("reclamation").items() if k in R.PLAFONDS})
+    q["operation_paiement"] = R.est_paiement(q["categorie"], x.get("operation_paiement"))
+    zone = q.get("zone")     # absente (dossier qualifié avant la 3.73) : aucun plafond supposé
+    if zone:
+        reg, source = R.plafond(zone, recue, q["operation_paiement"], p)
+    else:
+        reg, source = None, "zone non déterminée à la qualification : délai interne de la banque"
+    q["echeance_reglementaire"] = reg.isoformat() if reg else None
+    q["source_reglementaire"] = source
+    acc = R.echeance_accuse(zone, recue, p) if zone else None
+    q["echeance_accuse"] = acc.isoformat() if acc else None
+    q["echeance_reponse"] = min(interne, q["echeance_reglementaire"]) if reg else interne
+    globale = ajouter_jours_ouvres(recue, DEFINITIONS["reclamation"]["sla_total_jours"], cal).isoformat()
     d["echeance"] = min(globale, q["echeance_reponse"])
+
+
+def _reclamation_apres_enregistrement(ch, d):
+    x = d["donnees"]
+    if x.get("recue_le") and _date(x["recue_le"]) > _aujourdhui():
+        raise ChaineError("date de réception future : jamais devinée")
+
+
+def _reclamation_apres_envoi(ch, d):
+    x, q = d["donnees"], d["productions"]["qualification"]
+    envoi = _date(x["date_envoi"])
+    if envoi > _aujourdhui():
+        raise ChaineError("date d'envoi future : saisir la date réelle d'envoi de la réponse")
+    if q.get("recue_le") and envoi < _date(q["recue_le"]):
+        raise ChaineError("date d'envoi antérieure à la réception de la réclamation")
+    reg = q.get("echeance_reglementaire")
+    q["reponse_tardive"] = bool(reg and x["date_envoi"] > reg)
 
 
 def _reclamation_apres_instruction(ch, d):
     """La personne qui instruit corrige la qualification proposée ; la correction est tracée (mesure de la qualité)."""
     x, q = d["donnees"], d["productions"]["qualification"]
+    if x.get("accuse_reception_le"):
+        acc = _date(x["accuse_reception_le"])
+        if acc > _aujourdhui():
+            raise ChaineError("date de l'accusé de réception future : saisir la date réelle")
+        if q.get("recue_le") and acc < _date(q["recue_le"]):
+            raise ChaineError("accusé de réception antérieur à la réception de la réclamation")
+        q["accuse_reception_le"] = x["accuse_reception_le"]   # conservé si un refus renvoie à l'instruction
     for cle, champ in (("categorie", "categorie_retenue"), ("gravite", "gravite_retenue")):
         if x.get(champ) and x[champ] != q[cle]:
             q.setdefault("corrections", {})[cle] = {"propose": q[cle], "retenu": x[champ]}
             q[cle] = x[champ]
     q["libelle_categorie"] = CATEGORIES_RECLAMATION[q["categorie"]][0]
     _echeance_reclamation(ch, d, q)   # une gravité corrigée change l'échéance et la priorité
+
+
+RECOURS_UMOA = ("Si cette réponse ne vous donne pas satisfaction, vous pouvez saisir gratuitement la Commission Bancaire "
+                "de l'UMOA.")
 
 
 async def _reclamation_reponse(ch, d):
@@ -464,6 +514,7 @@ async def _reclamation_reponse(ch, d):
          "interne en cours." if indem > 0 else
          "Nous restons à votre disposition pour tout complément d'information."),
         "",
+        *([RECOURS_UMOA, ""] if q.get("zone") == "umoa" else []),
         "Nous vous prions d'agréer, Madame, Monsieur, l'expression de nos salutations distinguées.",
         "Le service clientèle",
     ])
@@ -474,6 +525,8 @@ async def _reclamation_reponse(ch, d):
                                         "d'éventuelles instructions contenues dans sa réclamation ; aucun montant autre "
                                         "que l'indemnisation indiquée.", faits, gabarit,
                                         chiffres_autorises=json.dumps(saisis, ensure_ascii=False))
+    if q.get("zone") == "umoa" and "Commission Bancaire" not in (texte or ""):
+        texte = (texte or "").rstrip() + "\n\n" + RECOURS_UMOA     # rappel du recours garanti, même si l'IA l'a omis
     return {"texte": texte, "source": source, "note": note}
 
 
@@ -504,7 +557,11 @@ RECLAMATION = {
              {"id": "texte", "libelle": "Réclamation (texte du client)", "obligatoire": True, "min_car": 20, "max_car": 8000},
              {"id": "produit", "libelle": "Produit concerné", "max_car": 120},
              {"id": "montant_conteste", "libelle": "Montant contesté", "type": "nombre", "min": 0},
-             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES, "defaut": "XOF"}]},
+             {"id": "devise", "libelle": "Devise", "type": "choix", "choix": DEVISES, "defaut": "XOF"},
+             {"id": "recue_le", "libelle": "Reçue le (si avant l'enregistrement)", "type": "date"},
+             {"id": "operation_paiement", "libelle": "Opération de paiement ou de monnaie électronique (plafond de dix "
+              "jours en UMOA ; « oui » l'impose ; une catégorie de paiement l'impose aussi, même avec « non » : "
+              "le plafond le plus court dans le doute)", "type": "choix", "choix": ["oui", "non"]}]},
         {"id": "qualification", "titre": "Qualification et échéance", "type": "ia", "fn": _reclamation_qualification},
         {"id": "instruction", "titre": "Instruction", "type": "saisie", "roles": ["conseiller", "responsable"], "sla_jours": 4,
          "relit": "qualification", "apres": _reclamation_apres_instruction, "champs": [
@@ -512,6 +569,7 @@ RECLAMATION = {
               "choix": list(CATEGORIES_RECLAMATION)},
              {"id": "gravite_retenue", "libelle": "Gravité (corriger au besoin)", "type": "choix",
               "choix": ["normale", "elevee", "critique"]},
+             {"id": "accuse_reception_le", "libelle": "Accusé de réception remis au client le", "type": "date"},
              {"id": "constats", "libelle": "Constats de l'instruction", "obligatoire": True, "min_car": 20, "max_car": 4000},
              {"id": "fondee", "libelle": "Réclamation fondée", "type": "choix", "obligatoire": True,
               "choix": ["oui", "partiellement", "non"]},
@@ -526,7 +584,7 @@ RECLAMATION = {
         {"id": "validation", "titre": "Validation (quatre yeux)", "type": "validation", "sla_jours": 2,
          "demande": _reclamation_demande, "si_refus": {"retour": "instruction"}},
         {"id": "envoi", "titre": "Envoi de la réponse au client", "type": "saisie", "roles": ["conseiller", "responsable"],
-         "sla_jours": 1, "termine": "repondu", "champs": [
+         "sla_jours": 1, "termine": "repondu", "apres": _reclamation_apres_envoi, "champs": [
              {"id": "date_envoi", "libelle": "Date d'envoi", "type": "date", "obligatoire": True},
              {"id": "canal_reponse", "libelle": "Canal de réponse", "type": "choix", "obligatoire": True,
               "choix": ["courrier", "courriel", "agence", "telephone", "application"]}]},
@@ -1523,9 +1581,18 @@ async def _crl_lien(ch, d):
     r = await ch.creer_systeme("reclamation", {
         "client": client[:120], **({"client_id": client_id} if client_id else {}),
         **({"client_suggere": suggere} if suggere else {}),
-        "canal": "courriel", "texte": _sans_citation(x.get("texte"))[:8000]},
+        "canal": "courriel", "texte": _sans_citation(x.get("texte"))[:8000],
+        # le délai court depuis l'ARRIVÉE du courriel, jamais depuis sa conversion (date lisible et passée seulement)
+        **({"recue_le": _date(x["recu_le"]).isoformat()} if _recu_lisible(x.get("recu_le")) else {})},
         d.get("filiale"), {"type": "courriel", "libelle": f"courriel {d['reference']}"}, cle)
     return {"reference": r["reference"], "id": r["did"]}
+
+
+def _recu_lisible(v):
+    try:
+        return bool(v) and _date(str(v)[:10]) <= _aujourdhui()
+    except (TypeError, ValueError):
+        return False
 
 
 def _crl_apres_cloture(ch, d):
@@ -4340,7 +4407,9 @@ def donnees_liquidite(a):
 # Paramètres de la banque : VALEURS D'EXEMPLE, à fixer selon sa politique et la réglementation applicable
 PARAMETRES = {
     "credit": {"pieces_obligatoires": ["identite", "justificatif_revenus", "releves_bancaires", "justificatif_domicile"]},
-    "reclamation": {"delais_reponse_jours": {"normale": 10, "elevee": 5, "critique": 2}},
+    # plafonds réglementaires UMOA (circulaire n° 005-2026/CB/CS, rapportés par la presse, à confirmer) : plus stricts seulement
+    "reclamation": {"delais_reponse_jours": {"normale": 10, "elevee": 5, "critique": 2},
+                    "plafond_reponse_mois": 1, "plafond_paiement_jours": 10, "accuse_reception_jours": 7},
     "kyc_revue": {"periodicite_mois": {"faible": 36, "moyen": 24, "eleve": 12}, "justificatif_domicile_mois": 6,
                   "pays_vigilance": [], "activites_sensibles": ["bureau de change", "casino", "jeux", "metaux precieux",
                                                                 "pierres precieuses", "immobilier", "transfert d'argent"],
@@ -4433,6 +4502,8 @@ class Chaines:
         self.cals_filiales = {}  # filiale → calendrier des jours ouvrés de son pays (rafraîchi par main)
         if self.params["ouverture_auto"].get("controle_gravite_min") not in ("normale", "elevee", "critique"):
             raise ValueError("chaines.ouverture_auto.controle_gravite_min : normale, elevee ou critique")
+        from . import reclamations as _rec
+        _rec.valider({k: v for k, v in self.params["reclamation"].items() if k in _rec.PLAFONDS})
         v = self.params["ouverture_auto"].get("cyberincidents_intervalle_min")
         if isinstance(v, bool) or not isinstance(v, int) or not 5 <= v <= 360:
             raise ValueError("chaines.ouverture_auto.cyberincidents_intervalle_min : minutes, entre 5 et 360")
@@ -6004,6 +6075,8 @@ class Chaines:
         return None
 
     def _coherence(self, chaine, saisie):
+        if chaine == "reclamation":
+            _reclamation_apres_enregistrement(self, {"donnees": saisie})
         if chaine == "recouvrement" and float(saisie["impaye"]) > float(saisie["encours"]):
             raise ChaineError("montant impayé supérieur à l'encours : données incohérentes")
         if chaine == "revue_etat":

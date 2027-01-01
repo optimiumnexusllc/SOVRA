@@ -143,7 +143,7 @@ def test_update_creates_new_versions_and_never_touches_pending_drafts(c, tmp_pat
             "id", "owner", "created_at", "updated_at")}, "statut": "en_validation", "demande_id": "act_x"})
     c.portal.call(freeze)
     a = c.post("/api/packs/umoa/installation", json={}).json()
-    assert "mise à jour de v2027.01.2" in a["title"]
+    assert "mise à jour de v2027.01.3" in a["title"]
     c.post(f"/api/approvals/{a['id']}/decision", json={"decision": "approuvee", "comment": "Mise à jour"})
     v = c.get("/api/packs/umoa").json()["installation"]
     assert v["version"] == "2027.01.9"
@@ -189,8 +189,10 @@ def test_veille_2026_references_et_obligations():
     p = packs.load("umoa")
     codes = {r["code"]: r for r in p["references"]}
     assert {f"CIRC-{n:03d}-2026" for n in range(1, 13)} <= set(codes)
-    for c in ("CIRC-01-2017", "CIRC-04-2017", "CIRC-002-2020"):
+    for c in ("CIRC-01-2017", "CIRC-04-2017"):
         assert codes[c]["statut"] == "a_confirmer" and codes[c]["revalider"]
+    # abrogation lue sur la page officielle de la BCEAO
+    assert codes["CIRC-002-2020"]["statut"] == "abroge" and codes["CIRC-002-2020"]["remplace_par"] == "CIRC-005-2026"
     ob = {o["id"]: o for o in p["obligations"]}
     assert ob["cybersecurite-autoevaluation"]["periodicite"] == "a_parametrer" and ob["cybersecurite-autoevaluation"]["regle"] == {}
     assert "CIRC-006-2026" in ob["rapport-risques-annuel"]["references"]

@@ -3719,6 +3719,30 @@ async def cybersecurite_ouvrir(body: _OuvrirCybersecurite,
     return {"id": d["did"], "reference": d["reference"]}
 
 
+# ── Réclamations clients : plafonds réglementaires et suivi (UMOA, circulaire n° 005-2026/CB/CS) ─────────────────────────
+RECLAMATIONS_ROLES = ("conformite", "responsable", "direction")
+
+
+@app.get("/api/reclamations/suivi")
+async def reclamations_suivi(user=Depends(auth.require(*RECLAMATIONS_ROLES))):
+    """Suivi des réclamations par filiale : réponses en retard sur le plafond réglementaire, échéances proches, accusés
+    de réception manquants ou tardifs, taux de réponse dans les délais sur douze mois. Aucune donnée personnelle servie
+    (référence du dossier, catégorie, dates)."""
+    from . import reclamations as R
+    from .chaines import _aujourdhui, now_iso as _maintenant
+    ch = await _chaines()
+    p = R.valider({k: v for k, v in ch.cfg("reclamation").items() if k in R.PLAFONDS})
+    ds = [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "reclamation"})
+          if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale"))]
+    filiales = R.suivi(ds, _aujourdhui(), p)
+    await audit.record("reclamations.suivi", user.get("name"), None, dossiers=len(ds))
+    return {"le": _maintenant(), "plafonds": p, "texte": R.TEXTE, "source": R.SOURCE, "source_accuse": R.SOURCE_ACCUSE,
+            "delais_internes": ch.cfg("reclamation", "delais_reponse_jours"), "imminence_jours": R.IMMINENCE_JOURS,
+            "filiales": filiales,
+            "anomalies": sorted((a for f in filiales for a in f["anomalies"]),
+                                key=lambda a: (-R.GRAVITES.index(a["gravite"]), str(a.get("filiale") or ""), a["reference"] or ""))}
+
+
 # ── Engagements sur parties liées (limite globale, déduction, autorisation, conditions) ─────────────────────────────────────
 PARTIES_LIEES_ROLES = ("conformite", "responsable", "analyste-risque", "direction")
 _PLI_CACHE, _PLI_VERROU = {}, asyncio.Lock()

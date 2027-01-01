@@ -2,6 +2,36 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.73.0 — Réclamations clients : plafonds de la circulaire n° 005-2026/CB/CS (UMOA)
+
+La circulaire n° 005-2026/CB/CS de la Commission Bancaire de l'UMOA, en vigueur au 1er janvier 2027, fixe les règles de traitement des réclamations et abroge la circulaire n° 002-2020/CB/C (page officielle de la BCEAO). Son texte est publié numérisé : les délais suivis sont ceux rapportés par la presse spécialisée, présentés comme à confirmer ; la banque peut seulement les resserrer.
+
+### Ajouté
+
+- Chaîne « Réclamations » : l'échéance de réponse est la plus proche du délai interne de la banque (jours ouvrés selon la gravité) et du plafond réglementaire de l'UMOA — un mois après la réception, dix jours calendaires pour une opération de paiement ou de monnaie électronique (réclamations reçues depuis le 1er janvier 2027 ; un mois auparavant, ancienne circulaire). Date de réception saisissable, opération de paiement déclarée ou déduite de la catégorie (le plafond le plus court dans le doute), accusé de réception daté, réponse envoyée après le plafond marquée tardive ; dates futures ou antérieures à la réception refusées. En UMOA, la lettre rappelle le recours gratuit auprès de la Commission Bancaire.
+- Module `app/reclamations.py` et page « Réclamations » : par filiale, réclamations ouvertes, réponses au-delà du plafond (critique), échéances proches, accusés de réception manquants ou tardifs, réponses tardives, délai moyen et taux de réponse dans les délais sur douze mois (tronqué) — sans aucune donnée personnelle.
+- Pack UMOA 2027.01.3 : circulaire n° 002-2020/CB/C marquée abrogée, remplacée par la n° 005-2026/CB/CS ; apport de la chaîne décrit.
+
+### Corrigé après relecture indépendante
+
+- Réclamation ouverte depuis un courriel : le délai court depuis l'arrivée du courriel (date lisible et passée), plus depuis sa conversion jusqu'à sept jours plus tard.
+- Dossier qualifié avant cette version (zone inconnue) : aucun plafond UMOA supposé, une réclamation CEMAC n'est plus jugée en retard sur un texte UMOA.
+- Accusé de réception conservé dans la qualification : un refus à quatre yeux qui renvoie à l'instruction ne le fait plus passer pour « manquant ».
+- Rappel du recours gratuit auprès de la Commission Bancaire garanti dans la lettre, même si le brouillon de l'IA l'omet.
+- Réclamation close sans accusé enregistré après son délai : signalée.
+- Un « non » déclaré ne relâche pas le plafond de dix jours d'une catégorie de paiement (libellé et documentation alignés sur ce choix prudent).
+- Démonstration : les dates de qualification reculent avec les dossiers vieillis ; écarts de toutes les filiales triés par gravité.
+
+### Vérifié
+
+- Tests des plafonds, de la chaîne (UMOA et CEMAC, dates, accusé, lettre), du suivi (retards, accusés, taux tronqué, aucune donnée personnelle) et de l'API ; suite complète du cœur, outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, deux thèmes).
+
+### Limites connues
+
+- Texte officiel non lu : plafonds, point de départ, prolongations éventuelles, délai d'accusé et contenu du reporting au superviseur à confirmer.
+- L'accusé de réception se saisit à l'instruction, avec les constats ; une réclamation encore à l'enregistrement peut paraître sans accusé.
+- CEMAC : seul le délai interne s'applique.
+
 ## 3.72.0 — Plan de mise en conformité cybersécurité (UMOA, circulaire n° 011-2026/CB/CS)
 
 La circulaire n° 011-2026/CB/CS de la Commission Bancaire de l'UMOA (en vigueur au 1er janvier 2027) organise le dispositif de cybersécurité des établissements et leur laisse dix-huit mois pour s'y conformer. Son texte publié est numérisé : les obligations suivies sont celles rapportées par la presse spécialisée et des guides de mise en conformité, présentées comme à confirmer ; la banque peut seulement les resserrer.
