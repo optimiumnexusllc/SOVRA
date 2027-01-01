@@ -4,6 +4,7 @@ import { usePoll } from '../lib/hooks'
 import { ago } from '../lib/format'
 import { useApp } from '../App'
 import { Badge, Card, Empty, PageHeader, Stat } from '../components/ui'
+import RapportReclamations from './RapportReclamations'
 
 // ── Types servis par /api/reclamations/suivi ─────────────────────────────────
 type Ton = 'ok' | 'warn' | 'bad' | 'neutral' | 'info'
@@ -21,7 +22,7 @@ type Filiale = {
 }
 type Plafonds = { readonly plafond_reponse_mois: number; readonly plafond_paiement_jours: number; readonly accuse_reception_jours: number }
 type Etat = {
-  readonly le: string; readonly plafonds: Plafonds; readonly texte: string; readonly source: string; readonly source_accuse: string
+  readonly le: string; readonly zone: 'umoa' | 'cemac' | 'mixte'; readonly plafonds: Plafonds; readonly texte: string; readonly source: string; readonly source_accuse: string
   readonly delais_internes: Readonly<Record<string, number>>; readonly imminence_jours: number
   readonly filiales: readonly Filiale[]; readonly anomalies: readonly Anomalie[]
 }
@@ -37,6 +38,11 @@ const CATEGORIES: Record<string, string> = {
   accueil_et_service: 'Accueil et service', autre: 'Autre',
 }
 const GRAVITES_INTERNES: readonly string[] = ['critique', 'elevee', 'normale']
+const SOUS_TITRES: Readonly<Record<string, string>> = {
+  umoa: 'Suivi des réclamations clients (UMOA, circulaire n° 005-2026/CB/CS, en vigueur le 1er janvier 2027) : réponse dans un mois au plus, dix jours calendaires pour une opération de paiement ou de monnaie électronique, accusé de réception — délais rapportés par la presse, à confirmer sur le texte. Le délai interne de la banque s’applique s’il est plus court.',
+  cemac: 'Suivi des réclamations clients (CEMAC, règlement COBAC R-2020/06) : aucun plafond réglementaire n’est repris, les réponses sont jugées sur le délai interne de la banque ; rapport annuel sur la gestion des réclamations à la COBAC.',
+  mixte: 'Suivi des réclamations clients des filiales UMOA (plafonds de la circulaire n° 005-2026/CB/CS, à confirmer) et CEMAC (délai interne de la banque).',
+}
 const POUR_MILLE = 1000
 const DIXIEMES = 10
 type Somme = 'ouvertes' | 'en_retard' | 'accuses_manquants' | 'repondues_12_mois' | 'dans_les_delais_12_mois'
@@ -65,8 +71,7 @@ export default function Reclamations(): JSX.Element {
   const t = taux(fs)
   return (
     <div className="mx-auto max-w-[1400px]">
-      <PageHeader title="Réclamations" icon={MessageSquareWarning}
-        subtitle="Suivi des réclamations clients (UMOA, circulaire n° 005-2026/CB/CS, en vigueur le 1er janvier 2027) : réponse dans un mois au plus, dix jours calendaires pour une opération de paiement ou de monnaie électronique, accusé de réception — délais rapportés par la presse, à confirmer sur le texte. Le délai interne de la banque s’applique s’il est plus court." />
+      <PageHeader title="Réclamations" icon={MessageSquareWarning} subtitle={SOUS_TITRES[data?.zone ?? 'umoa']} />
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4 stagger">
         <Stat label="Réclamations ouvertes" value={somme('ouvertes')} icon={Timer} tone="#3b82f6" hint="en cours de traitement" />
         <Stat label="Au-delà du plafond" value={somme('en_retard')} icon={AlarmClock} tone="#ef4444" hint="sans réponse après l’échéance réglementaire" />
@@ -79,6 +84,7 @@ export default function Reclamations(): JSX.Element {
             {data?.anomalies.length ? data.anomalies.map(a => <LigneEcart key={a.cle} a={a} />)
               : <Empty icon={FileSearch} title={titreVide(data, error)}>{texteVide(data, error)}</Empty>}
           </Card>
+          <RapportReclamations />
         </div>
         <div className="space-y-4 xl:col-span-2">
           {data && <BlocPlafonds e={data} />}
@@ -94,6 +100,7 @@ function BlocPlafonds({ e }: { e: Etat }): JSX.Element {
   return (
     <Card className="p-5">
       <div className="label">Délais appliqués</div>
+      {e.zone === 'cemac' && <p className="mt-1 text-[13px] text-muted">CEMAC : aucun plafond réglementaire repris ; seuls les délais internes s’appliquent. Les plafonds ci-dessous valent pour les filiales de l’UMOA.</p>}
       <ul className="mt-2 space-y-1 text-[13px]">
         <li>Réponse <span className="text-muted">— {e.plafonds.plafond_reponse_mois} mois au plus après la réception</span></li>
         <li>Opération de paiement ou de monnaie électronique <span className="text-muted">— {e.plafonds.plafond_paiement_jours} jours calendaires</span></li>

@@ -36,6 +36,27 @@ jours, choix de surveillance), accusés de réception manquants ou tardifs, rép
 moyen et taux de réponse dans les délais sur douze mois (tronqué, jamais arrondi vers le haut), répartition par
 catégorie. De quoi préparer le reporting au superviseur, dont la périodicité n'a pas pu être lue.
 
+## Rapport périodique au superviseur
+
+La page « Réclamations » prépare, pour la période choisie (`AAAA`, `AAAA-S1`, `AAAA-T2` ou `AAAA-MM`) et par filiale,
+le tableau à remettre au superviseur — **sans aucune donnée personnelle** — et l'exporte en CSV (séparateur « ; »,
+cellules neutralisées contre l'injection de formules) :
+
+- réclamations reçues dans la période, par catégorie, canal et gravité, dont opérations de paiement ou de monnaie
+  électronique ;
+- réponses envoyées dans la période : dans le plafond réglementaire ou non, par tranche de délai (10 jours au plus,
+  11 à 31 jours, plus de 31 jours), fondées, partiellement fondées ou non, indemnisations par monnaie, causes racines ;
+- taux de réponse dans les délais (tronqué au dixième) ;
+- stock ouvert en fin de période et réclamations au-delà du plafond à cette date.
+
+Une période non close est marquée **provisoire** ; une période future est refusée. SOVRA prépare le tableau ; la
+banque le contrôle et le remet.
+
+Périodicité : UMOA — reporting périodique évoqué par la presse, **périodicité non lue**, à paramétrer
+(`reporting_periodicite`) ; CEMAC — rapport **annuel** sur la gestion des réclamations transmis à la COBAC (règlement
+COBAC R-2020/06, selon un cabinet de la place, à confirmer). Les packs UMOA et CEMAC portent l'obligation
+correspondante, « à paramétrer » tant que l'échéance n'est pas lue.
+
 ## Configuration (`banque.yaml`, section `chaines.reclamation`)
 
 ```yaml
@@ -45,6 +66,7 @@ chaines:
     plafond_reponse_mois: 1       # 1 au plus
     plafond_paiement_jours: 10    # 10 au plus
     accuse_reception_jours: 7     # 7 au plus
+    reporting_periodicite: trimestrielle   # mensuelle, trimestrielle, semestrielle ou annuelle ; absent : à paramétrer
 ```
 
 ## Limites connues

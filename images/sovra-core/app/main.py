@@ -3732,15 +3732,72 @@ async def reclamations_suivi(user=Depends(auth.require(*RECLAMATIONS_ROLES))):
     from .chaines import _aujourdhui, now_iso as _maintenant
     ch = await _chaines()
     p = R.valider({k: v for k, v in ch.cfg("reclamation").items() if k in R.PLAFONDS})
-    ds = [d for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "reclamation"})
+    ds = [{**d, "filiale": _normaliser_filiale(d.get("filiale"))}
+          for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "reclamation"})
           if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale"))]
     filiales = R.suivi(ds, _aujourdhui(), p)
+    for f in filiales:
+        f["zone"] = await _zone_de(f["filiale"])
+    zones = {f["zone"] for f in filiales} or {await _zone_de(groupe.filiale_de(user) if groupe.actif() else None)}
     await audit.record("reclamations.suivi", user.get("name"), None, dossiers=len(ds))
-    return {"le": _maintenant(), "plafonds": p, "texte": R.TEXTE, "source": R.SOURCE, "source_accuse": R.SOURCE_ACCUSE,
+    return {"le": _maintenant(), "zone": zones.pop() if len(zones) == 1 else "mixte", "plafonds": p, "texte": R.TEXTE, "source": R.SOURCE, "source_accuse": R.SOURCE_ACCUSE,
             "delais_internes": ch.cfg("reclamation", "delais_reponse_jours"), "imminence_jours": R.IMMINENCE_JOURS,
             "filiales": filiales,
             "anomalies": sorted((a for f in filiales for a in f["anomalies"]),
                                 key=lambda a: (-R.GRAVITES.index(a["gravite"]), str(a.get("filiale") or ""), a["reference"] or ""))}
+
+
+async def _rapports_reclamations(user, periode):
+    from . import reclamations as R
+    if len(periode) > 10:
+        raise HTTPException(422, "période : AAAA, AAAA-S1, AAAA-T2 ou AAAA-MM")
+    from .chaines import _aujourdhui
+    ch = await _chaines()
+    # filiale NORMALISÉE (un dossier d'avant le mode groupe, sans filiale, appartient au siège) : jamais deux colonnes
+    # qui se recouvrent
+    ds = [{**d, "filiale": _normaliser_filiale(d.get("filiale"))}
+          for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "reclamation"})
+          if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale"))]
+    filiales = sorted({d["filiale"] for d in ds}, key=lambda f: str(f or "")) or \
+        [_normaliser_filiale(groupe.filiale_de(user)) if groupe.actif() else None]
+    auj = _aujourdhui()
+    try:
+        rapports = [R.rapport(ds, periode, auj, f) for f in filiales]
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    choisie = ch.cfg("reclamation").get("reporting_periodicite")
+    for r in rapports:
+        z = await _zone_de(r["filiale"])
+        r["zone"] = z
+        r["periodicite"] = choisie or R.PERIODICITE_PAR_ZONE.get(z)
+        r["periodicite_source"] = ("périodicité fixée par la banque (chaines.reclamation.reporting_periodicite)"
+                                   if choisie else R.SOURCE_PERIODICITE.get(z, ""))
+    return rapports, len(ds)
+
+
+@app.get("/api/reclamations/rapport")
+async def reclamations_rapport(periode: str,
+                               user=Depends(auth.require(*RECLAMATIONS_ROLES))):
+    """Rapport périodique des réclamations pour le superviseur, par filiale, sans donnée personnelle. SOVRA prépare le
+    tableau ; la banque le contrôle et le remet."""
+    from . import reclamations as R
+    from .chaines import _aujourdhui
+    rapports, n = await _rapports_reclamations(user, periode)
+    await audit.record("reclamations.rapport", user.get("name"), None, periode=periode, dossiers=n)
+    auj = _aujourdhui()
+    return {"periode": R.normaliser_periode(periode), "rapports": rapports,
+            "periodes_suggerees": {nature: R.derniere_periode_close(nature, auj) for nature in R.PERIODICITES}}
+
+
+@app.get("/api/reclamations/rapport.csv")
+async def reclamations_rapport_csv(periode: str,
+                                   user=Depends(auth.require(*RECLAMATIONS_ROLES))):
+    from . import reclamations as R
+    rapports, n = await _rapports_reclamations(user, periode)
+    await audit.record("reclamations.rapport_export", user.get("name"), None, periode=periode, dossiers=n)
+    nom = "reclamations-" + "".join(c for c in periode if c.isalnum() or c == "-") + ".csv"
+    return Response(R.en_csv(rapports), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{nom}"'})
 
 
 # ── Engagements sur parties liées (limite globale, déduction, autorisation, conditions) ─────────────────────────────────────

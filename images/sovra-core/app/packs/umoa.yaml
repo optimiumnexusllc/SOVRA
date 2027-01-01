@@ -8,7 +8,7 @@ id: umoa
 nom: "Pack réglementaire UMOA"
 zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
 autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
-version: "2027.01.3"
+version: "2027.01.4"
 veille_le: "2027-01-01"
 devise: XOF
 avertissement: >-
@@ -368,6 +368,14 @@ obligations:
     regle: {}
     statut_source: a_parametrer
     note: "Selon la presse spécialisée, compte rendu trimestriel de l'avancement des corrections après le bilan : aucun délai de remise lu ; le fixer dans cybersecurite.rapport_trimestriel_delai_jours d'après le texte officiel (module « Plan de cybersécurité »)."
+  - id: reclamations-reporting
+    libelle: "Reporting des réclamations des clients à la Commission Bancaire"
+    references: [CIRC-005-2026]
+    roles: [conformite, responsable]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Reporting périodique évoqué par la presse (décembre 2026), périodicité et échéance non lues (texte publié numérisé) : les paramétrer d'après la circulaire n° 005-2026/CB/CS. Le tableau est préparé par la page « Réclamations » (rapport périodique, export CSV)."
   - id: cybersecurite-tests-intrusion
     libelle: "Rapport annuel sur les tests d'intrusion, approuvé par l'organe délibérant, transmis à la Commission Bancaire"
     references: [CIRC-011-2026]

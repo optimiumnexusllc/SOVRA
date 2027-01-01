@@ -187,3 +187,87 @@ def test_reclamation_close_sans_accuse():
     assert any(a["regle"] == "accuse_non_enregistre" for a in f["anomalies"])
     f = R.suivi([_dossier("C2", date(2027, 3, 1), statut="termine", envoi="2027-03-05")], auj, P)[0]
     assert not any(a["regle"] == "accuse_non_enregistre" for a in f["anomalies"])
+
+
+# ── Rapport périodique au superviseur ────────────────────────────────────────
+def test_bornes_des_periodes():
+    assert R.bornes_periode("2026") == (date(2026, 1, 1), date(2026, 12, 31), "annuelle")
+    assert R.bornes_periode("2026-s2") == (date(2026, 7, 1), date(2026, 12, 31), "semestrielle")
+    assert R.bornes_periode("2027-T1") == (date(2027, 1, 1), date(2027, 3, 31), "trimestrielle")
+    assert R.bornes_periode("2028-02") == (date(2028, 2, 1), date(2028, 2, 29), "mensuelle")
+    for mauvaise in ("2026-13", "2026-T5", "26", "2026/S1", "", "1999"):
+        with pytest.raises(ValueError):
+            R.bornes_periode(mauvaise)
+    assert [R.derniere_periode_close(n, date(2027, 1, 1)) for n in R.PERIODICITES] == ["2026-12", "2026-T4", "2026-S2", "2026"]
+    assert R.derniere_periode_close("trimestrielle", date(2027, 8, 10)) == "2027-T2"
+    assert R.derniere_periode_close("semestrielle", date(2027, 8, 10)) == "2027-S1"
+
+
+def test_rapport_periodique_sans_donnee_personnelle():
+    def dos(ref, recue, **kw):
+        d = _dossier(ref, recue, **{k: v for k, v in kw.items() if k in ("statut", "paiement", "envoi", "f", "cat")})
+        d["donnees"].update({k: v for k, v in kw.items() if k in ("canal", "fondee", "indemnisation", "devise", "cause_racine")})
+        d["productions"]["qualification"]["gravite"] = kw.get("gravite", "normale")
+        return d
+    ds = [dos("A", date(2027, 2, 3), statut="termine", envoi="2027-02-10", paiement=True, canal="agence", fondee="oui",
+              indemnisation=7500, devise="XOF", cause_racine="incident_technique", cat="carte_et_gab"),
+          dos("B", date(2027, 2, 20), statut="termine", envoi="2027-04-02", canal="courriel", fondee="non"),   # tardive
+          dos("C", date(2027, 3, 1), canal="telephone"),                                                      # ouverte
+          dos("D", date(2026, 12, 20), statut="termine", envoi="2027-01-15", fondee="partiellement"),         # reçue avant
+          dos("E", date(2027, 4, 5), canal="agence")]                                                         # hors période
+    r = R.rapport(ds, "2027-T1", date(2027, 5, 1))
+    assert r["recues"] == 3 and r["operations_paiement"] == 1 and r["par_canal"] == {"agence": 1, "courriel": 1, "telephone": 1}
+    assert r["reponses"] == 2 and r["reponses_dans_les_delais"] == 2 and r["taux_dans_les_delais_pct"] == 100.0
+    assert r["par_tranche_de_delai"] == {"10_jours_au_plus": 1, "11_a_31_jours": 1, "plus_de_31_jours": 0}
+    assert r["fondees"] == {"oui": 1, "partiellement": 1, "non": 0} and r["indemnisations"] == {"XOF": 7500.0}
+    # fin du trimestre : B (reçue le 20/02, répondue le 02/04) et C sont encore ouvertes ; seule B a dépassé son plafond
+    assert r["ouvertes_fin_periode"] == 2 and r["au_dela_du_plafond_fin_periode"] == 1
+    assert not r["provisoire"]
+    csv = R.en_csv([r])
+    assert csv.startswith("\ufeffIndicateur;") and "Nom Confidentiel" not in csv and "Canal : agence;1" in csv
+    assert R.rapport(ds, "2027-T2", date(2027, 5, 1))["provisoire"]
+    with pytest.raises(ValueError, match="future"):
+        R.rapport(ds, "2027-T3", date(2027, 5, 1))
+    assert R._cellule("=HYPERLINK(1)").startswith("'=")
+
+
+def test_periodicite_du_rapport_validee():
+    with pytest.raises(ValueError, match="reporting_periodicite"):
+        Chaines(MemStore(), None, {"reclamation": {"reporting_periodicite": "bimensuelle"}})
+
+
+def test_api_rapport(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main, settings
+    monkeypatch.setattr(settings, "DEMO", True)
+    monkeypatch.setattr(settings, "AUTH_MODE", "demo")
+    auj = datetime.now(timezone.utc).date()
+    with TestClient(main.app) as c:
+        j = c.get(f"/api/reclamations/rapport?periode={auj.year}").json()
+        r = j["rapports"][0]
+        prec = c.get(f"/api/reclamations/rapport?periode={auj.year - 1}").json()["rapports"][0]
+        assert r["recues"] + prec["recues"] >= 1 and r["provisoire"] and not prec["provisoire"]
+        assert r["zone"] == "umoa" and r["periodicite"] is None
+        assert "à paramétrer" in r["periodicite_source"] and set(j["periodes_suggerees"]) == set(R.PERIODICITES)
+        assert "Pierre Gnamien" not in json.dumps(j)
+        assert c.get("/api/reclamations/rapport?periode=2026-T9").status_code == 422
+        x = c.get(f"/api/reclamations/rapport.csv?periode={auj.year}")
+        assert x.status_code == 200 and "attachment" in x.headers["content-disposition"] and "Pierre" not in x.text
+
+
+def test_rapport_par_filiale_sans_recouvrement_et_periode_normalisee():
+    ds = [_dossier("S1", date(2027, 2, 3), f="SIEGE"), _dossier("B1", date(2027, 2, 3), f="BJ"),
+          _dossier("B2", date(2027, 2, 4), f="BJ")]
+    auj = date(2027, 5, 1)
+    assert R.rapport(ds, "2027-T1", auj, "SIEGE")["recues"] == 1 and R.rapport(ds, "2027-T1", auj, "BJ")["recues"] == 2
+    assert R.rapport(ds, "2027-T1", auj, None)["recues"] == 0          # None est une filiale comme une autre
+    r = R.rapport(ds, "2027-t1", auj)
+    assert r["recues"] == 3 and r["periode"] == "2027-T1" and r["filiale"] is None
+
+
+def test_sans_plafond_jugee_sur_l_echeance_interne():
+    d = _dossier("K1", date(2027, 3, 1), statut="termine", envoi="2027-03-20")
+    q = d["productions"]["qualification"]
+    q.update(echeance_reglementaire=None, echeance_accuse=None, echeance_interne="2027-03-15")
+    f = R.suivi([d], date(2027, 3, 25), P)[0]
+    assert f["repondues_12_mois"] == 1 and f["dans_les_delais_12_mois"] == 0

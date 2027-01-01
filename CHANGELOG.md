@@ -2,6 +2,30 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.74.0 — Réclamations : rapport périodique au superviseur
+
+### Ajouté
+
+- Rapport périodique des réclamations (page « Réclamations », API `/api/reclamations/rapport` et export CSV) : pour une année, un semestre, un trimestre ou un mois, et par filiale, réclamations reçues (catégorie, canal, gravité, opérations de paiement), réponses envoyées (dans le plafond ou non, tranches de délai, fondées ou non, indemnisations par monnaie, causes racines), taux de réponse dans les délais (tronqué), stock ouvert et réclamations au-delà du plafond en fin de période — sans aucune donnée personnelle ; période non close marquée provisoire, période future refusée ; cellules du CSV neutralisées contre l'injection de formules.
+- Périodicité du reporting : paramètre `chaines.reclamation.reporting_periodicite`. UMOA : reporting évoqué par la presse, périodicité non lue (à paramétrer) ; CEMAC : rapport annuel à la COBAC (règlement COBAC R-2020/06, selon un cabinet de la place, à confirmer).
+- Packs UMOA 2027.01.4 et CEMAC 2026.12.6 : obligations « reporting des réclamations » et « rapport annuel sur la gestion des réclamations », à paramétrer tant que l'échéance n'est pas lue.
+
+### Corrigé après relecture indépendante
+
+- Filiales normalisées (un dossier antérieur au mode groupe appartient au siège) : plus de colonne « établissement » qui recomptait tous les dossiers en plus de celle du siège ; même normalisation pour le suivi.
+- Console : une réponse arrivée pour une autre période (changement rapide) n'est ni affichée ni exportée ; répartition par gravité, réponses sans plafond (CEMAC) et réclamations sans qualification affichées.
+- Période normalisée (« 2026-s2 » devient « 2026-S2 ») dans le rapport, l'audit et le CSV.
+- Page « Réclamations » d'une banque CEMAC : en-tête et délais propres à la zone ; une réponse sans plafond réglementaire est jugée sur l'échéance interne de la banque, plus réputée à temps.
+
+### Vérifié
+
+- Tests des bornes de période, du rapport (reçues, réponses, tranches, stock en fin de période, provisoire, période future), de l'export CSV sans donnée personnelle, de la séparation des filiales et de l'API ; suite complète du cœur, outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, deux thèmes).
+
+### Limites connues
+
+- Format officiel du reporting non lu (UMOA comme CEMAC) : le tableau reprend les indicateurs usuels ; périodicité et échéance à paramétrer.
+- Le rapport compte les dossiers de la chaîne « Réclamations » : une réclamation traitée hors de SOVRA n'y figure pas.
+
 ## 3.73.0 — Réclamations clients : plafonds de la circulaire n° 005-2026/CB/CS (UMOA)
 
 La circulaire n° 005-2026/CB/CS de la Commission Bancaire de l'UMOA, en vigueur au 1er janvier 2027, fixe les règles de traitement des réclamations et abroge la circulaire n° 002-2020/CB/C (page officielle de la BCEAO). Son texte est publié numérisé : les délais suivis sont ceux rapportés par la presse spécialisée, présentés comme à confirmer ; la banque peut seulement les resserrer.

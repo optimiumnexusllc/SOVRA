@@ -5,7 +5,7 @@ id: cemac
 nom: "Pack réglementaire CEMAC"
 zone: "Communauté Économique et Monétaire de l'Afrique Centrale (Cameroun, Centrafrique, Congo, Gabon, Guinée équatoriale, Tchad)"
 autorites: ["BEAC", "COBAC", "ANIF (dans chaque État)", "GABAC", "CNEF (dans chaque État)"]
-version: "2026.12.5"
+version: "2026.12.6"
 veille_le: "2026-12-02"
 devise: XAF
 avertissement: >-
@@ -246,6 +246,14 @@ assistants:
       - {question: "Quel règlement encadre la réglementation des changes ?", attendu: {contient: ["02/18"], outils: [rechercher_documents]}}
 
 obligations:
+  - id: rapport-reclamations-annuel
+    libelle: "Rapport annuel sur la gestion des réclamations transmis à la COBAC"
+    references: [COBAC-R-2020-06]
+    roles: [conformite, responsable]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Transmission annuelle à la COBAC du rapport sur la gestion des réclamations (règlement COBAC R-2020/06), selon un cabinet de la place : échéance non lue, à paramétrer d'après le texte. Le tableau est préparé par la page « Réclamations » (rapport périodique, export CSV)."
   - id: teg-mensuel
     libelle: "Déclaration mensuelle des taux effectifs globaux au CNEF du pays d'implantation"
     references: [I-004-2021-TEG]

@@ -4409,7 +4409,9 @@ PARAMETRES = {
     "credit": {"pieces_obligatoires": ["identite", "justificatif_revenus", "releves_bancaires", "justificatif_domicile"]},
     # plafonds réglementaires UMOA (circulaire n° 005-2026/CB/CS, rapportés par la presse, à confirmer) : plus stricts seulement
     "reclamation": {"delais_reponse_jours": {"normale": 10, "elevee": 5, "critique": 2},
-                    "plafond_reponse_mois": 1, "plafond_paiement_jours": 10, "accuse_reception_jours": 7},
+                    "plafond_reponse_mois": 1, "plafond_paiement_jours": 10, "accuse_reception_jours": 7,
+                    # rapport au superviseur : périodicité fixée par la banque (UMOA : non lue ; CEMAC : annuelle au plus)
+                    "reporting_periodicite": None},
     "kyc_revue": {"periodicite_mois": {"faible": 36, "moyen": 24, "eleve": 12}, "justificatif_domicile_mois": 6,
                   "pays_vigilance": [], "activites_sensibles": ["bureau de change", "casino", "jeux", "metaux precieux",
                                                                 "pierres precieuses", "immobilier", "transfert d'argent"],
@@ -4504,6 +4506,8 @@ class Chaines:
             raise ValueError("chaines.ouverture_auto.controle_gravite_min : normale, elevee ou critique")
         from . import reclamations as _rec
         _rec.valider({k: v for k, v in self.params["reclamation"].items() if k in _rec.PLAFONDS})
+        if self.params["reclamation"].get("reporting_periodicite") not in (None, *_rec.PERIODICITES):
+            raise ValueError("chaines.reclamation.reporting_periodicite : mensuelle, trimestrielle, semestrielle ou annuelle")
         v = self.params["ouverture_auto"].get("cyberincidents_intervalle_min")
         if isinstance(v, bool) or not isinstance(v, int) or not 5 <= v <= 360:
             raise ValueError("chaines.ouverture_auto.cyberincidents_intervalle_min : minutes, entre 5 et 360")
