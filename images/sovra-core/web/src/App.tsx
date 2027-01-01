@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, ArrowLeftRight, LifeBuoy, Umbrella, Handshake, Warehouse, Waves, Siren, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, ArrowLeftRight, LifeBuoy, Bug, Umbrella, Handshake, Warehouse, Waves, Siren, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -44,11 +44,12 @@ import Coussins from './pages/Coussins'
 import PartiesLiees from './pages/PartiesLiees'
 import Immobilisations from './pages/Immobilisations'
 import Redressement from './pages/Redressement'
+import Cyberincidents from './pages/Cyberincidents'
 
 // pages de pilotage : rôles qui les voient (les mêmes que l'API)
 const PRUDENTIEL: readonly string[] = ['direction', 'conformite', 'responsable', 'analyste-risque']
 const ROLES_PILOTAGE: Readonly<Record<string, readonly string[]>> = {
-  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL, immobilisations: PRUDENTIEL, redressement: ['direction', 'conformite', 'responsable', 'analyste-risque'],
+  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL, immobilisations: PRUDENTIEL, redressement: ['direction', 'conformite', 'responsable', 'analyste-risque'], cyberincidents: ['direction', 'conformite', 'responsable', 'analyste-risque'],
 }
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
@@ -84,6 +85,7 @@ const NAV = [
   { id: 'parties-liees', label: 'Parties liées', icon: Handshake, section: 'Métier' },
   { id: 'immobilisations', label: 'Immobilisations', icon: Warehouse, section: 'Métier' },
   { id: 'redressement', label: 'Plan de redressement', icon: LifeBuoy, section: 'Métier' },
+  { id: 'cyberincidents', label: 'Cyberincidents', icon: Bug, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -172,6 +174,7 @@ export default function App({ config }: { config: Config }) {
       case 'parties-liees': return <PartiesLiees />
       case 'immobilisations': return <Immobilisations />
       case 'redressement': return <Redressement />
+      case 'cyberincidents': return <Cyberincidents />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

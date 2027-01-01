@@ -219,6 +219,11 @@ def generate(entity, params, solution):
         from ..immobilisations import generer_demo as _im_demo
         from .. import settings as _st
         return _im_demo(today, _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity == "incident_cyber":              # registre FICTIF des cyberincidents (UMOA)
+        from ..cyberincidents import generer_demo as _cyb_demo
+        from datetime import datetime as _dt, timezone as _tz
+        from .. import settings as _st
+        return _cyb_demo(_dt.now(_tz.utc), _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity == "jalon_plan_redressement":     # registre FICTIF du plan de redressement (CEMAC)
         from ..redressement import generer_demo as _red_demo
         from .. import settings as _st

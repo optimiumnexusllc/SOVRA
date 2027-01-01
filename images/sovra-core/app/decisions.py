@@ -125,6 +125,9 @@ DEFAUT = {
         # plan de redressement (adoption, remise au Secrétariat général de la COBAC, mise en œuvre, compte rendu, ou
         # aucune mesure face à un écart grave) : une personne hors du dossier, puis la direction
         "decision_redressement": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # cyberincident (notification, point ou rapport au superviseur, saisine de la direction, ou aucune mesure face à
+        # un écart grave) : une personne hors du dossier, puis la direction
+        "decision_cyberincident": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -160,6 +163,7 @@ LIBELLES_TYPES = {
     "decision_parties_liees": "Mesure sur un engagement envers une partie liée",
     "decision_immobilisations": "Mesure sur les immobilisations et participations",
     "decision_redressement": "Mesure sur le plan de redressement",
+    "decision_cyberincident": "Mesure sur un cyberincident majeur",
     "autre": "Action", "*": "Autres demandes"}
 
 

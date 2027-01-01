@@ -2,6 +2,41 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.71.0 — Cyberincidents majeurs : délais de notification (UMOA, circulaire n° 011-2026/CB/CS)
+
+La circulaire n° 011-2026/CB/CS de la Commission Bancaire de l'UMOA (applicable au 1er janvier 2027) impose la notification des cyberincidents majeurs à la Commission Bancaire et à la BCEAO. Son texte publié est numérisé : les délais suivis sont ceux rapportés par la presse spécialisée et un guide de mise en conformité, présentés comme à confirmer, et la banque peut seulement les resserrer.
+
+### Ajouté
+
+- Module `app/cyberincidents.py` : pour chaque incident majeur du registre, échéance et état de la notification initiale (10 heures après la détection), du point à 36 heures (compté depuis la détection, point de départ le plus strict des sources), du rapport détaillé (72 heures après la notification) et du rapport post-incident (30 jours après le rapport détaillé) ; écarts en retard (notification : critique), imminents, faits en retard ; incidents « à qualifier » à l'approche du délai.
+- Profil de connecteur « Registre des cyberincidents » (CSV ou SQL, capacité `securite.cyberincidents`) : horodatages seulement ; référence en double, horodatage illisible, futur, antérieur à la détection ou sans heure écartés.
+- `cyberincidents` : fuseau des horodatages sans fuseau, délais resserrés, seuil d'imminence, gravité d'ouverture.
+- Chaîne « Cyberincidents » (préfixe CYB) : analyse, note rédigée, revue, décision à quatre yeux pour la notification, le point ou le rapport, la saisine de la direction ; SOVRA ne notifie rien.
+- API `GET /api/cyberincidents` (calcul recalculé chaque minute) et `POST /api/cyberincidents/ouvrir` ; page « Cyberincidents » (échéances, étapes, délais suivis et leur source).
+- Démonstration UMOA : incidents fictifs (point à 36 heures imminent, rapport détaillé en retard, incident à qualifier, incident non majeur).
+- Documentation : `docs/cyberincidents.md` ; pack UMOA : le domaine « Cybersécurité » renvoie au module.
+
+### Corrigé après relecture indépendante
+
+- Horodatages sans fuseau : plus jamais supposés en UTC (le Bénin et le Niger sont à UTC+1 : les échéances auraient reculé d'une heure) ; lus seulement avec le fuseau déclaré de la filiale (`fuseaux`) ou de la banque (`fuseau`) ; heure ambiguë ou inexistante d'un changement d'heure écartée.
+- Imminence puis retard d'une même étape : une seule clé, donc un seul dossier aggravé, au lieu de deux ou trois dossiers par étape ; les dossiers de cyberincidents passent en tête de l'ouverture automatique (après les commandes).
+- Incident « à qualifier » ou « non majeur » mais notifié au superviseur : suivi comme majeur (il sortait du suivi).
+- Objets de dossier tirés d'un identifiant court par incident et par étape (plus de collision pour une référence longue) ; référence de plus de 80 caractères écartée ; casse ignorée.
+- Référence en double : aucune ligne retenue au hasard, écart dédié (élevé) ; ligne illisible en gravité élevée (un incident écarté peut être en retard).
+- Étape antérieure à son propre point de départ écartée ; notification tardive : le rapport détaillé part de la plus tôt de la notification et de son échéance (lecture stricte) ; étape « bloquée » quand celle dont elle dépend n'est pas faite.
+- La chaîne peut clore une qualification d'incident (issue « mesure accomplie » sans décision à quatre yeux, la qualification n'étant pas engageante) ; textes de la chaîne corrigés.
+- Durées affichées exactes (plus de « 1 h 60 ») ; compte à rebours en heures pleines calculé à l'instant ; délais internes non arrondis ; écarts triés par gravité ; explications justes (délai resserré cité, étape nommée).
+
+### Vérifié
+
+- Tests du module (dont fuseaux, doublons, clés partagées, lecture stricte) et des chaînes ; suite complète du cœur, outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, deux thèmes).
+
+### Limites connues
+
+- Texte officiel non lu : délais, points de départ et définition de l'incident majeur à confirmer ; la banque peut seulement resserrer les délais.
+- Cadence de l'ouverture automatique (six heures par défaut) inadaptée à des délais en heures : suivre la page (recalculée chaque minute) et resserrer l'intervalle.
+- Un incident détecté avant la période lue (120 jours) n'est plus suivi ; CEMAC non couverte.
+
 ## 3.70.0 — Veille réglementaire UMOA : circulaires n° 001 à 012-2026/CB/CS applicables au 1er janvier 2027
 
 La Commission Bancaire de l'UMOA a adopté le 1er décembre 2026 douze circulaires qui s'appliquent au 1er janvier 2027 selon la presse spécialisée (la page de la BCEAO indique « le 1er janvier », année tronquée), avec les textes d'application de la loi uniforme bancaire de 2023. Leurs titres et leur date ont été vérifiés sur la page officielle de la BCEAO. Leurs documents sont publiés numérisés : SOVRA n'en a lu aucun article. Rien n'est donc tiré de leur contenu sans l'indiquer, et aucune échéance n'est préremplie.

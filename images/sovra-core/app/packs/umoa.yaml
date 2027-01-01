@@ -241,6 +241,7 @@ domaines:
     apport_sovra:
       - "Journal d'audit scellé, validation à quatre yeux et traçabilité des actions : éléments de preuve pour le dispositif de cybersécurité."
       - "Calendrier réglementaire : auto-évaluation et suivi trimestriel à paramétrer (obligations « cybersécurité »)."
+      - "Cyberincidents (docs/cyberincidents.md) : échéance et état de chaque étape de notification d'un incident majeur (10 heures, 36 heures, 72 heures, 30 jours, délais rapportés à confirmer), incidents à qualifier, dossier à quatre yeux."
     vigilance:
       - "Texte officiel numérisé, non lu par SOVRA : délais et définitions (incident majeur, point de départ des délais) à confirmer par le RSSI et la conformité avant tout paramétrage."
 

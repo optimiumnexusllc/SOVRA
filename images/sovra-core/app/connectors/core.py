@@ -75,6 +75,8 @@ ENTITIES = {
                                "droits_vote", "taux", "taux_reference", "autorisation_conseil", "classement",
                                "date_octroi", "montant_garanti", "devise"],
     "jalon_plan_redressement": ["date", "evenement", "plan", "issue", "elements"],
+    "incident_cyber": ["reference", "detection", "qualification", "qualifie_le", "notification_initiale", "point_36h",
+                       "rapport_detaille", "rapport_post_incident", "cloture", "resume"],
     "reglement_intrajournalier": ["horodatage", "sens", "montant", "contrepartie", "systeme", "heure_limite", "devise"],
     "liquidite_intrajournaliere": ["date", "solde_ouverture", "titres_mobilisables", "lignes_intrajournalieres", "devise"],
     "incident_operationnel": ["incident_id", "categorie", "ligne_metier", "date_survenance", "date_decouverte",
@@ -178,6 +180,9 @@ CAPABILITIES = {
                                                          "de la contrepartie (jamais son nom), catégorie, droits de vote, "
                                                          "encours, taux et taux de la grille, autorisation du conseil, "
                                                          "classement (depuis)"),
+    "securite.cyberincidents": ("incident_cyber", "Registre des cyberincidents : référence, détection, qualification "
+                                                  "(majeur, non_majeur, a_qualifier), horodatages des notifications et "
+                                                  "rapports, clôture (depuis)"),
     "gouvernance.plan_redressement": ("jalon_plan_redressement", "Jalons du plan de redressement d'un établissement "
                                                                  "d'importance systémique : date, événement (adoption, "
                                                                  "remise, décision, mise en œuvre, compte rendu, levée), "

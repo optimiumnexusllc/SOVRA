@@ -1,0 +1,44 @@
+# ═══ Profil NEXUS : registre des cyberincidents (UMOA, circulaire n° 011-2026/CB/CS) ═══
+# Source : le registre tenu par la fonction cybersécurité (outil de gestion des incidents, SOC, ou tableur exporté en
+# CSV). Contenu paraphrasé, pas un avis juridique ; délais de notification rapportés par la presse spécialisée, à
+# confirmer sur le texte officiel (publié numérisé).
+# HONNÊTETÉ : aucune table ni aucun fichier n'est supposé ici. Une ligne par incident :
+#   • reference : identifiant interne de l'incident ;
+#   • detection : horodatage ISO 8601 (avec fuseau, sinon celui de cyberincidents.fuseau) — une date sans heure est écartée ;
+#   • qualification : majeur, non_majeur ou a_qualifier ; qualifie_le : horodatage ;
+#   • notification_initiale, point_36h, rapport_detaille, rapport_post_incident : horodatages des remises au superviseur ;
+#   • cloture : horodatage ; resume : libellé court, SANS donnée personnelle ni détail technique exploitable.
+# Lecture seule ; la recette vérifie le résultat (quatre yeux).
+nom: Registre des cyberincidents
+editeur: Fonction cybersécurité (RSSI)
+ressource: securite
+description: "Cyberincidents et horodatages de leur notification à la Commission Bancaire et à la BCEAO (détection, qualification, notification, point, rapports, clôture)."
+mode_conseille: fichiers
+roles: [conformite, responsable, analyste-risque, direction]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/cyberincidents, recursif: false}
+    operations:
+      incidents:
+        capacite: securite.cyberincidents
+        motif: "*.csv"
+        format: {type: csv, separateur: ";"}
+        fichiers_max: 20
+        max_lignes: 5000
+        parametres: [{nom: depuis}]
+        correspondance: {reference: REFERENCE, detection: DETECTION, qualification: QUALIFICATION, qualifie_le: QUALIFIE_LE,
+                         notification_initiale: NOTIFICATION, point_36h: POINT_36H, rapport_detaille: RAPPORT_DETAILLE,
+                         rapport_post_incident: RAPPORT_POST_INCIDENT, cloture: CLOTURE, resume: RESUME}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:CYBER_DB_USER}", mot_de_passe: "${env:CYBER_DB_PASSWORD}"}
+    operations:
+      incidents:
+        capacite: securite.cyberincidents
+        parametres: [{nom: depuis}]
+        max_lignes: 5000
+        requete: >-
+          SELECT A_RENSEIGNER AS reference, A_RENSEIGNER AS detection, A_RENSEIGNER AS qualification,
+          A_RENSEIGNER AS qualifie_le, A_RENSEIGNER AS notification_initiale, A_RENSEIGNER AS point_36h,
+          A_RENSEIGNER AS rapport_detaille, A_RENSEIGNER AS rapport_post_incident, A_RENSEIGNER AS cloture,
+          A_RENSEIGNER AS resume FROM A_RENSEIGNER WHERE A_RENSEIGNER >= :depuis ORDER BY A_RENSEIGNER DESC
