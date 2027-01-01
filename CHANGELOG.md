@@ -2,6 +2,39 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.70.0 — Veille réglementaire UMOA : circulaires n° 001 à 012-2026/CB/CS applicables au 1er janvier 2027
+
+La Commission Bancaire de l'UMOA a adopté le 1er décembre 2026 douze circulaires qui s'appliquent au 1er janvier 2027 selon la presse spécialisée (la page de la BCEAO indique « le 1er janvier », année tronquée), avec les textes d'application de la loi uniforme bancaire de 2023. Leurs titres et leur date ont été vérifiés sur la page officielle de la BCEAO. Leurs documents sont publiés numérisés : SOVRA n'en a lu aucun article. Rien n'est donc tiré de leur contenu sans l'indiquer, et aucune échéance n'est préremplie.
+
+### Ajouté ou modifié
+
+- Pack UMOA 2027.01.1 : les onze circulaires n° 001 à 012-2026/CB/CS manquantes (la n° 008 était déjà reprise en 3.69) — dirigeants, gouvernance, contrôle interne, conformité, réclamations, gestion des risques, commissariat aux comptes, astreintes, autorisations préalables, cybersécurité, publication des sanctions —, en vigueur au 1er janvier 2027, chacune avec la mention de la source et de ce qui n'a pas pu être lu.
+- Circulaires de 2017 (gouvernance, dirigeants, contrôle interne, gestion des risques, conformité) et de 2020 (réclamations) passées « à confirmer » : même objet qu'une circulaire de 2026, remplacement probable mais non vérifié sur le texte. La mention « circulaire n°011-04-2026 » signalée par des praticiens est rapprochée de la circulaire n° 004-2026/CB/CS.
+- Échéances tirées de la circulaire n° 04-2017/CB/C (rapport annuel sur la gestion des risques, revue semestrielle du portefeuille) gardées au calendrier avec une source « à confirmer » au regard de la circulaire n° 006-2026/CB/CS.
+- Nouveau domaine « Cybersécurité et risques informatiques » et deux obligations à paramétrer (auto-évaluation avec plan d'action, suivi trimestriel), d'après la presse spécialisée : notification d'un incident majeur sous 10 heures, puis à 36 heures, 72 heures et 30 jours ; fonction cybersécurité indépendante et RSSI ; mise en conformité en 18 mois.
+- Réclamations : délais rapportés par la presse et des banques de la place (réponse en un mois, dix jours pour les paiements et la monnaie électronique, récépissé en sept jours), à confirmer sur le texte.
+- Concentration sectorielle, parties liées et tests de résistance : la circulaire n° 006-2026/CB/CS est citée avec la circulaire n° 04-2017/CB/C qu'elle remplace probablement.
+- Documentation : section « Veille du 1er janvier 2027 » du calendrier réglementaire.
+
+### Corrigé après relecture indépendante
+
+- Une confirmation de la conformité ne masque plus un statut que le pack a changé depuis : elle ne vaut que pour le statut sous lequel elle a été donnée (`statut_pack` mémorisé) ; les confirmations antérieures des références remises « à revalider » (circulaires de 2017 et 2020) sont signalées « à renouveler » dans les fiches et la page des packs.
+- La mission « Traitement d'une réclamation » cite la circulaire n° 005-2026/CB/CS (exigences à vérifier dans la base), et non plus la seule circulaire de 2020.
+- Concentration : le texte affiché ne présente plus la circulaire n° 006-2026/CB/CS comme remplaçant la n° 04-2017/CB/C (articulation à confirmer) ; parties liées : la reprise de la définition par la circulaire de 2026 est une hypothèse à confirmer.
+- La circulaire n° 004-2026/CB/CS (conformité) figure dans la fiche « Gouvernance » ; les échéances du rapport annuel des risques et de la revue semestrielle citent aussi la circulaire n° 006-2026/CB/CS.
+- Formulations alignées sur les sources : date d'application attribuée à la presse (année tronquée sur la page de la BCEAO), point de départ des 18 mois et durée du suivi trimestriel « à confirmer », une seule banque de la place citée, ajout non sourcé retiré (moyens propres de la fonction cybersécurité), RSSI membre de l'organe exécutif.
+- Plan de redressement : la circulaire n° 008-2026/CB/CS n'est plus dite « succéder » à la n° 001-2020/CB/C (même objet, articulation à confirmer).
+
+### Vérifié
+
+- Tests des packs (dont la confirmation périmée et la veille 2026), du profil réglementaire, du calendrier, de la concentration, des parties liées et du plan de redressement ; suite complète du cœur (1228 réussis ; les 13 erreurs locales sont les tests PostgreSQL, joués en CI), outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA (43, dont la nouvelle capture des packs réglementaires), CEMAC et marque ; contrôle d'accessibilité (axe-core, 37 pages, deux thèmes : 0 violation).
+
+### Limites connues
+
+- Les douze circulaires sont publiées numérisées : aucun de leurs articles n'a été lu ; les exigences de cybersécurité et de réclamations viennent de la presse spécialisée et d'une banque de la place, à confirmer sur les textes.
+- Les dix instructions de la BCEAO annoncées avec ces circulaires ne sont pas encore recensées dans le pack.
+- Les circulaires n° 009, 010 et 012-2026/CB/CS (astreintes, autorisations préalables, publication des sanctions) figurent dans l'index des références, pas dans une fiche de domaine.
+
 ## 3.69.0 — Plan préventif de redressement de l'UMOA (modalités saisies par la banque) ; veille des circulaires de décembre 2026
 
 Dans l'UMOA, chaque établissement assujetti élabore et communique à la Commission Bancaire un plan préventif de redressement ; la circulaire n° 008-2026/CB/CS du 1er décembre 2026 en fixe les modalités. Son document publié est numérisé et n'a pas pu être lu : SOVRA suit le plan sans préremplir aucune échéance, aucune rubrique et aucun délai.

@@ -26,7 +26,8 @@ Cadre (contenu PARAPHRASÉ, pas un avis juridique) :
   • UMOA — Dispositif prudentiel : norme sur les prêts aux principaux actionnaires, aux dirigeants, au personnel et
     aux commissaires aux comptes, déclarée dans l'état EP 38 : ces créances ne peuvent excéder 20 % des fonds propres
     effectifs ; chaque concours est assorti de sûretés couvrant la totalité de l'exposition (§ 490), personnel et
-    commissaires aux comptes compris (§ 493). Circulaire n°04-2017/CB/C : définition des parties liées. Avis n°002-04-2023 : exclusion TEMPORAIRE des
+    commissaires aux comptes compris (§ 493). Circulaire n°04-2017/CB/C : définition des parties liées (la circulaire n° 006-2026/CB/CS, gestion des risques, applicable au
+    1er janvier 2027, pourrait reprendre cette définition : à confirmer). Avis n°002-04-2023 : exclusion TEMPORAIRE des
     titres publics des États de l'Union du calcul de la norme (option de la banque, « à confirmer » ; par défaut,
     SOVRA les compte, ce qui est plus strict).
   • CEMAC — Règlement COBAC R-93/13 (modifié) : les engagements pondérés sur les actionnaires ou associés,

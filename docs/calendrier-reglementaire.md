@@ -33,6 +33,17 @@ L'instruction n° 035-11-2016 (article 6) fixe trois échéances pour les états
 
 Pour les états annuels, le pack retient le 30 juin. Si l'assemblée se tient plus tôt, la banque avance l'échéance par paramétrage local. L'avis n° 002-03-2026 ajoute la déclaration automatisée (CRAEF) à la transmission physique.
 
+### Veille du 1er janvier 2027 : circulaires n° 001 à 012-2026/CB/CS (pack UMOA 2027.01.1)
+
+La Commission Bancaire de l'UMOA a adopté le 1er décembre 2026 douze circulaires, applicables au 1er janvier 2027 avec les textes d'application de la loi uniforme bancaire de 2023 (selon la presse spécialisée ; la page de la BCEAO indique une entrée en vigueur « le 1er janvier », l'année étant tronquée). Leurs titres et leur date sont repris de la page officielle de la BCEAO ; leurs documents, publiés **numérisés**, n'ont pas pu être lus par SOVRA. En conséquence :
+
+- les circulaires de 2017 et de 2020 portant sur le même objet (gouvernance, dirigeants, contrôle interne, gestion des risques, conformité, réclamations) passent « à confirmer » : leur remplacement est probable mais non vérifié ;
+- les deux échéances tirées de la circulaire n° 04-2017/CB/C (rapport annuel sur la gestion des risques au 30 avril, revue semestrielle du portefeuille) restent au calendrier avec une source « à confirmer » au regard de la circulaire n° 006-2026/CB/CS ;
+- deux obligations « à paramétrer » sont ajoutées pour la cybersécurité (circulaire n° 011-2026/CB/CS) : l'auto-évaluation avec plan d'action et le suivi trimestriel. La presse spécialisée situe la première fin juin 2027 ; aucune date n'est préremplie tant que le texte n'a pas été lu ;
+- un domaine « Cybersécurité et risques informatiques » rappelle, d'après la presse spécialisée, la notification d'un incident majeur sous 10 heures puis à 36 heures, 72 heures et 30 jours, à confirmer sur le texte.
+
+La conformité confirme chaque statut sur pièce (texte officiel joint) depuis le menu « Packs réglementaires » : la validation à quatre yeux remplace alors le statut « à confirmer ».
+
 ## Par filiale
 
 Dans un groupe :

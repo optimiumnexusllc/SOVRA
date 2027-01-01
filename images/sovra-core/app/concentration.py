@@ -18,7 +18,8 @@ Chaque écart ouvre un dossier de la chaîne « concentration » : analyse de la
 revue, mesure décidée à QUATRE YEUX. SOVRA n'accorde ni ne refuse aucun crédit.
 
 Cadre (contenu PARAPHRASÉ, pas un avis juridique) : la circulaire n° 04-2017/CB/C de la Commission Bancaire de l'UMOA
-range le risque de concentration parmi les risques à gérer ; la COBAC a recommandé en 2025 un suivi renforcé des plus
+range le risque de concentration parmi les risques à gérer (la circulaire n° 006-2026/CB/CS, applicable au 1er janvier
+2027, porte sur le même objet ; son texte numérisé n'a pas pu être lu) ; la COBAC a recommandé en 2025 un suivi renforcé des plus
 grosses expositions et une rubrique dédiée au risque de concentration dans les rapports de contrôle interne. SOVRA ne
 connaît dans les textes consultés AUCUNE limite chiffrée par secteur ou par zone : toutes les limites sont celles de la
 banque ; sans elles, la concentration est mesurée, jamais jugée, et l'absence de limite est signalée. La division des
@@ -35,7 +36,8 @@ from .change import _signe
 log = logging.getLogger("sovra.concentration")
 
 REGIMES = {
-    "umoa": {"texte": "Circulaire n° 04-2017/CB/C de la Commission Bancaire (gestion des risques) ; limites internes",
+    "umoa": {"texte": "Circulaire n° 04-2017/CB/C de la Commission Bancaire (gestion des risques ; articulation avec la "
+                      "circulaire n° 006-2026/CB/CS, applicable au 1er janvier 2027, à confirmer) ; limites internes",
              "fonds_propres": "fonds_propres_base", "libelle_fp": "fonds propres de base (T1)"},
     "cemac": {"texte": "Recommandations de la COBAC sur le risque de concentration (2025) ; limites internes",
               "fonds_propres": "fonds_propres_nets", "libelle_fp": "fonds propres nets"},

@@ -11,7 +11,7 @@ Assistants métier, recherche documentaire sourcée, décisions sous contrôle h
 [![Recette tout-en-un](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/aio.yml)
 [![Recette Kubernetes](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml/badge.svg)](https://github.com/optimiumnexusllc/SOVRA/actions/workflows/k8s.yml)
 [![Publication](https://img.shields.io/github/v/release/optimiumnexusllc/SOVRA?label=publication&color=C9A227)](https://github.com/optimiumnexusllc/SOVRA/releases/latest)
-![Version de main](https://img.shields.io/badge/main-3.69.0-C9A227)
+![Version de main](https://img.shields.io/badge/main-3.70.0-C9A227)
 ![Déploiement](https://img.shields.io/badge/d%C3%A9ploiement-on--premise%20%C2%B7%20air--gap-0B1F3A)
 ![Matériel](https://img.shields.io/badge/mat%C3%A9riel-CPU%20%C2%B7%20NVIDIA%20%C2%B7%20AMD-0B1F3A)
 
@@ -167,11 +167,11 @@ sudo sovra rollback                                  # retour à la version d'av
 | ![](docs/captures/levier.png) Ratio de levier | ![](docs/captures/levier-cemac.png) Ratio de levier, banque CEMAC | ![](docs/captures/coussins.png) Coussins de fonds propres |
 | ![](docs/captures/coussins-cemac.png) Coussins de fonds propres, banque CEMAC | ![](docs/captures/parties-liees.png) Parties liées | ![](docs/captures/parties-liees-cemac.png) Parties liées, banque CEMAC |
 | ![](docs/captures/immobilisations.png) Immobilisations et participations | ![](docs/captures/immobilisations-cemac.png) Immobilisations et participations, banque CEMAC | ![](docs/captures/redressement-cemac.png) Plan de redressement, banque CEMAC |
-| ![](docs/captures/prudentiel-cemac.png) Tableau de bord prudentiel, banque CEMAC (plan de redressement compris) | ![](docs/captures/terminal-plan.png) Plan de déploiement | |
+| ![](docs/captures/prudentiel-cemac.png) Tableau de bord prudentiel, banque CEMAC (plan de redressement compris) | ![](docs/captures/terminal-plan.png) Plan de déploiement | ![](docs/captures/packs.png) Packs réglementaires (veille UMOA du 1er janvier 2027, textes « à confirmer ») |
 
 </details>
 
-> Captures de la console réalisées en mode démonstration (version 3.69.0, données fictives ; banque UMOA, et banque CEMAC avec `SOVRA_DEMO_ZONE=cemac`). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
+> Captures de la console réalisées en mode démonstration (version 3.70.0, données fictives ; banque UMOA, et banque CEMAC avec `SOVRA_DEMO_ZONE=cemac`). Les captures de terminal, du menu GRUB et de l'écran de démarrage proviennent des recettes automatiques réelles.
 
 ## Marque blanche
 
@@ -281,7 +281,7 @@ Chaque version du [journal des versions](CHANGELOG.md) indique ce qui a été te
 | [Risque opérationnel](docs/risque-operationnel.md) | Exigence de fonds propres recalculée (approche de base ou standard) et comparée aux actifs pondérés déclarés, registre des incidents (fraude, perte significative, déclaration tardive, pertes sur 12 mois rapportées à l'exigence), simulation, dossier à quatre yeux |
 | [Risque de taux](docs/risque-de-taux.md) | Impasses de taux par bande de refixation, six scénarios de choc de la méthode standard de Bâle, perte de valeur économique (seuil de 15 % des fonds propres de base), marge d'intérêt à un an, simulation, dossier à quatre yeux |
 | [Risque de change](docs/risque-de-change.md) | Positions par devise et position globale rapportées aux fonds propres, pondérations et limites COBAC R-2003/02 (CEMAC) ou limites internes (UMOA), historique, simulation, dossier à quatre yeux |
-| [Calendrier réglementaire](docs/calendrier-reglementaire.md) | Échéances des rapports, déclarations et états par filiale (calendrier de chaque pays), remises tardives motivées, ponctualité sur 12 mois, export iCalendar, dossier de production à quatre yeux |
+| [Calendrier réglementaire](docs/calendrier-reglementaire.md) | Échéances des rapports, déclarations et états par filiale (calendrier de chaque pays), remises tardives motivées, ponctualité sur 12 mois, export iCalendar, dossier de production à quatre yeux ; veille UMOA du 1er janvier 2027 (circulaires n° 001 à 012-2026/CB/CS, textes de 2017 et 2020 « à confirmer », obligations de cybersécurité à paramétrer) |
 | [Tests de résistance](docs/tests-de-resistance.md) | Scénarios de choc paramétrés appliqués aux résultats de solvabilité, grands risques, liquidité, créances, change, taux, risque opérationnel et concentration : pertes, ratios après choc, minima franchis, perte absorbable, scénario libre, rapport pour le comité, dossier à quatre yeux |
 | [Tableau de bord prudentiel](docs/tableau-prudentiel.md) | Quatorze domaines par filiale (solvabilité, liquidité, grands risques, créances, change, taux, risque opérationnel, concentration, liquidité intrajournalière, levier, coussins, parties liées, immobilisations, plan de redressement là où il est exigé) : état de chaque domaine (jamais « conforme » sans données), indicateur clé, écarts, dossiers, historique 30 jours, note pour le comité des risques |
 | [Solvabilité](docs/solvabilite.md) | Ratios CET1, T1, solvabilité totale et levier (UMOA : 7,5 / 8,5 / 11,5 / 3 % ; CEMAC : 7 / 8,5 / 10,5 %), coussins, capacité de croissance, tendance projetée, simulation, mesures à quatre yeux |

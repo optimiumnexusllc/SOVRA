@@ -51,6 +51,13 @@ async def main(base, sortie):
             await pg.get_by_text(dossier).first.click()
             await pg.wait_for_timeout(2000)
             await pg.screenshot(path=str(sortie / f"{nom}.png"), full_page=True)
+        # packs réglementaires : références, statuts (en vigueur, à confirmer) et veille de la zone
+        await pg.goto(f"{base.rstrip('/')}/#conformite")
+        await pg.wait_for_load_state("load")
+        await pg.wait_for_timeout(1500)
+        await pg.get_by_role("button", name="Packs réglementaires", exact=True).first.click()
+        await pg.wait_for_timeout(2500)
+        await pg.screenshot(path=str(sortie / "packs.png"), full_page=True)
         await pg.goto(f"{base.rstrip('/')}/#assistant")
         await pg.wait_for_load_state("load")
         await pg.get_by_text("Simule un prêt").first.click()
@@ -65,7 +72,7 @@ async def main(base, sortie):
         await pg.evaluate("document.documentElement.classList.remove('dark')")
         await pg.wait_for_timeout(500)
         await pg.screenshot(path=str(sortie / "accueil-clair.png"))
-        print(f"  ✔ {len(ROUTES) + 5} captures dans {sortie}")
+        print(f"  ✔ {len(ROUTES) + 6} captures dans {sortie}")
         await b.close()
 
 

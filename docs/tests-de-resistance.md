@@ -18,7 +18,7 @@ SOVRA applique des **scénarios de choc paramétrés** aux derniers résultats d
 ## Cadre réglementaire (paraphrasé, pas un avis juridique)
 
 - **CEMAC** : le règlement COBAC R-2016/04 relatif au contrôle interne demande à chaque établissement des simulations de crise périodiques sur le risque de liquidité. Elles portent sur des tensions brèves ou prolongées, isolées ou simultanées, propres à l'établissement ou à toute la place. Leurs résultats servent à adapter la stratégie de liquidité et le plan de financement d'urgence (article 104).
-- **UMOA** : l'annexe à la Convention régissant la Commission Bancaire charge celle-ci de réaliser des tests de résistance sur les établissements assujettis. La circulaire n° 04-2017/CB/C fixe les règles de gestion des risques des établissements de crédit et compagnies financières. SOVRA ne cite pas d'article précis de cette circulaire : la direction des risques vérifie à la recette le texte qui s'applique à la banque.
+- **UMOA** : l'annexe à la Convention régissant la Commission Bancaire charge celle-ci de réaliser des tests de résistance sur les établissements assujettis. La circulaire n° 04-2017/CB/C fixe les règles de gestion des risques des établissements de crédit et compagnies financières ; la circulaire n° 006-2026/CB/CS, applicable au 1er janvier 2027, porte sur le même objet (texte numérisé non lu par SOVRA). SOVRA ne cite pas d'article précis de cette circulaire : la direction des risques vérifie à la recette le texte qui s'applique à la banque.
 - Les tests de SOVRA sont **internes** : ce n'est pas l'exercice de la banque centrale ni de la commission bancaire, et ils ne le remplacent pas.
 
 ## Chocs disponibles

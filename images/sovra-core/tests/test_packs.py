@@ -131,7 +131,7 @@ def test_update_creates_new_versions_and_never_touches_pending_drafts(c, tmp_pat
     shutil.copytree(packs.DIR, d)
     monkeypatch.setattr(packs, "DIR", d)
     p = yaml.safe_load((d / "umoa.yaml").read_text())
-    p["version"] = "2026.12.9"
+    p["version"] = "2027.01.9"
     p["domaines"][0]["obligations"].append("Nouvelle exigence de la circulaire de 2026 (test de mise à jour).")
     (d / "umoa.yaml").write_text(yaml.safe_dump(p, allow_unicode=True, sort_keys=False))
     # le brouillon de mission est en cours de validation : la mise à jour ne doit pas le modifier
@@ -143,10 +143,10 @@ def test_update_creates_new_versions_and_never_touches_pending_drafts(c, tmp_pat
             "id", "owner", "created_at", "updated_at")}, "statut": "en_validation", "demande_id": "act_x"})
     c.portal.call(freeze)
     a = c.post("/api/packs/umoa/installation", json={}).json()
-    assert "mise à jour de v2026.12.3" in a["title"]
+    assert "mise à jour de v2027.01.1" in a["title"]
     c.post(f"/api/approvals/{a['id']}/decision", json={"decision": "approuvee", "comment": "Mise à jour"})
     v = c.get("/api/packs/umoa").json()["installation"]
-    assert v["version"] == "2026.12.9"
+    assert v["version"] == "2027.01.9"
     rap = {m["id"]: m for m in v["rapport"]["missions"]}
     assert rap["concentration-umoa"]["resultat"] == "non_modifie"
     docs = [x for x in c.get("/api/documents").json()["documents"] if x["titre"].startswith("Pack réglementaire UMOA — Gouvernance")]
@@ -163,3 +163,35 @@ def test_tampered_pack_is_not_installed(c, tmp_path, monkeypatch):
     c.post(f"/api/approvals/{a['id']}/decision", json={"decision": "approuvee", "comment": "OK"})
     assert c.get("/api/packs/cemac").json()["installation"]["statut"] == "non_installe"
     assert not [x for x in c.get("/api/documents").json()["documents"] if "Pack altéré" in x["titre"]]
+
+
+def test_confirmation_anterieure_a_un_changement_de_statut_a_renouveler():
+    """3.70 : une confirmation ne vaut que pour le statut du pack sous lequel elle a été donnée."""
+    p = packs.load("umoa")
+    ancienne = {"statut": "en_vigueur", "le": "2026-12-10T10:00:00", "document": {"titre": "Circulaire 04-2017"}}
+    e = packs.effective(p, {"CIRC-04-2017": ancienne})
+    r = next(x for x in e["references"] if x["code"] == "CIRC-04-2017")
+    assert r["statut"] == "a_confirmer" and r["validation_perimee"] and "validation" not in r
+    assert "à renouveler" in packs._ref_line(r, {x["code"]: x for x in e["references"]})
+    # confirmation donnée sous le statut actuel : elle s'applique
+    e = packs.effective(p, {"CIRC-04-2017": {**ancienne, "statut_pack": "a_confirmer"}})
+    r = next(x for x in e["references"] if x["code"] == "CIRC-04-2017")
+    assert r["statut"] == "en_vigueur" and r["validation"]
+    # référence non marquée « revalider » : une confirmation ancienne (sans statut mémorisé) reste valable
+    e = packs.effective(p, {"TR-LBC-TG": {"statut": "en_vigueur", "le": "2026-12-10T10:00:00"}})
+    assert next(x for x in e["references"] if x["code"] == "TR-LBC-TG")["statut"] == "en_vigueur"
+    # confirmation donnée sous un autre statut du pack : périmée
+    e = packs.effective(p, {"TR-LBC-TG": {"statut": "en_vigueur", "le": "x", "statut_pack": "en_vigueur"}})
+    assert next(x for x in e["references"] if x["code"] == "TR-LBC-TG")["statut"] == "a_confirmer"
+
+
+def test_veille_2026_references_et_obligations():
+    p = packs.load("umoa")
+    codes = {r["code"]: r for r in p["references"]}
+    assert {f"CIRC-{n:03d}-2026" for n in range(1, 13)} <= set(codes)
+    for c in ("CIRC-01-2017", "CIRC-04-2017", "CIRC-002-2020"):
+        assert codes[c]["statut"] == "a_confirmer" and codes[c]["revalider"]
+    ob = {o["id"]: o for o in p["obligations"]}
+    assert ob["cybersecurite-autoevaluation"]["periodicite"] == "a_parametrer" and ob["cybersecurite-autoevaluation"]["regle"] == {}
+    assert "CIRC-006-2026" in ob["rapport-risques-annuel"]["references"]
+    assert "005-2026" in next(m for m in p["missions"] if m["id"] == "reclamation-umoa")["prompt"]

@@ -52,10 +52,12 @@ export function Packs() {
   const RefRow = ({ r }: { r: any }) => (
     <tr className="border-t border-line align-top first:border-t-0">
       <td className="w-32 px-5 py-2"><Badge tone={STATUT_REF[r.statut][0]}>{STATUT_REF[r.statut][1]}</Badge>
-        {r.validation && <div className="mt-1 text-[10px] text-ok">confirmé par la banque</div>}</td>
+        {r.validation && <div className="mt-1 text-[10px] text-ok">confirmé par la banque</div>}
+        {r.validation_perimee && <div className="mt-1 text-[10px] text-warn">confirmation à renouveler</div>}</td>
       <td className="py-2 pr-3"><div>{r.titre}</div>
         <div className="text-xs text-muted">{r.autorite}{r.date ? ` · ${r.date}` : ''}{r.note ? ` — ${r.note}` : ''}</div>
-        {r.validation && <div className="mt-0.5 text-[11px] text-muted">Pièce : « {r.validation.document?.titre} » · validé par {r.validation.valide_par} le {String(r.validation.le).slice(0, 10)}</div>}</td>
+        {r.validation && <div className="mt-0.5 text-[11px] text-muted">Pièce : « {r.validation.document?.titre} » · validé par {r.validation.valide_par} le {String(r.validation.le).slice(0, 10)}</div>}
+        {r.validation_perimee && <div className="mt-0.5 text-[11px] text-muted">Confirmation du {String(r.validation_perimee.le).slice(0, 10)} antérieure à la mise à jour du pack qui a changé ce statut : à renouveler sur pièce.</div>}</td>
       <td className="w-28 py-2 pr-5 text-right">{attente[r.code] ? <button className="text-xs text-warn underline" onClick={() => go('decisions')}>en validation</button>
         : <button className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setConf({ r, statut: 'en_vigueur', document_id: '', titre_local: '', commentaire: '' })}>
           <ShieldCheck size={12} /> {r.validation ? 'Revoir' : 'Confirmer'}</button>}</td>

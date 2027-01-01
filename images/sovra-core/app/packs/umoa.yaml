@@ -8,8 +8,8 @@ id: umoa
 nom: "Pack réglementaire UMOA"
 zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
 autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
-version: "2026.12.3"
-veille_le: "2026-12-31"
+version: "2027.01.1"
+veille_le: "2027-01-01"
 devise: XOF
 avertissement: >-
   Fiches de synthèse établies à partir des textes publics à la date de veille. Elles ne remplacent ni les textes
@@ -19,14 +19,36 @@ references:
   - {code: LURB, titre: "Loi uniforme portant réglementation bancaire (version adoptée le 16 juin 2023, applicable après transposition dans chaque État)", date: "2023-06-16", autorite: "Conseil des Ministres de l'UMOA / États", domaine: cadre, statut: en_vigueur,
      note: "Applicable dans un État une fois transposée : voir la fiche des transpositions nationales ; à défaut, l'ancienne loi bancaire nationale reste le texte applicable."}
   - {code: CONV-CB, titre: "Convention régissant la Commission Bancaire de l'UMOA et son Annexe (Décision n°010 du 29/09/2017/CM/UMOA)", autorite: "Conseil des Ministres de l'UMOA", domaine: cadre, statut: en_vigueur}
-  - {code: CIRC-01-2017, titre: "Circulaire n°01-2017/CB/C relative à la gouvernance des établissements de crédit et des compagnies financières", date: "2017-09-27", autorite: "Commission Bancaire", domaine: gouvernance, statut: en_vigueur,
-     note: "Listée parmi les circulaires en vigueur sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
-  - {code: CIRC-02-2017, titre: "Circulaire n°02-2017/CB/C relative aux conditions d'exercice des fonctions d'administrateurs et de dirigeants", date: "2017-09-27", autorite: "Commission Bancaire", domaine: gouvernance, statut: en_vigueur, note: "Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
-  - {code: CIRC-03-2017, titre: "Circulaire n°03-2017/CB/C relative au contrôle interne", date: "2017-09-27", autorite: "Commission Bancaire", domaine: controle_interne, statut: en_vigueur, note: "Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
-  - {code: CIRC-04-2017, titre: "Circulaire n°04-2017/CB/C relative à la gestion des risques", date: "2017-09-27", autorite: "Commission Bancaire", domaine: risques, statut: en_vigueur, note: "Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
-  - {code: CIRC-05-2017, titre: "Circulaire n°05-2017/CB/C relative à la gestion de la conformité aux normes en vigueur", date: "2017-09-27", autorite: "Commission Bancaire", domaine: conformite, statut: en_vigueur, note: "En vigueur depuis le 2 juillet 2018 ; listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-01-2017, titre: "Circulaire n°01-2017/CB/C relative à la gouvernance des établissements de crédit et des compagnies financières", date: "2017-09-27", autorite: "Commission Bancaire", domaine: gouvernance, statut: a_confirmer, revalider: true,
+     note: "Même objet que la circulaire n° 002-2026/CB/CS, applicable au 1er janvier 2027 : son remplacement est probable mais n'a pas pu être vérifié sur le texte (document numérisé) — à confirmer par la conformité. Listée parmi les circulaires en vigueur sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-02-2017, titre: "Circulaire n°02-2017/CB/C relative aux conditions d'exercice des fonctions d'administrateurs et de dirigeants", date: "2017-09-27", autorite: "Commission Bancaire", domaine: gouvernance, statut: a_confirmer, revalider: true, note: "Même objet que la circulaire n° 001-2026/CB/CS, applicable au 1er janvier 2027 : son remplacement est probable mais n'a pas pu être vérifié sur le texte (document numérisé) — à confirmer par la conformité. Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-03-2017, titre: "Circulaire n°03-2017/CB/C relative au contrôle interne", date: "2017-09-27", autorite: "Commission Bancaire", domaine: controle_interne, statut: a_confirmer, revalider: true, note: "Même objet que la circulaire n° 003-2026/CB/CS, applicable au 1er janvier 2027 : son remplacement est probable mais n'a pas pu être vérifié sur le texte (document numérisé) — à confirmer par la conformité. Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-04-2017, titre: "Circulaire n°04-2017/CB/C relative à la gestion des risques", date: "2017-09-27", autorite: "Commission Bancaire", domaine: risques, statut: a_confirmer, revalider: true, note: "Même objet que la circulaire n° 006-2026/CB/CS, applicable au 1er janvier 2027 : son remplacement est probable mais n'a pas pu être vérifié sur le texte (document numérisé) — à confirmer par la conformité. Listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
+  - {code: CIRC-05-2017, titre: "Circulaire n°05-2017/CB/C relative à la gestion de la conformité aux normes en vigueur", date: "2017-09-27", autorite: "Commission Bancaire", domaine: conformite, statut: a_confirmer, revalider: true, note: "Même objet que la circulaire n° 004-2026/CB/CS, applicable au 1er janvier 2027 : son remplacement est probable mais n'a pas pu être vérifié sur le texte (document numérisé) — à confirmer par la conformité. En vigueur depuis le 2 juillet 2018 ; listée sur le site officiel de la Commission Bancaire (consulté le 2 décembre 2026)."}
   - {code: CIRC-011-04-2026, titre: "Circulaire n°011-04-2026 portant sur la gestion de la conformité (mise à jour des circulaires de 2017)", date: "2026-04", autorite: "Commission Bancaire", domaine: conformite, statut: a_confirmer,
-     note: "Signalée par des praticiens de la conformité comme mise à jour des circulaires de 2017 ; absente de la page officielle des circulaires de la Commission Bancaire consultée le 2 décembre 2026. Texte officiel à obtenir auprès de la Commission Bancaire ; en attendant, la circulaire n°05-2017 reste la référence publiée."}
+     note: "Signalée par des praticiens de la conformité comme mise à jour des circulaires de 2017 ; absente de la page officielle des circulaires de la Commission Bancaire consultée le 2 décembre 2026. Texte officiel à obtenir auprès de la Commission Bancaire. La circulaire publiée sur la gestion de la conformité est la n° 004-2026/CB/CS du 1er décembre 2026 : cette mention relève probablement du même texte."}
+  - {code: CIRC-001-2026, titre: "Circulaire n° 001-2026/CB/CS relative aux conditions d'exercice des fonctions d'administrateurs et de dirigeants au sein des établissements agréés et des compagnies financières dans l'UMOA", date: "2026-12-01", autorite: "Commission Bancaire", domaine: gouvernance, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
+  - {code: CIRC-002-2026, titre: "Circulaire n° 002-2026/CB/CS relative à la gouvernance des établissements de crédit et des compagnies financières dans l'UMOA", date: "2026-12-01", autorite: "Commission Bancaire", domaine: gouvernance, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
+  - {code: CIRC-003-2026, titre: "Circulaire n° 003-2026/CB/CS relative au contrôle interne des établissements de crédit et des compagnies financières dans l'UMOA", date: "2026-12-01", autorite: "Commission Bancaire", domaine: controle_interne, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
+  - {code: CIRC-004-2026, titre: "Circulaire n° 004-2026/CB/CS relative à la gestion de la conformité aux normes en vigueur", date: "2026-12-01", autorite: "Commission Bancaire", domaine: conformite, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
+  - {code: CIRC-005-2026, titre: "Circulaire n° 005-2026/CB/CS relative au traitement des réclamations des clients des établissements agréés dans l'UMOA", date: "2026-12-01", autorite: "Commission Bancaire", domaine: clientele, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État. Selon la presse et une banque de la place : réponse au client dans un mois au plus, dix jours calendaires pour les opérations de paiement et de monnaie électronique ; récépissé remis dans les sept jours calendaires, dont la date vaut réception ; traitement gratuit."}
+  - {code: CIRC-006-2026, titre: "Circulaire n° 006-2026/CB/CS relative à la gestion des risques dans les établissements de crédit et les compagnies financières dans l'UMOA", date: "2026-12-01", autorite: "Commission Bancaire", domaine: risques, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
+  - {code: CIRC-007-2026, titre: "Circulaire n° 007-2026/CB/CS relative aux conditions d'exercice du commissariat aux comptes auprès des établissements agréés et des compagnies financières", date: "2026-12-01", autorite: "Commission Bancaire", domaine: gouvernance, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
+  - {code: CIRC-009-2026, titre: "Circulaire n° 009-2026/CB/CS relative aux modalités d'application des astreintes prononcées par la Commission Bancaire", date: "2026-12-01", autorite: "Commission Bancaire", domaine: cadre, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
+  - {code: CIRC-010-2026, titre: "Circulaire n° 010-2026/CB/CS relative aux modalités d'octroi des autorisations préalables relevant de la Commission Bancaire aux établissements agréés", date: "2026-12-01", autorite: "Commission Bancaire", domaine: cadre, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
+  - {code: CIRC-011-2026, titre: "Circulaire n° 011-2026/CB/CS relative au dispositif de cybersécurité des établissements agréés et des compagnies financières dans l'UMOA", date: "2026-12-01", autorite: "Commission Bancaire", domaine: cybersecurite, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État. Selon la presse spécialisée (décembre 2026) : incident majeur notifié à la Commission Bancaire et à la BCEAO dans les 10 heures, puis points à 36 heures, 72 heures et 30 jours ; fonction cybersécurité indépendante de l'informatique dirigée par un RSSI ; auto-évaluation et plan d'action fin juin 2027, puis suivi trimestriel ; conformité complète en 18 mois."}
+  - {code: CIRC-012-2026, titre: "Circulaire n° 012-2026/CB/CS relative aux modalités de publication des sanctions prononcées par la Commission Bancaire", date: "2026-12-01", autorite: "Commission Bancaire", domaine: cadre, statut: en_vigueur,
+     note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (1er janvier 2027) ; applicable au 1er janvier 2027 avec les autres textes d'application de la loi uniforme bancaire de 2023 (presse spécialisée, décembre 2026). Document publié numérisé : articles non lus par SOVRA, exigences détaillées à confirmer sur le texte ; articulation avec la transposition nationale de la loi bancaire à vérifier dans chaque État."}
   - {code: CIRC-008-2026, titre: "Circulaire n° 008-2026/CB/CS relative aux modalités d'élaboration et de communication des plans préventifs de redressement des établissements agréés et des compagnies financières dans l'UMOA", date: "2026-12-01", autorite: "Commission Bancaire", domaine: prudentiel, statut: en_vigueur,
      note: "Titre et date vérifiés sur la page officielle des circulaires de la BCEAO (31 décembre 2026). Le document publié est numérisé : SOVRA n'a pas pu en lire les articles ; échéance, contenu et délais sont saisis par la banque (redressement.umoa)."}
   - {code: CIRC-001-2020, titre: "Circulaire n°001-2020/CB/C du 27 mars 2020 relative aux plans préventifs de redressement des établissements assujettis au contrôle de la Commission Bancaire de l'UMOA", date: "2020-03-27", autorite: "Commission Bancaire", domaine: prudentiel, statut: a_confirmer,
@@ -56,7 +78,8 @@ references:
   - {code: I-15-07-2025-RFE, titre: "Instruction n°15-07-2025/RFE relative aux modalités de production des comptes rendus périodiques aux autorités", date: "2025-07-07", autorite: BCEAO, domaine: change, statut: en_vigueur}
   - {code: I-001-01-2024, titre: "Instruction n°001-01-2024 relative aux services de paiement dans l'UMOA", date: "2024-01-23", autorite: BCEAO, domaine: paiement, statut: en_vigueur,
      note: "Période transitoire close le 31 janvier 2025 (Avis n°004-03-2025)."}
-  - {code: CIRC-002-2020, titre: "Circulaire n°002-2020/CB/C relative au traitement des réclamations des clients des établissements assujettis", date: "2020-09-18", autorite: "Commission Bancaire", domaine: clientele, statut: en_vigueur}
+  - {code: CIRC-002-2020, titre: "Circulaire n°002-2020/CB/C relative au traitement des réclamations des clients des établissements assujettis", date: "2020-09-18", autorite: "Commission Bancaire", domaine: clientele, statut: a_confirmer, revalider: true,
+     note: "Même objet que la circulaire n° 005-2026/CB/CS, applicable au 1er janvier 2027 : son remplacement est probable mais n'a pas pu être vérifié sur le texte (document numérisé) — à confirmer par la conformité."}
   - {code: I-005-05-2015, titre: "Instruction n°005-05-2015 fixant les modalités de transmission des informations sur le crédit aux Bureaux d'Information sur le Crédit", date: "2015-05", autorite: BCEAO, domaine: clientele, statut: en_vigueur}
   - {code: I-006-05-2018, titre: "Instruction n°006-05-2018 fixant les modalités d'application des sanctions pécuniaires prononcées par la Commission Bancaire", date: "2018-05-16", autorite: BCEAO, domaine: cadre, statut: en_vigueur}
 
@@ -96,7 +119,7 @@ parametres_prudentiels:
 domaines:
   - id: gouvernance
     titre: "Gouvernance, dirigeants et fonctions de contrôle"
-    references: [CIRC-01-2017, CIRC-02-2017, CIRC-05-2017, CIRC-011-04-2026, LURB]
+    references: [CIRC-002-2026, CIRC-001-2026, CIRC-004-2026, CIRC-007-2026, CIRC-01-2017, CIRC-02-2017, CIRC-05-2017, CIRC-011-04-2026, LURB]
     obligations:
       - "Le conseil d'administration définit la stratégie, l'appétence au risque et surveille la direction générale ; il s'appuie sur des comités spécialisés (audit, risques)."
       - "Les administrateurs et dirigeants doivent satisfaire aux conditions d'honorabilité, de compétence et de disponibilité fixées par la Commission Bancaire."
@@ -106,25 +129,26 @@ domaines:
       - "Validation à quatre yeux et journal d'audit scellé : chaque décision engageante est attribuée, motivée et datée."
       - "Rapports de mission et historique des décisions disponibles pour les comités et pour l'inspection."
     vigilance:
-      - "Mise à jour des circulaires annoncée en 2026 : vérifier les nouvelles exigences avant la prochaine revue de gouvernance."
+      - "Circulaires n° 001, 002, 004 et 007-2026/CB/CS (dirigeants, gouvernance, conformité, commissariat aux comptes) applicables au 1er janvier 2027 (selon la presse spécialisée) : leurs exigences détaillées sont à reprendre du texte officiel (document numérisé, non lu par SOVRA) avant la prochaine revue de gouvernance ; les circulaires de 2017 sont « à confirmer »."
 
   - id: controle_interne
     titre: "Contrôle interne"
-    references: [CIRC-03-2017]
+    references: [CIRC-003-2026, CIRC-03-2017]
     obligations:
       - "Le dispositif de contrôle interne couvre le contrôle permanent (premier et second niveaux) et le contrôle périodique (audit interne)."
       - "Les procédures sont écrites, à jour et accessibles ; les anomalies détectées font l'objet d'un suivi jusqu'à leur résolution."
       - "Les activités externalisées restent sous la responsabilité de l'établissement et sont contrôlées."
+      - "La circulaire n° 003-2026/CB/CS encadre le contrôle interne depuis le 1er janvier 2027 (selon la presse spécialisée) : exigences détaillées à reprendre du texte officiel."
     apport_sovra:
       - "Base de connaissance versionnée des procédures, avec citations vérifiées dans les réponses."
       - "Missions avec points de validation humaine : la preuve du contrôle est conservée dans le rapport et l'audit."
 
   - id: risques
     titre: "Gestion des risques"
-    references: [CIRC-04-2017, DP-2016]
+    references: [CIRC-006-2026, CIRC-04-2017, DP-2016]
     obligations:
       - "Un dispositif global de gestion des risques couvre notamment les risques de crédit, de marché, opérationnel, de liquidité, de taux, de concentration et de non-conformité."
-      - "L'établissement transmet à la Commission Bancaire un rapport annuel sur son dispositif global de gestion des risques, validé par l'organe délibérant."
+      - "L'établissement transmet à la Commission Bancaire un rapport annuel sur son dispositif global de gestion des risques, validé par l'organe délibérant (circulaire n°04-2017/CB/C ; à confirmer au regard de la circulaire n° 006-2026/CB/CS applicable au 1er janvier 2027)."
       - "Les limites de risque sont fixées, suivies et leurs dépassements remontés à l'organe compétent."
     apport_sovra:
       - "Mission « Revue de concentration des risques » sur les expositions de LEDGER, avec validation humaine."
@@ -151,7 +175,7 @@ domaines:
     vigilance:
       - "Les calculs réglementaires officiels restent ceux du système de reporting de la banque : SOVRA aide à analyser, il ne remplace pas la déclaration."
       - "Le coefficient de réserves obligatoires change sur décision du Comité de Politique Monétaire (maintenu à 3 % le 9 septembre 2026) : le confirmer à chaque réunion."
-      - "La BCEAO a publié le 1er décembre 2026 une série de circulaires n° 001 à 012-2026/CB/CS (administrateurs et dirigeants, gouvernance, contrôle interne, conformité, réclamations, gestion des risques, commissariat aux comptes, plans préventifs de redressement, astreintes, autorisations préalables, cybersécurité, publication des sanctions) : leur articulation avec les circulaires de 2017 et 2020 reprises dans ce pack est à confirmer par la conformité."
+      - "Les circulaires n° 001 à 012-2026/CB/CS du 1er décembre 2026 s'appliquent au 1er janvier 2027 (page de la BCEAO, date d'entrée en vigueur tronquée, et presse spécialisée) ; celles qui portent sur le même objet que des circulaires de 2017 ou 2020 du pack (gouvernance, dirigeants, contrôle interne, gestion des risques, conformité, réclamations) rendent celles-ci « à confirmer » : leur remplacement n'a pas pu être vérifié sur les textes, publiés numérisés."
 
   - id: reporting
     titre: "Reporting réglementaire et états financiers"
@@ -200,12 +224,25 @@ domaines:
 
   - id: clientele
     titre: "Protection de la clientèle, réclamations et information sur le crédit"
-    references: [CIRC-002-2020, I-005-05-2015]
+    references: [CIRC-005-2026, CIRC-002-2020, I-005-05-2015]
     obligations:
-      - "Les réclamations des clients sont enregistrées, traitées dans des délais encadrés et suivies selon la circulaire n°002-2020/CB/C."
+      - "La circulaire n° 005-2026/CB/CS encadre le traitement des réclamations depuis le 1er janvier 2027 : selon la presse et une banque de la place, réponse dans un mois au plus (dix jours calendaires pour les opérations de paiement et de monnaie électronique), récépissé dans les sept jours calendaires, traitement gratuit ; à confirmer sur le texte officiel."
       - "Les informations sur le crédit sont transmises selon les modalités fixées pour les Bureaux d'Information sur le Crédit."
     apport_sovra:
       - "Mission « Traitement d'une réclamation » : faits, règles applicables, projet de réponse, validation avant envoi par un humain."
+
+  - id: cybersecurite
+    titre: "Cybersécurité et risques informatiques"
+    references: [CIRC-011-2026]
+    obligations:
+      - "Une fonction cybersécurité indépendante de la direction informatique est dirigée par un responsable de la sécurité des systèmes d'information (RSSI) membre de l'organe exécutif ; l'organe délibérant approuve la stratégie et veille aux exercices de gestion de crise (circulaire n° 011-2026/CB/CS, selon la presse spécialisée)."
+      - "Un cyberincident majeur est notifié à la Commission Bancaire et à la BCEAO dans les 10 heures suivant sa détection, puis complété à 36 heures, 72 heures et par un rapport post-incident à 30 jours (selon la presse spécialisée : point de départ de chaque délai à confirmer sur le texte)."
+      - "Auto-évaluation et plan d'action attendus pour fin juin 2027, suivi trimestriel ensuite, conformité complète en 18 mois (selon la presse spécialisée ; point de départ à confirmer sur le texte)."
+    apport_sovra:
+      - "Journal d'audit scellé, validation à quatre yeux et traçabilité des actions : éléments de preuve pour le dispositif de cybersécurité."
+      - "Calendrier réglementaire : auto-évaluation et suivi trimestriel à paramétrer (obligations « cybersécurité »)."
+    vigilance:
+      - "Texte officiel numérisé, non lu par SOVRA : délais et définitions (incident majeur, point de départ des délais) à confirmer par le RSSI et la conformité avant tout paramétrage."
 
 missions:
   - id: kyc-umoa
@@ -276,7 +313,7 @@ missions:
     icone: ClipboardCheck
     roles: [conseiller, conformite]
     description: "Instruit une réclamation : faits, règles applicables, projet de réponse ; la réponse est validée par un humain avant envoi."
-    prompt: "Tu instruis une réclamation client dans une banque de l'UMOA conformément à la circulaire n°002-2020/CB/C. Tu restes factuel, courtois et tu ne promets rien que la banque n'a pas décidé."
+    prompt: "Tu instruis une réclamation client dans une banque de l'UMOA conformément à la circulaire n° 005-2026/CB/CS relative au traitement des réclamations (applicable au 1er janvier 2027 ; texte publié numérisé, exigences à vérifier dans la base réglementaire ; la circulaire n°002-2020/CB/C est « à confirmer »). Tu restes factuel, courtois et tu ne promets rien que la banque n'a pas décidé."
     budget: {max_outils: 10, max_secondes: 600}
     entrees:
       - {nom: reclamation_id, libelle: "Référence de la réclamation", exemple: "RC-2026-0098"}
@@ -313,6 +350,22 @@ assistants:
       - {question: "Pendant combien de temps conserver un dossier de domiciliation d'importation ?", attendu: {contient: ["dix ans"], outils: [rechercher_documents]}}
 
 obligations:
+  - id: cybersecurite-autoevaluation
+    libelle: "Auto-évaluation du dispositif de cybersécurité et plan d'action transmis à la Commission Bancaire"
+    references: [CIRC-011-2026]
+    roles: [responsable, conformite]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Selon la presse spécialisée (décembre 2026), attendue pour fin juin 2027 : échéance non reprise du texte officiel (numérisé) ; la paramétrer après lecture de la circulaire n° 011-2026/CB/CS."
+  - id: cybersecurite-suivi-trimestriel
+    libelle: "Suivi trimestriel de la mise en conformité du dispositif de cybersécurité"
+    references: [CIRC-011-2026]
+    roles: [responsable, conformite]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Selon la presse spécialisée, trimestriel après l'auto-évaluation (durée à confirmer) : périodicité et délai de remise à paramétrer d'après le texte officiel."
   - id: plan-preventif-redressement
     libelle: "Plan préventif de redressement élaboré et communiqué à la Commission Bancaire"
     references: [CIRC-008-2026]
@@ -323,20 +376,20 @@ obligations:
     note: "Circulaire n° 008-2026/CB/CS : échéance et périodicité à paramétrer d'après le texte (non lisible par SOVRA) ; les jalons sont suivis par le module « Plan de redressement » (docs/plan-de-redressement.md, redressement.umoa)."
   - id: rapport-risques-annuel
     libelle: "Rapport annuel sur le dispositif global de gestion des risques, validé par l'organe délibérant, transmis à la Commission Bancaire"
-    references: [CIRC-04-2017]
+    references: [CIRC-04-2017, CIRC-006-2026]
     roles: [analyste-risque, responsable]
     periodicite: annuelle
     regle: {mois: 4, jour: 30}
-    statut_source: en_vigueur
-    note: "Article 16 de la circulaire n°04-2017/CB/C : transmission le 30 avril au plus tard ; canevas publié par la Commission Bancaire."
+    statut_source: a_confirmer
+    note: "Article 16 de la circulaire n°04-2017/CB/C : transmission le 30 avril au plus tard ; canevas publié par la Commission Bancaire. À confirmer au regard de la circulaire n° 006-2026/CB/CS (même objet, applicable au 1er janvier 2027, texte numérisé non lu)."
   - id: revue-portefeuille-semestrielle
     libelle: "Rapport semestriel de revue globale du portefeuille de crédit transmis à la Commission Bancaire"
-    references: [CIRC-04-2017]
+    references: [CIRC-04-2017, CIRC-006-2026]
     roles: [analyste-risque, responsable]
     periodicite: semestrielle
     regle: {fin_de_mois_apres: 2}
-    statut_source: en_vigueur
-    note: "Article 21 de la circulaire n°04-2017/CB/C et canevas de la Commission Bancaire : au plus tard le 31 août pour l'arrêté du 30 juin et le 28 février pour celui du 31 décembre."
+    statut_source: a_confirmer
+    note: "Article 21 de la circulaire n°04-2017/CB/C et canevas de la Commission Bancaire : au plus tard le 31 août pour l'arrêté du 30 juin et le 28 février pour celui du 31 décembre. À confirmer au regard de la circulaire n° 006-2026/CB/CS (même objet, applicable au 1er janvier 2027, texte numérisé non lu)."
   - id: rfe-comptes-rendus-mensuels
     libelle: "Comptes rendus mensuels des intermédiaires agréés à la BCEAO et à la structure chargée des finances extérieures"
     references: [I-14-07-2025-RFE, I-15-07-2025-RFE]

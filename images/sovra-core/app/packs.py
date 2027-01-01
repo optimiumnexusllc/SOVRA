@@ -139,7 +139,10 @@ def effective(p, vals=None, profil=None):
     for r in p.get("references") or []:
         v = vals.get(r["code"])
         r = dict(r, statut_pack=r["statut"])
-        if v:
+        if v and _validation_perimee(r, v):
+            # le pack a changé le statut depuis la confirmation : elle ne masque pas le nouveau statut, à renouveler
+            r["validation_perimee"] = v
+        elif v:
             r.update(statut=v["statut"], validation=v, **({"titre": v["titre_local"]} if v.get("titre_local") else {}))
         out["references"].append(r)
     pp = {}
@@ -152,6 +155,15 @@ def effective(p, vals=None, profil=None):
     return out
 
 
+def _validation_perimee(r, v):
+    """Une confirmation ne vaut que pour le statut du pack sous lequel elle a été donnée. Les confirmations antérieures
+    à la 3.70 ne mémorisent pas ce statut : pour une référence que le pack a expressément remise « à revalider »
+    (revalider: true), elles sont tenues pour antérieures au changement."""
+    if v.get("statut_pack") is not None:
+        return v["statut_pack"] != r["statut"]
+    return bool(r.get("revalider"))
+
+
 def _ref_line(r, refs):
     s = f"- **{r['titre']}**" + (f" ({r['date']})" if r.get("date") else "") + f" — {r['autorite']} — statut : " \
         f"**{STATUTS[r['statut']]}**"
@@ -159,6 +171,9 @@ def _ref_line(r, refs):
     if v:
         s += f" (confirmé par la conformité de l'établissement le {str(v['le'])[:10]}"
         s += f", texte officiel joint : « {v['document']['titre']} »)" if v.get("document") else ")"
+    elif r.get("validation_perimee"):
+        s += (f" (une confirmation de la conformité du {str(r['validation_perimee'].get('le', ''))[:10]} précède la mise à "
+              "jour du pack qui a changé ce statut : à renouveler)")
     if r.get("note"):
         s += f". {r['note']}"
     if r.get("remplace_par"):
@@ -484,7 +499,7 @@ class Packs:
             if refs[ident].get("pays") and refs[ident]["statut"] == "a_confirmer" and len(titre_local) < 10 and statut == "en_vigueur":
                 raise ValueError("Indiquez l'intitulé exact du texte national (numéro et date)")
             label = f"{'Confirmation' if statut == 'en_vigueur' else 'Abrogation'} : {titre_local or refs[ident]['titre']}"
-            extra = {"statut": statut, "titre_local": titre_local or None}
+            extra = {"statut": statut, "titre_local": titre_local or None, "statut_pack": refs[ident]["statut"]}
         elif cible == "fiche":
             raw = contenu_brut(p)
             if ident not in raw:
@@ -529,7 +544,8 @@ class Packs:
             if not d or d.get("sha256") != pl["document"].get("sha256"):
                 await self.store.put_object(KIND_VAL, oid, keep)
                 return await audit.record("pack.validation_annulee", "SOVRA", oid, motif="texte officiel modifié ou retiré")
-        keep.update({k: pl.get(k) for k in ("statut", "titre_local", "document", "commentaire", "empreinte")},
+        keep.update({k: pl.get(k) for k in ("statut", "titre_local", "document", "commentaire", "empreinte",
+                                            "statut_pack")},
                     le=audit.now(), demande_par=approval.get("requested_by"), valide_par=approval.get("decided_by"))
         await self.store.put_object(KIND_VAL, oid, keep)
         await audit.record("pack.validation", approval.get("decided_by"), oid, statut=pl.get("statut"),

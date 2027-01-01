@@ -15,8 +15,8 @@ juridique :
 
 UMOA — chaque établissement assujetti élabore et communique à la Commission Bancaire un plan préventif de redressement
 qui prévoit les mesures envisagées pour rétablir son équilibre financier en cas de détérioration significative ; ses
-modalités relèvent de la circulaire n° 008-2026/CB/CS du 1er décembre 2026 (qui succède à la circulaire
-n° 001-2020/CB/C). Le texte publié n'a pas pu être lu par SOVRA (document numérisé) : AUCUN délai ni AUCUNE rubrique
+modalités relèvent de la circulaire n° 008-2026/CB/CS du 1er décembre 2026 (même objet que la circulaire
+n° 001-2020/CB/C, articulation à confirmer). Le texte publié n'a pas pu être lu par SOVRA (document numérisé) : AUCUN délai ni AUCUNE rubrique
 n'est prérempli. La banque saisit l'échéance annuelle, la durée de validité, les rubriques et les délais de la
 circulaire (redressement.umoa) ; tant que l'échéance n'est pas saisie, SOVRA le signale et ne juge aucune échéance.
 

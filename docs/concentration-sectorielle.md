@@ -29,7 +29,7 @@ Les montants sont lus comme ceux du change : un montant ambigu (« 12.500 ») es
 
 ## Cadre (paraphrasé, pas un avis juridique)
 
-- **UMOA** : la circulaire n° 04-2017/CB/C de la Commission Bancaire, relative à la gestion des risques, range le risque de concentration parmi les risques que l'établissement doit gérer.
+- **UMOA** : la circulaire n° 04-2017/CB/C de la Commission Bancaire, relative à la gestion des risques, range le risque de concentration parmi les risques que l'établissement doit gérer. La circulaire n° 006-2026/CB/CS, applicable au 1er janvier 2027, porte sur le même objet ; son texte, publié numérisé, n'a pas pu être lu : ses exigences éventuelles sur la concentration sont à confirmer.
 - **CEMAC** : en juin 2025, la COBAC a recommandé un suivi renforcé des plus grosses expositions, des tests de résistance ciblés et une rubrique sur le risque de concentration dans les rapports de contrôle interne.
 - **Aucune limite chiffrée** par secteur ou par zone n'a été trouvée dans les textes consultés. Toutes les limites sont **celles de la banque**. Sans elles, la concentration est mesurée, jamais jugée, et l'absence de limite est signalée.
 
