@@ -1,0 +1,56 @@
+# ═══ Profil NEXUS : achats et fiche des fournisseurs (UMOA, déclaration annuelle, circulaire n° 001-2026/CB/CS) ═══
+# Source : l'outil achats ou la comptabilité fournisseurs (ERP, ou export CSV). Contenu paraphrasé, pas un avis juridique ;
+# exigences rapportées par la presse, à confirmer sur le texte officiel.
+# HONNÊTETÉ : aucune table ni aucun fichier n'est supposé ici. Dates AAAA-MM-JJ, montants sans séparateur ambigu (toute
+# autre forme est écartée, jamais devinée) ; AUCUNE COORDONNÉE : chaque fournisseur est identifié par un CODE ; le lien
+# avec un administrateur ou un dirigeant est donné par son CODE INTERNE.
+#   • factures : fournisseur, date, montant, devise, reference ;
+#   • fiches : code, libelle, chiffre_affaires (dernier connu), devise_ca, prestataire_critique (oui | non),
+#     qualifie_commission_bancaire (oui | non), lien_code, lien_nature.
+# Lecture seule ; la recette vérifie le résultat (quatre yeux).
+nom: Achats et fournisseurs
+editeur: Achats / comptabilité fournisseurs
+ressource: achats
+description: "Factures de l'exercice et fiche des fournisseurs (codes) : chiffre d'affaires, prestataire critique, qualification, lien avec un dirigeant."
+mode_conseille: fichiers
+roles: [conformite, responsable, direction]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/achats, recursif: false}
+    operations:
+      factures:
+        capacite: achats.factures
+        parametres: [{nom: exercice}]
+        motif: "factures*.csv"
+        format: {type: csv, separateur: ";"}
+        fichiers_max: 24
+        max_lignes: 200000
+        correspondance: {fournisseur: FOURNISSEUR, date: DATE, montant: MONTANT, devise: DEVISE, reference: REFERENCE}
+      fiches:
+        capacite: achats.fournisseurs
+        motif: "fournisseurs*.csv"
+        format: {type: csv, separateur: ";"}
+        fichiers_max: 1
+        max_lignes: 50000
+        correspondance: {code: CODE, libelle: LIBELLE, chiffre_affaires: CHIFFRE_AFFAIRES, devise_ca: DEVISE_CA,
+                         prestataire_critique: PRESTATAIRE_CRITIQUE,
+                         qualifie_commission_bancaire: QUALIFIE_COMMISSION_BANCAIRE, lien_code: LIEN_CODE,
+                         lien_nature: LIEN_NATURE}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:ACHATS_DB_USER}", mot_de_passe: "${env:ACHATS_DB_PASSWORD}"}
+    operations:
+      factures:
+        capacite: achats.factures
+        parametres: [{nom: exercice}]
+        max_lignes: 200000
+        requete: >-
+          SELECT A_RENSEIGNER AS fournisseur, A_RENSEIGNER AS date, A_RENSEIGNER AS montant, A_RENSEIGNER AS devise,
+          A_RENSEIGNER AS reference FROM A_RENSEIGNER WHERE A_RENSEIGNER = :exercice
+      fiches:
+        capacite: achats.fournisseurs
+        max_lignes: 50000
+        requete: >-
+          SELECT A_RENSEIGNER AS code, A_RENSEIGNER AS libelle, A_RENSEIGNER AS chiffre_affaires,
+          A_RENSEIGNER AS devise_ca, A_RENSEIGNER AS prestataire_critique, A_RENSEIGNER AS qualifie_commission_bancaire,
+          A_RENSEIGNER AS lien_code, A_RENSEIGNER AS lien_nature FROM A_RENSEIGNER

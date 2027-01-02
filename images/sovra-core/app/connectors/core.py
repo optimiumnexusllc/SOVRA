@@ -80,6 +80,9 @@ ENTITIES = {
     "mandat": ["code", "organe", "fonction", "ressortissant_umoa", "debut", "fin", "derogation_du", "derogation_au",
                "renouvellement_demande_le", "diplome_bac_plus", "experience_ans", "ancien_dirigeant", "mandat_politique",
                "notification_le"],
+    "facture_fournisseur": ["fournisseur", "date", "montant", "devise", "reference"],
+    "fiche_fournisseur": ["code", "libelle", "chiffre_affaires", "devise_ca", "prestataire_critique",
+                          "qualifie_commission_bancaire", "lien_code", "lien_nature"],
     "jalon_cybersecurite": ["type", "reference", "periode", "libelle", "echeance", "statut", "remis_le", "approuve_le",
                             "realise_le", "responsable", "systeme", "fonction"],
     "reglement_intrajournalier": ["horodatage", "sens", "montant", "contrepartie", "systeme", "heure_limite", "devise"],
@@ -108,7 +111,8 @@ NUMERIC = {"solde", "solde_disponible", "montant", "score", "encours_total", "nb
 # « encours ») ; leur module rejette lui-même un montant ambigu (« 12.500 ») au lieu de le deviner.
 BRUTS = {"composante_levier": {"montant"}, "reglement_intrajournalier": {"montant"}, "encours_secteur": {"encours"},
          "distribution_prudentielle": {"montant"}, "exposition_pays": {"apr_credit"},
-         "engagement_partie_liee": {"montant", "montant_pondere", "montant_garanti"}, "element_immobilise": {"montant"}}
+         "engagement_partie_liee": {"montant", "montant_pondere", "montant_garanti"}, "element_immobilise": {"montant"},
+         "facture_fournisseur": {"montant", "date"}, "fiche_fournisseur": {"chiffre_affaires"}}
 
 # Conversions déclarées par un kit (champ → table) : codes propres à un progiciel ramenés au modèle pivot.
 ISO4217_NUM = {"952": "XOF", "950": "XAF", "978": "EUR", "840": "USD", "826": "GBP", "756": "CHF", "566": "NGN",
@@ -191,6 +195,11 @@ CAPABILITIES = {
     "gouvernance.organes": ("mandat", "Registre des mandats des organes délibérant et exécutif, personnes identifiées par "
                                       "code interne : fonction, nationalité UMOA (oui/non), dates, dérogation, diplôme, "
                                       "expérience, incompatibilité, notification"),
+    "achats.factures": ("facture_fournisseur", "Factures fournisseurs de l'exercice : code fournisseur (jamais de "
+                                               "coordonnées), date, montant, devise (exercice)"),
+    "achats.fournisseurs": ("fiche_fournisseur", "Fiche des fournisseurs : code, libellé, chiffre d'affaires déclaré, "
+                                                 "prestataire de services critiques, qualification par la Commission "
+                                                 "Bancaire, lien avec un administrateur ou dirigeant (code interne)"),
     "securite.plan_cybersecurite": ("jalon_cybersecurite", "Suivi du plan de mise en conformité cybersécurité : bilan, "
                                                            "comptes rendus trimestriels, actions de correction, rapports "
                                                            "sur les tests d'intrusion, tests de restauration, évaluations "
@@ -369,7 +378,7 @@ def normalize(entity, record, mapping):
     for k in list(out):
         if k in NUMERIC and k not in bruts:
             out[k] = _num(out[k])
-        elif k.startswith("date"):
+        elif k.startswith("date") and k not in bruts:   # date brute : le module rejette « 03/04/2026 »
             out[k] = _date(out[k], ordre)
     return out
 

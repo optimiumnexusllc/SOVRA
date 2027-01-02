@@ -259,6 +259,8 @@ async def lifespan(app):
     STATE["cybersecurite"] = STATE["chaines"].cybersecurite = Cybersecurite(bank.get("cybersecurite"))
     from .dirigeants import Dirigeants
     STATE["dirigeants"] = STATE["chaines"].dirigeants = Dirigeants(bank.get("dirigeants"))
+    from .fournisseurs import Fournisseurs
+    STATE["fournisseurs"] = Fournisseurs(bank.get("fournisseurs"))
     from .lbcft import valider_parametres as _lbcft_parametres
     STATE["lbcft_p"] = _lbcft_parametres(bank.get("lbcft"))
     STATE["lbcft_actif"] = (bank.get("lbcft") or {}).get("actif", True) is not False
@@ -4080,6 +4082,109 @@ async def lbcft_attestation(body: _Attestation, user=Depends(auth.require("confo
                        empreinte_reference=audit.fp(body.reference or ""))
     return {"ok": True}
 
+
+
+# ── Fournisseurs dépendants et significatifs : déclaration annuelle (UMOA, circulaire n° 001-2026/CB/CS) ─────────────────────────────────────
+FOURN_ROLES = ("conformite", "responsable", "direction")
+KIND_REMISE_FOURN = "fournisseurs_remise"
+_FOURN_CACHE, _FOURN_VERROU = {}, asyncio.Lock()
+_FOURN_GRAVITES = ("normale", "elevee", "critique")
+
+
+async def _fournisseurs_remises(user):
+    return {(_normaliser_filiale(o.get("filiale")), o.get("exercice")): o
+            for o in await S["store"].list_objects_filtre(KIND_REMISE_FOURN)
+            if groupe.dans_filiale_active(user, o.get("filiale")) and isinstance(o.get("exercice"), int)}
+
+
+async def _fournisseurs_calcul(user, exercice, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    cle = (f or "*", exercice)
+    async with _FOURN_VERROU:
+        r = _FOURN_CACHE.get(cle)
+        if not r or (force and _t.time() - r["_t"] > 10) or _t.time() - r["_t"] > 300:
+            r = await S["fournisseurs"].executer(tools.REGISTRY, f, exercice=exercice, zone_de=_zone_de,
+                                                 remises=await _fournisseurs_remises(user))
+            r["_t"] = _t.time()
+            _FOURN_CACHE[cle] = r
+    return r
+
+
+def _fournisseurs_exercice(exercice):
+    from datetime import datetime as _dt, timezone as _tz
+    an = _dt.now(_tz.utc).year
+    if exercice is None:
+        return an - 1
+    if not an - 5 <= exercice <= an:
+        raise HTTPException(422, f"exercice : entre {an - 5} et {an}")
+    return exercice
+
+
+@app.get("/api/fournisseurs")
+async def fournisseurs_etat(exercice: int | None = None, force: bool = False, user=Depends(auth.require(*FOURN_ROLES))):
+    """Fournisseurs dépendants et significatifs : classement de l'exercice (codes fournisseurs), tableau de la
+    déclaration annuelle et suivi de sa remise. SOVRA ne déclare rien lui-même."""
+    ex = _fournisseurs_exercice(exercice)
+    r = await _fournisseurs_calcul(user, ex, force)
+    await audit.record("fournisseurs.consultation", user.get("name"), None, exercice=ex)
+    return {"le": r["le"], "exercice": ex, "erreurs": r.get("erreurs") or [], "actif": S["fournisseurs"].actif,
+            "parametres": {k: S["fournisseurs"].p[k] for k in ("seuil_dependance_pct", "seuil_significatif_pct",
+                                                              "devise", "echeance", "imminence_jours")},
+            "filiales": [{k: v for k, v in x.items() if k != "a_declarer"} | {"a_declarer": len(x.get("a_declarer") or [])}
+                         for x in r["filiales"]],
+            "anomalies": sorted(r["anomalies"], key=lambda a: (-_FOURN_GRAVITES.index(a["gravite"]), a["cle"]))}
+
+
+@app.get("/api/fournisseurs/declaration.csv")
+async def fournisseurs_csv(exercice: int | None = None, user=Depends(auth.require(*FOURN_ROLES))):
+    """Tableau des fournisseurs à déclarer (CSV ; séparateur point-virgule, formules neutralisées)."""
+    from . import fournisseurs as F
+    ex = _fournisseurs_exercice(exercice)
+    r = await _fournisseurs_calcul(user, ex)
+    lignes = [x for x in r["filiales"] if x.get("applicable")]
+    if not lignes:
+        raise HTTPException(404, "aucune filiale UMOA : déclaration non suivie")
+    corps = "".join(F.en_csv(x) if i == 0 else F.en_csv(x).lstrip("\ufeff").split("\r\n", 1)[1]
+                    for i, x in enumerate(lignes))
+    await audit.record("fournisseurs.export", user.get("name"), None, exercice=ex)
+    return Response(corps, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="fournisseurs-{ex}.csv"'})
+
+
+class _RemiseFournisseurs(BaseModel):
+    exercice: int
+    le: str
+    reference: str
+
+
+@app.post("/api/fournisseurs/remise")
+async def fournisseurs_remise(body: _RemiseFournisseurs, user=Depends(auth.require("conformite"))):
+    """Remise de la déclaration annuelle attestée par la conformité (date AAAA-MM-JJ, référence de l'accusé) ; une
+    seule par filiale et par exercice. SOVRA ne transmet rien."""
+    from datetime import date as _d, datetime as _dt, timezone as _tz
+    from . import fournisseurs as F
+    ex = _fournisseurs_exercice(body.exercice)
+    qui = groupe.identite(user)
+    if not qui:
+        raise HTTPException(403, "identité de la personne indéterminée : attestation refusée")
+    le = F._date(body.le)
+    if le is None:
+        raise HTTPException(422, "date de remise : AAAA-MM-JJ (jamais devinée)")
+    if le > _dt.now(_tz.utc).date() or le <= _d(ex, 12, 31):
+        raise HTTPException(422, "date de remise : ni future, ni avant la clôture de l'exercice déclaré")
+    ref = (body.reference or "").strip()
+    if len(ref) < 3:
+        raise HTTPException(422, "référence obligatoire (accusé de réception de la Commission Bancaire)")
+    f = _normaliser_filiale(groupe.filiale_de(user) if groupe.actif() else None)
+    oid = f"remise_{f or 'banque'}_{ex}"
+    donnees = {"filiale": f, "exercice": ex, "le": le.isoformat(), "reference": ref[:80], "par": user.get("name"),
+               "par_id": qui, "cree_le": _dt.now(_tz.utc).isoformat()}
+    if not await S["store"].create_object_if_absent(KIND_REMISE_FOURN, oid, donnees):
+        raise HTTPException(409, "remise déjà attestée pour cet exercice")
+    _FOURN_CACHE.clear()
+    await audit.record("fournisseurs.remise", user.get("name"), None, exercice=ex, empreinte_reference=audit.fp(ref))
+    return {"ok": True}
 
 # ── Engagements sur parties liées (limite globale, déduction, autorisation, conditions) ─────────────────────────────────────
 PARTIES_LIEES_ROLES = ("conformite", "responsable", "analyste-risque", "direction")

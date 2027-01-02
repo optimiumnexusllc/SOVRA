@@ -2,6 +2,35 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.77.0 — Fournisseurs dépendants et significatifs : déclaration annuelle (UMOA)
+
+### Ajouté
+
+- Module `app/fournisseurs.py` et page « Fournisseurs » (conformité, responsable, direction) : classement des fournisseurs de l'exercice selon la déclaration annuelle rapportée par la presse pour la circulaire n° 001-2026/CB/CS de la Commission Bancaire de l'UMOA — **dépendants** (plus de 10 % de leur chiffre d'affaires réalisé avec l'établissement) et **significatifs** (plus de 10 % des achats, prestataires de services critiques, fournisseurs qualifiés par la Commission Bancaire) ; liens avec un administrateur ou un dirigeant (code interne) signalés comme conflit d'intérêts potentiel ; tableau de la déclaration en CSV (formules neutralisées) ; remise attestée par la conformité, une seule par filiale et par exercice.
+- Seuils abaissables seulement (`fournisseurs.seuil_dependance_pct`, `seuil_significatif_pct`) ; échéance **fixée par la banque** (`fournisseurs.echeance`, « MM-JJ ») : aucune n'a pu être lue, aucune n'est inventée — retard, imminence ou paramétrage demandé.
+- Capacités `achats.factures` et `achats.fournisseurs`, profil de connecteur `achats_fournisseurs` (fichiers CSV ou SQL à renseigner, lecture seule, codes seulement) ; démonstration fictive. Pack UMOA 2027.01.7 : obligation « déclaration annuelle des fournisseurs » (périodicité à paramétrer) et apport décrit. CEMAC : aucun texte équivalent repris, la page l'indique.
+- Documentation `docs/fournisseurs.md`, tableau des modules et galerie du README, capture et contrôle d'accessibilité de la page.
+
+### Corrigé après relecture indépendante
+
+- Les montants et dates des factures restaient convertis par la couche des connecteurs (« 12.500 » lu 12 500, « 03/04/2026 » lu 3 avril) avant d'atteindre le module : ils restent désormais bruts et un montant ou une date ambigus sont écartés et signalés, jamais devinés.
+- Les dates SQL à minuit (« 2026-06-15T00:00:00 ») étaient toutes rejetées : elles sont acceptées, toute autre heure reste refusée.
+- Deux fiches pour un même fournisseur : la plus ancienne écrasait la plus récente ; la première lue fait foi, le doublon est signalé et un seul fichier de fiches est lu.
+- Au-delà de 100 fournisseurs, la table pouvait omettre des fournisseurs à déclarer (petits dépendants, critiques sans achat) : tous les fournisseurs à déclarer sont servis.
+- La décision comparait une part déjà arrondie au dixième supérieur : avec un seuil abaissé plus fin (9,95 %), un fournisseur à 9,91 % était déclaré à tort. La part exacte est comparée ; l'arrondi ne sert qu'à l'affichage (et la mention « à la limite, déclaré », inexacte, est retirée).
+- Sans `max_lignes` sur l'opération, une lecture tronquée par le plafond du pilote (200 en SQL, 500 en fichiers) passait inaperçue : elle est signalée.
+- Une remise pouvait être attestée avant la clôture de l'exercice déclaré : refusée.
+
+### Vérifié
+
+- `tests/test_fournisseurs.py` (14 tests : paramètres plus stricts seulement, montants ambigus, classement, liens, doublons, échéances, CEMAC, CSV, lecture partielle, API et attestation) ; suites complètes du cœur et de l'outillage, lint, captures UMOA, CEMAC et marque, contrôle d'accessibilité.
+
+### Limites connues
+
+- Exigences rapportées par la presse : la circulaire, publiée numérisée, n'a pas été lue ; destinataire, format et échéance sont à confirmer par la conformité.
+- Le chiffre d'affaires du fournisseur est celui que la banque renseigne ; SOVRA ne le vérifie pas.
+- Pas de dossier à quatre yeux ouvert automatiquement : la page prépare le tableau et suit la remise.
+
 ## 3.76.0 — Déclarations de soupçon et gel des avoirs : délais de transmission
 
 ### Ajouté

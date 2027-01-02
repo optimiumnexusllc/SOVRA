@@ -8,7 +8,7 @@ id: umoa
 nom: "Pack réglementaire UMOA"
 zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
 autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
-version: "2027.01.6"
+version: "2027.01.7"
 veille_le: "2027-01-01"
 devise: XOF
 avertissement: >-
@@ -129,6 +129,7 @@ domaines:
       - "Validation à quatre yeux et journal d'audit scellé : chaque décision engageante est attribuée, motivée et datée."
       - "Rapports de mission et historique des décisions disponibles pour les comités et pour l'inspection."
       - "Page « Administrateurs et dirigeants » : part de ressortissants de l'Union dans l'organe délibérant et l'organe exécutif (au moins 50 % à tout moment, selon la presse), projetée sur les départs et arrivées prévus ; dérogations de nationalité (six ans, renouvellement demandé trois mois avant l'échéance), profils minimaux, incompatibilités et notification des nominations 30 jours ouvrés avant — personnes identifiées par code interne, à confirmer sur la circulaire n° 001-2026/CB/CS."
+      - "Page « Fournisseurs » : fournisseurs dépendants (plus de 10 % de leur chiffre d'affaires avec l'établissement) et significatifs (plus de 10 % des achats, prestataires de services critiques, qualification par la Commission Bancaire) de l'exercice, liens avec un administrateur ou un dirigeant (code interne), tableau de la déclaration annuelle (CSV) et remise attestée — selon la presse, à confirmer sur la circulaire n° 001-2026/CB/CS."
     vigilance:
       - "Circulaires n° 001, 002, 004 et 007-2026/CB/CS (dirigeants, gouvernance, conformité, commissariat aux comptes) applicables au 1er janvier 2027 (selon la presse spécialisée) : leurs exigences détaillées sont à reprendre du texte officiel (document numérisé, non lu par SOVRA) avant la prochaine revue de gouvernance ; les circulaires de 2017 sont « à confirmer »."
 
@@ -378,6 +379,14 @@ obligations:
     regle: {}
     statut_source: a_parametrer
     note: "Reporting périodique évoqué par la presse (décembre 2026), périodicité et échéance non lues (texte publié numérisé) : les paramétrer d'après la circulaire n° 005-2026/CB/CS. Le tableau est préparé par la page « Réclamations » (rapport périodique, export CSV)."
+  - id: fournisseurs-declaration-annuelle
+    libelle: "Déclaration annuelle des opérations avec les fournisseurs dépendants et significatifs"
+    references: [CIRC-001-2026]
+    roles: [conformite, responsable]
+    periodicite: a_parametrer
+    regle: {}
+    statut_source: a_parametrer
+    note: "Selon la presse spécialisée (décembre 2026), la déclaration annuelle couvre les fournisseurs dépendants (plus de 10 % de leur chiffre d'affaires réalisé avec l'établissement) et significatifs (plus de 10 % des achats, prestataires de services critiques, fournisseurs qualifiés par la Commission Bancaire) ; destinataire et échéance non lus (texte publié numérisé) : fixer fournisseurs.echeance d'après la circulaire n° 001-2026/CB/CS. Tableau préparé par la page « Fournisseurs »."
   - id: cybersecurite-tests-intrusion
     libelle: "Rapport annuel sur les tests d'intrusion, approuvé par l'organe délibérant, transmis à la Commission Bancaire"
     references: [CIRC-011-2026]

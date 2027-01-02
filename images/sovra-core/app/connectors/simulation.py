@@ -229,6 +229,12 @@ def generate(entity, params, solution):
         from datetime import datetime as _dt, timezone as _tz
         from .. import settings as _st
         return _dir_demo(_dt.now(_tz.utc).date(), _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity in ("facture_fournisseur", "fiche_fournisseur"):   # achats FICTIFS de l'exercice précédent (UMOA)
+        from ..fournisseurs import generer_factures_demo as _ff_demo, generer_fiches_demo as _fi_demo
+        from datetime import datetime as _dt, timezone as _tz
+        from .. import settings as _st
+        z = _st.DEMO_ZONE if _st.DEMO else "umoa"
+        return (_ff_demo if entity == "facture_fournisseur" else _fi_demo)(_dt.now(_tz.utc).date(), z)
     if entity == "jalon_cybersecurite":         # suivi FICTIF du plan de cybersécurité (UMOA)
         from ..cybersecurite import generer_demo as _cys_demo
         from datetime import datetime as _dt, timezone as _tz
