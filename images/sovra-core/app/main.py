@@ -257,6 +257,8 @@ async def lifespan(app):
     STATE["cyberincidents"] = STATE["chaines"].cyberincidents = Cyberincidents(bank.get("cyberincidents"))
     from .cybersecurite import Cybersecurite
     STATE["cybersecurite"] = STATE["chaines"].cybersecurite = Cybersecurite(bank.get("cybersecurite"))
+    from .dirigeants import Dirigeants
+    STATE["dirigeants"] = STATE["chaines"].dirigeants = Dirigeants(bank.get("dirigeants"))
     from .parties_liees import PartiesLiees
     STATE["parties_liees"] = STATE["chaines"].parties_liees = PartiesLiees(bank.get("parties_liees"))
     from . import resistance as _resistance
@@ -280,7 +282,7 @@ async def lifespan(app):
                            decision_levier=chaine_hook, decision_coussins=chaine_hook,
                            decision_parties_liees=chaine_hook, decision_immobilisations=chaine_hook,
                            decision_redressement=chaine_hook, decision_cyberincident=chaine_hook,
-                           decision_cybersecurite=chaine_hook)
+                           decision_cybersecurite=chaine_hook, decision_dirigeants=chaine_hook)
     decisions.hooks.update(promotion_modele=promotion_hook, cloture_dossier=case_hook, mission_etape=mission_hook,
                            publication_assistant=publication_hook, retablissement_document=restore_hook,
                            publication_modele_mission=mission_model_hook, activation_outil_mcp=mcp_hook,
@@ -3714,6 +3716,86 @@ async def cybersecurite_ouvrir(body: _OuvrirCybersecurite,
             raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
     try:
         d = await (await _chaines()).creer("cybersecurite", donnees, user, confiance=True)
+    except ChaineError as e:
+        raise HTTPException(409, str(e))
+    return {"id": d["did"], "reference": d["reference"]}
+
+
+# ── Administrateurs et dirigeants : quota, dérogations, profils (UMOA, circulaire n° 001-2026/CB/CS) ─────────────────────────────────────
+DIR_ROLES = ("conformite", "responsable", "direction")
+_DIR_CACHE, _DIR_VERROU = {}, asyncio.Lock()
+
+
+async def _dir_calcul(user, force=False):
+    import time as _t
+    f = groupe.filiale_de(user) if groupe.actif() else None
+    async with _DIR_VERROU:
+        r = _DIR_CACHE.get(f or "*")
+        # échéances en jours : cache de cinq minutes, recalcul forcé possible toutes les dix secondes
+        if not r or (force and _t.time() - r["_t"] > 10) or _t.time() - r["_t"] > 300:
+            r = await S["dirigeants"].executer(tools.REGISTRY, f, zone_de=_zone_de, cal_de=_cal_de)
+            r["_t"] = _t.time()
+            _DIR_CACHE[f or "*"] = r
+    return r
+
+
+@app.get("/api/dirigeants")
+async def dirigeants_etat(force: bool = False, user=Depends(auth.require(*DIR_ROLES))):
+    """Administrateurs et dirigeants : composition des organes (part de ressortissants, projections), personnes par
+    CODE INTERNE, écarts et dossiers. SOVRA ne notifie ni ne nomme personne lui-même."""
+    r = await _dir_calcul(user, force)
+    dossiers, rang = {}, {"en_cours": 0, "termine": 1, "abandonne": 2}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", egal={"chaine": "dirigeants"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            ref = (d.get("donnees") or {}).get("reference_anomalie")
+            if ref and (ref not in dossiers or rang.get(d["statut"], 3) < rang.get(dossiers[ref]["statut"], 3)):
+                dossiers[ref] = {"id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    # un écart d'ensemble suivi garde son dossier ouvert d'une période à l'autre (clés annuelles ou mensuelles)
+    ouverts = {}
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "dirigeants"}):
+        if d.get("did") and not d.get("illisible") and groupe.dans_filiale_active(user, d.get("filiale")):
+            x = d.get("donnees") or {}
+            ouverts[(_normaliser_filiale(d.get("filiale")), x.get("objet"))] = {
+                "id": d["did"], "reference": d["reference"], "statut": d["statut"], "issue": d.get("issue")}
+    from .chaines import donnees_dirigeants
+    for a in r["anomalies"]:
+        if a["cle"] not in dossiers:
+            k = (_normaliser_filiale(a.get("filiale")), donnees_dirigeants(a)["objet"])
+            if k in ouverts:
+                dossiers[a["cle"]] = ouverts[k]
+    visibles = [a for a in r["anomalies"] if groupe.dans_filiale_active(user, a.get("filiale"))]
+    await audit.record("dirigeants.consultation", user.get("name"), None, anomalies=len(visibles))
+    return {"le": r["le"], "erreurs": r.get("erreurs") or [], "actif": S["dirigeants"].actif,
+            "parametres": {k: S["dirigeants"].p[k] for k in ("gravite_min", "anticipation_jours", "imminence_jours", "quota_pct")},
+            "filiales": [{k: v for k, v in x.items() if k != "anomalies" and not k.startswith("_")} for x in r["filiales"]
+                         if groupe.dans_filiale_active(user, x.get("filiale"))],
+            "anomalies": [a | {"dossier": dossiers.get(a["cle"])} for a in visibles]}
+
+
+class _OuvrirDirigeants(BaseModel):
+    cle: str = Field(min_length=5, max_length=200)
+
+
+@app.post("/api/dirigeants/ouvrir")
+async def dirigeants_ouvrir(body: _OuvrirDirigeants,
+                            user=Depends(auth.require("conformite", "responsable"))):
+    """Ouverture manuelle du dossier d'un écart CALCULÉ : les données viennent du calcul du serveur."""
+    r = await _dir_calcul(user)
+    a = next((a for a in r["anomalies"] if a["cle"] == body.cle and groupe.dans_filiale_active(user, a.get("filiale"))),
+             None)
+    if a is None:
+        raise HTTPException(404, "écart introuvable ou déjà résolu : actualisez la page")
+    from .chaines import donnees_dirigeants
+    donnees = donnees_dirigeants(a)
+    for d in await S["store"].list_objects_filtre("chaine_dossier", ["en_cours", "attente_validation"],
+                                                  {"chaine": "dirigeants"}):
+        x = d.get("donnees") or {}
+        if d.get("did") and _normaliser_filiale(d.get("filiale")) == _normaliser_filiale(a.get("filiale")) \
+                and (x.get("objet") == donnees["objet"] or x.get("reference_anomalie") == donnees["reference_anomalie"]):
+            raise HTTPException(409, f"déjà suivi par le dossier {d.get('reference')} (en cours)")
+    try:
+        d = await (await _chaines()).creer("dirigeants", donnees, user, confiance=True)
     except ChaineError as e:
         raise HTTPException(409, str(e))
     return {"id": d["did"], "reference": d["reference"]}

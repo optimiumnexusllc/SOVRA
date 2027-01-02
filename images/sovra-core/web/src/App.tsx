@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, ArrowLeftRight, LifeBuoy, Bug, LockKeyhole, MessageSquareWarning, Umbrella, Handshake, Warehouse, Waves, Siren, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, ArrowLeftRight, LifeBuoy, Bug, LockKeyhole, MessageSquareWarning, Users, Umbrella, Handshake, Warehouse, Waves, Siren, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -47,11 +47,12 @@ import Redressement from './pages/Redressement'
 import Cyberincidents from './pages/Cyberincidents'
 import Cybersecurite from './pages/Cybersecurite'
 import Reclamations from './pages/Reclamations'
+import Dirigeants from './pages/Dirigeants'
 
 // pages de pilotage : rôles qui les voient (les mêmes que l'API)
 const PRUDENTIEL: readonly string[] = ['direction', 'conformite', 'responsable', 'analyste-risque']
 const ROLES_PILOTAGE: Readonly<Record<string, readonly string[]>> = {
-  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL, immobilisations: PRUDENTIEL, redressement: ['direction', 'conformite', 'responsable', 'analyste-risque'], cyberincidents: ['direction', 'conformite', 'responsable', 'analyste-risque'], cybersecurite: ['direction', 'conformite', 'responsable', 'analyste-risque'], reclamations: ['direction', 'conformite', 'responsable'],
+  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL, immobilisations: PRUDENTIEL, redressement: ['direction', 'conformite', 'responsable', 'analyste-risque'], cyberincidents: ['direction', 'conformite', 'responsable', 'analyste-risque'], cybersecurite: ['direction', 'conformite', 'responsable', 'analyste-risque'], reclamations: ['direction', 'conformite', 'responsable'], dirigeants: ['direction', 'conformite', 'responsable'],
 }
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
@@ -90,6 +91,7 @@ const NAV = [
   { id: 'cyberincidents', label: 'Cyberincidents', icon: Bug, section: 'Métier' },
   { id: 'cybersecurite', label: 'Plan de cybersécurité', icon: LockKeyhole, section: 'Métier' },
   { id: 'reclamations', label: 'Réclamations', icon: MessageSquareWarning, section: 'Métier' },
+  { id: 'dirigeants', label: 'Administrateurs et dirigeants', icon: Users, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -181,6 +183,7 @@ export default function App({ config }: { config: Config }) {
       case 'cyberincidents': return <Cyberincidents />
       case 'cybersecurite': return <Cybersecurite />
       case 'reclamations': return <Reclamations />
+      case 'dirigeants': return <Dirigeants />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

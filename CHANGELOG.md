@@ -2,6 +2,36 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.75.0 — Administrateurs et dirigeants : quota de ressortissants, dérogations, profils (UMOA)
+
+Les conditions d'exercice des fonctions d'administrateurs et de dirigeants sont refondues au 1er janvier 2027 (circulaire n° 001-2026/CB/CS de la Commission Bancaire de l'UMOA, texte publié numérisé). Les exigences suivies sont celles d'une analyse de presse, présentées comme à confirmer ; la banque peut seulement les resserrer.
+
+### Ajouté
+
+- Module `app/dirigeants.py` et page « Administrateurs et dirigeants » : part de ressortissants de l'Union dans l'organe délibérant et l'organe exécutif (au moins 50 % à tout moment, tronquée), projetée à chaque départ ou arrivée prévus sur 180 jours ; dérogations de nationalité (six ans, celles d'avant 2027 courant à partir du 1er janvier 2027, renouvellement demandé trois mois avant l'échéance) ; profils minimaux (administrateur, président, dirigeant, directeur général) ; incompatibilités politiques ; notification des nominations 30 jours ouvrés avant la prise de fonction, sur le calendrier du pays de la filiale. Personnes identifiées par code interne, jamais par leur nom.
+- Chaîne « Administrateurs et dirigeants » (préfixe GOV) : analyse, note rédigée par l'IA, revue, décision à quatre yeux pour la notification d'une nomination, la saisine de l'organe délibérant, une demande de dérogation ou l'absence de mesure face à un écart grave.
+- Profil de connecteur « Registre des mandats » (CSV ou SQL, capacité `gouvernance.organes`).
+- Pack UMOA 2027.01.5 : apport décrit dans le domaine « Gouvernance ».
+
+### Corrigé après relecture indépendante
+
+- Lecture du registre : deux copies identiques d'un mandat (deux exports dans le dossier) n'en font qu'une ; un diplôme, une expérience ou une date secondaire illisible n'écarte plus la personne du quota (donnée signalée) ; dès qu'un mandat est écarté, le quota n'ouvre pas de dossier automatiquement.
+- Deux mandats qui se chevauchent pour la même personne dans le même organe ne la comptent plus deux fois et sont signalés.
+- Clés par épisode (mois du constat pour le quota, fonction et début du mandat pour les personnes) : un nouveau manquement ouvre un dossier même si le précédent a été clos ; une personne siégeant dans les deux organes n'a plus d'écarts en double (nationalité, dérogation et incompatibilité signalées une fois, profil et notification par mandat).
+- Dérogation qui ne prend effet qu'après la prise de fonction : signalée comme absente ; renouvellement demandé après la date limite, ou demande d'un cycle précédent : signalé.
+- Durée de dérogation au-delà du plafond détectée au jour près ; délai de notification compté de la notification à la veille de la prise de fonction (une prise de fonction un samedi ne coûte plus un jour) ; alerte sur la date limite de notification plutôt que sur la prise de fonction ; délai de notification relevable jusqu'à 120 jours ouvrés.
+- Tuiles de la console : part de ressortissants et taux de réponse aux réclamations affichés au dixième, tels que tronqués par le serveur (66,6 % ne s'affiche plus 67).
+
+### Vérifié
+
+- Tests du quota (tenu, non tenu, menacé, tronqué, incertain, chevauchement), des dérogations, des profils, des incompatibilités, des notifications, de la lecture, de la chaîne à quatre yeux et de l'API ; suite complète du cœur, outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, deux thèmes).
+
+### Limites connues
+
+- Texte officiel non lu : quota, dérogations, profils, délais et dispositions transitoires à confirmer (un profil insuffisant d'une personne nommée avant 2027 est signalé en gravité normale).
+- Une dérogation antérieure à 2027 dont la date de fin enregistrée tombe en 2027 est jugée sur cette date (lecture prudente, à confirmer).
+- Non-opposition de la Commission Bancaire (silence de 30 jours ouvrés) et déclarations annuelles de fournisseurs non suivies ; CEMAC non couverte.
+
 ## 3.74.0 — Réclamations : rapport périodique au superviseur
 
 ### Ajouté

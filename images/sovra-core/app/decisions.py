@@ -131,6 +131,9 @@ DEFAUT = {
         # plan de cybersécurité (remise à la Commission Bancaire, saisine de l'organe délibérant, ou aucune mesure face
         # à un écart grave) : une personne hors du dossier, puis la direction
         "decision_cybersecurite": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
+        # gouvernance (notification d'une nomination, saisine de l'organe délibérant, demande de dérogation, ou aucune
+        # mesure face à un écart grave) : une personne hors du dossier, puis la direction
+        "decision_dirigeants": [{"signatures": [["conformite", "responsable"], ["direction"]]}],
         "*": [{"signatures": [["conformite", "analyste-risque", "responsable"]]}],
     },
 }
@@ -168,6 +171,7 @@ LIBELLES_TYPES = {
     "decision_redressement": "Mesure sur le plan de redressement",
     "decision_cyberincident": "Mesure sur un cyberincident majeur",
     "decision_cybersecurite": "Mesure sur le plan de cybersécurité",
+    "decision_dirigeants": "Mesure sur la gouvernance (administrateurs et dirigeants)",
     "autre": "Action", "*": "Autres demandes"}
 
 

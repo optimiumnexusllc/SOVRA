@@ -1,0 +1,45 @@
+# ═══ Profil NEXUS : registre des mandats des administrateurs et dirigeants (UMOA, circulaire n° 001-2026/CB/CS) ═══
+# Source : le registre tenu par le secrétariat général ou la conformité (outil de gouvernance, ou tableur exporté en
+# CSV). Contenu paraphrasé, pas un avis juridique ; exigences rapportées par la presse, à confirmer sur le texte officiel.
+# HONNÊTETÉ : aucune table ni aucun fichier n'est supposé ici. Une ligne par mandat ; dates AAAA-MM-JJ (toute autre forme
+# est écartée, jamais devinée) ; AUCUN NOM : chaque personne est identifiée par un CODE INTERNE.
+#   • code, organe (deliberant | executif), fonction (president, administrateur, directeur_general, dirigeant) ;
+#   • ressortissant_umoa (oui | non), debut, fin ;
+#   • derogation_du, derogation_au, renouvellement_demande_le ;
+#   • diplome_bac_plus (nombre d'années après le bac), experience_ans, ancien_dirigeant (oui | non, pour le DG) ;
+#   • mandat_politique (oui | non), notification_le (notification de la nomination à la Commission Bancaire).
+# Lecture seule ; la recette vérifie le résultat (quatre yeux).
+nom: Registre des mandats
+editeur: Secrétariat général / conformité
+ressource: gouvernance
+description: "Administrateurs et dirigeants par code interne : fonction, nationalité UMOA, dates, dérogation, profil, incompatibilité, notification."
+mode_conseille: fichiers
+roles: [conformite, responsable, direction]
+modes:
+  fichiers:
+    connexion: {type: local, chemin: /data/connecteurs/mandats, recursif: false}
+    operations:
+      mandats:
+        capacite: gouvernance.organes
+        motif: "*.csv"
+        format: {type: csv, separateur: ";"}
+        fichiers_max: 10
+        max_lignes: 2000
+        correspondance: {code: CODE, organe: ORGANE, fonction: FONCTION, ressortissant_umoa: RESSORTISSANT_UMOA,
+                         debut: DEBUT, fin: FIN, derogation_du: DEROGATION_DU, derogation_au: DEROGATION_AU,
+                         renouvellement_demande_le: RENOUVELLEMENT_DEMANDE_LE, diplome_bac_plus: DIPLOME_BAC_PLUS,
+                         experience_ans: EXPERIENCE_ANS, ancien_dirigeant: ANCIEN_DIRIGEANT,
+                         mandat_politique: MANDAT_POLITIQUE, notification_le: NOTIFICATION_LE}
+  sql:
+    connexion: {dialecte: A_RENSEIGNER, hote: A_RENSEIGNER, port: A_RENSEIGNER, base: A_RENSEIGNER,
+                utilisateur: "${env:MANDATS_DB_USER}", mot_de_passe: "${env:MANDATS_DB_PASSWORD}"}
+    operations:
+      mandats:
+        capacite: gouvernance.organes
+        max_lignes: 2000
+        requete: >-
+          SELECT A_RENSEIGNER AS code, A_RENSEIGNER AS organe, A_RENSEIGNER AS fonction,
+          A_RENSEIGNER AS ressortissant_umoa, A_RENSEIGNER AS debut, A_RENSEIGNER AS fin,
+          A_RENSEIGNER AS derogation_du, A_RENSEIGNER AS derogation_au, A_RENSEIGNER AS renouvellement_demande_le,
+          A_RENSEIGNER AS diplome_bac_plus, A_RENSEIGNER AS experience_ans, A_RENSEIGNER AS ancien_dirigeant,
+          A_RENSEIGNER AS mandat_politique, A_RENSEIGNER AS notification_le FROM A_RENSEIGNER

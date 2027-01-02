@@ -3523,6 +3523,149 @@ CYBERSECURITE = {
     ],
 }
 
+# ══ Chaîne 28 : administrateurs et dirigeants (UMOA, circulaire n° 001-2026/CB/CS) ═══════════════════════════════
+REGLES_DIR = ["quota_non_tenu", "quota_menace", "derogation_absente", "derogation_echue", "renouvellement_a_demander",
+              "renouvellement_hors_delai", "derogation_trop_longue", "profil_insuffisant", "profil_incomplet",
+              "incompatibilite", "notification_tardive", "notification_absente", "nationalite_inconnue",
+              "ligne_illisible", "code_en_double", "donnee_invalide", "donnee_manquante", "autre"]
+REGLES_DIR_SEVERES = ("quota_non_tenu", "quota_menace", "derogation_absente", "derogation_echue",
+                      "renouvellement_a_demander", "renouvellement_hors_delai", "incompatibilite", "profil_insuffisant",
+                      "notification_absente", "notification_tardive")
+MESURES_DIR = ["mise_a_jour_dossier", "notification_commission", "saisine_organe_deliberant", "demande_derogation",
+               "correction_donnees", "aucune_mesure"]
+MESURES_DIR_ENGAGEANTES = ("notification_commission", "saisine_organe_deliberant", "demande_derogation")
+LIBELLES_MESURES_DIR = {"mise_a_jour_dossier": "Mise à jour du dossier de la personne (diplôme, expérience, nationalité)",
+                        "notification_commission": "Notification de la nomination à la Commission Bancaire",
+                        "saisine_organe_deliberant": "Saisine de l'organe délibérant (composition, nomination, remplacement)",
+                        "demande_derogation": "Demande ou renouvellement d'une dérogation de nationalité",
+                        "aucune_mesure": "Aucune mesure face à un écart grave de gouvernance",
+                        "correction_donnees": "Écart attribué au registre des mandats face à un écart grave"}
+
+
+async def _dir_note(ch, d):
+    x = d["donnees"]
+    gabarit = "\n".join([
+        f"## Note sur la gouvernance — {x['titre_dossier']}",
+        f"Règle « {x['regle']} »" + (f" ; objet : {x['objet']}" if x.get("objet") else "")
+        + (f" ; montant : {montant(x['montant'], x.get('devise') or '')}" if float(x.get("montant") or 0) > 0 else "")
+        + ".",
+        "",
+        "### Constat",
+        x["constat"],
+        "",
+        "### Analyse de l'écart",
+        x["analyse"],
+        f"Cause retenue : {x['cause']} ; mesure proposée : {x['mesure_proposee']}.",
+        "",
+        "### À décider",
+        "- Avis de la revue : mesure retenue ; toute mesure engageante (notification à la Commission Bancaire, "
+        "saisine de l'organe délibérant, demande de dérogation) est décidée à quatre yeux puis accomplie par la banque, sa référence attestée. "
+        "SOVRA ne notifie ni ne nomme personne lui-même.",
+    ])
+    faits = json.dumps({k: x.get(k) for k in ("titre_dossier", "regle", "objet", "constat", "analyse", "cause",
+                                               "mesure_proposee", "montant", "devise")}, ensure_ascii=False, default=str)
+    texte, source, note = await rediger(ch.llm, ch.demo, "Rédige la note sur l'écart de gouvernance (administrateurs et dirigeants) pour "
+                                        "la revue, sans conclure à sa place ; n'invente aucun chiffre ni aucun nom.",
+                                        faits, gabarit)
+    return {"texte": texte, "source": source, "note": note}
+
+
+def _dir_apres_revue(ch, d):
+    x = d["donnees"]
+    if x["avis"] in ("aucune_mesure", "correction_donnees") and x.get("regle") in REGLES_DIR_SEVERES \
+            and len((x.get("motif") or "").strip()) < 40:
+        raise ChaineError("aucune mesure (ou simple correction des données) face à un écart grave de gouvernance : "
+                          "motif écrit obligatoire (40 caractères au moins), engageant la revue, puis décision à "
+                          "quatre yeux")
+
+
+def _dir_decision_requise(d):
+    x = d["donnees"]
+    return x.get("avis") in MESURES_DIR_ENGAGEANTES or (x.get("avis") in ("aucune_mesure", "correction_donnees")
+                                                         and x.get("regle") in REGLES_DIR_SEVERES)
+
+
+def _dir_demande(ch, d):
+    x = d["donnees"]
+    return {"kind": "decision_dirigeants",
+            "risk": "eleve" if x["avis"] in ("aucune_mesure", "correction_donnees", "notification_commission", "saisine_organe_deliberant", "demande_derogation")
+            or x["regle"] in REGLES_DIR_SEVERES else "modere",
+            "title": f"{LIBELLES_MESURES_DIR[x['avis']]} — {x.get('objet') or x['regle']} — {d['reference']}",
+            "summary": f"Règle {x['regle']} ; cause retenue à l'analyse : {x['cause']} ; mesure "
+                       f"proposée : {x['mesure_proposee']} ; avis de la revue : {x['avis']}. Une fois approuvée, la mesure est mise en "
+                       "œuvre par la banque puis attestée ; SOVRA ne notifie ni ne nomme personne lui-même." + DETAIL}
+
+
+def _dir_apres_cloture(ch, d):
+    x = d["donnees"]
+    dec = next((e for e in d["etapes"] if e["id"] == "decision"), {})
+    if x["issue"] == "mesure_executee":
+        if x.get("avis") not in MESURES_DIR_ENGAGEANTES + ("mise_a_jour_dossier",):
+            raise ChaineError("issue « mesure exécutée » : l'avis de la revue doit retenir une mesure")
+        if x.get("avis") in MESURES_DIR_ENGAGEANTES and dec.get("decision") != "approuvee":
+            raise ChaineError("mesure exécutée sans décision approuvée à quatre yeux")
+        if len(x.get("reference_operation") or "") < 3:
+            raise ChaineError("référence de la mesure (accusé de réception de la Commission Bancaire, délibération de "
+                              "l'organe délibérant, dépôt de la demande de dérogation, dossier mis à jour) obligatoire")
+    if x["issue"] == "donnees_corrigees" and x.get("avis") != "correction_donnees":
+        raise ChaineError("issue « données corrigées » : l'avis de la revue doit être « correction des données »")
+    if x["issue"] == "sans_suite" and x.get("avis") != "aucune_mesure":
+        raise ChaineError("issue « sans suite » : l'avis de la revue doit être « aucune mesure »")
+    if x["issue"] in ("donnees_corrigees", "sans_suite") and _dir_decision_requise(d) and dec.get("decision") != "approuvee":
+        raise ChaineError("écart grave de gouvernance : décision approuvée à quatre yeux obligatoire")
+
+
+DIRIGEANTS = {
+    "id": "dirigeants", "nom": "Administrateurs et dirigeants", "titre": "Gouvernance : quota, dérogations, profils",
+    "prefixe": "GOV",
+    "description": "Administrateurs et dirigeants (UMOA, circulaire n° 001-2026/CB/CS) : quota de 50 % de ressortissants "
+                   "non tenu ou menacé, dérogation absente, échue ou à renouveler, profil insuffisant, incompatibilité, "
+                   "nomination notifiée trop tard : analyse, note rédigée, revue, mesure décidée à quatre yeux ; la "
+                   "banque agit, SOVRA trace.",
+    "createurs": ["conformite", "responsable", "analyste-risque"], "sla_total_jours": 15,
+    "issues": {"sans_suite": "Sans suite (justifié)", "mesure_executee": "Mesure accomplie",
+               "donnees_corrigees": "Registre corrigé"},
+    "etapes": [
+        {"id": "signalement", "titre": "Signalement", "type": "saisie",
+         "roles": ["conformite", "responsable", "analyste-risque"], "sla_jours": 1, "champs": [
+             {"id": "titre_dossier", "libelle": "Intitulé", "obligatoire": True, "min_car": 5, "max_car": 160},
+             {"id": "regle", "libelle": "Règle", "type": "choix", "obligatoire": True, "choix": REGLES_DIR},
+             {"id": "gravite", "libelle": "Gravité", "type": "choix", "obligatoire": True,
+              "choix": ["normale", "elevee", "critique"]},
+             {"id": "constat", "libelle": "Constat", "obligatoire": True, "min_car": 10, "max_car": 2000},
+             {"id": "objet", "libelle": "Objet (organe, code interne de la personne…)", "max_car": 80},
+             {"id": "montant", "libelle": "Montant (sans objet en général)", "type": "nombre", "min": 0},
+             {"id": "devise", "libelle": "Monnaie du montant", "type": "choix", "choix": DEVISES},
+             {"id": "reference_anomalie", "libelle": "Référence de l'anomalie", "max_car": 200}]},
+        {"id": "analyse", "titre": "Analyse de l'écart", "type": "saisie",
+         "roles": ["responsable", "analyste-risque"], "sla_jours": 3, "autre_que": ["signalement"], "champs": [
+             {"id": "analyse", "libelle": "Analyse (composition de l'organe, dérogation, profil, calendrier des nominations, "
+              "échanges avec la Commission Bancaire)", "obligatoire": True, "min_car": 40, "max_car": 4000},
+             {"id": "cause", "libelle": "Cause", "type": "choix", "obligatoire": True,
+              "choix": ["recrutement", "depart_imprevu", "derogation_en_cours", "circuit_interne",
+                        "erreur_donnees", "autre"]},
+             {"id": "mesure_proposee", "libelle": "Mesure proposée", "type": "choix", "obligatoire": True,
+              "choix": MESURES_DIR}]},
+        {"id": "note", "titre": "Note sur la gouvernance (brouillon IA)", "type": "ia", "fn": _dir_note},
+        {"id": "revue", "titre": "Revue des risques", "type": "saisie", "roles": ["conformite", "analyste-risque"],
+         "sla_jours": 1, "relit": "note", "autre_que": ["analyse"], "apres": _dir_apres_revue, "champs": [
+             {"id": "note_validee", "libelle": "Note relue", "obligatoire": True, "min_car": 60, "max_car": 8000},
+             {"id": "avis", "libelle": "Mesure retenue", "type": "choix", "obligatoire": True,
+              "choix": MESURES_DIR},
+             {"id": "motif", "libelle": "Motif (obligatoire si aucune mesure ou correction des données face à un "
+              "écart grave)", "max_car": 2000}]},
+        {"id": "decision", "titre": "Décision (quatre yeux)", "type": "validation", "sla_jours": 1,
+         "si": _dir_decision_requise, "demande": _dir_demande, "si_refus": {"retour": "analyse"}},
+        {"id": "cloture", "titre": "Clôture", "type": "saisie", "roles": ["conformite"], "sla_jours": 5,
+         "termine": "sans_suite", "apres": _dir_apres_cloture, "autre_que": ["analyse", "revue"], "champs": [
+             {"id": "issue", "libelle": "Issue", "type": "choix", "obligatoire": True,
+              "choix": ["sans_suite", "mesure_executee", "donnees_corrigees"]},
+             {"id": "reference_operation", "libelle": "Référence de la mesure", "max_car": 60},
+             {"id": "commentaire_cloture", "libelle": "Commentaire", "obligatoire": True, "min_car": 10,
+              "max_car": 2000}]},
+    ],
+}
+
 # ══ Chaîne 25 : plan de redressement des établissements d'importance systémique (CEMAC) ═══════════════════
 REGLES_REDRESSEMENT = ["plan_non_remis", "plan_remis_en_retard", "echeance_proche", "plan_perime", "plan_incomplet",
                        "contenu_non_renseigne", "remise_sans_adoption", "decision_attendue", "nouveau_plan_a_remettre",
@@ -4253,7 +4396,7 @@ DEFINITIONS = {c["id"]: c for c in (CREDIT, RECLAMATION, KYC, RECOUVREMENT, FIDE
                                     LIQUIDITE, GRANDS_RISQUES, SOLVABILITE, RESISTANCE,
                                     PRODUCTION_OBLIGATION, CHANGE, TAUX, OPERATIONNEL,
                                     CONCENTRATION, INTRAJOURNALIER, LEVIER, COUSSINS, PARTIES_LIEES, IMMOBILISATIONS,
-                                    REDRESSEMENT, CYBERINCIDENT, CYBERSECURITE)}
+                                    REDRESSEMENT, CYBERINCIDENT, CYBERSECURITE, DIRIGEANTS)}
 
 
 def donnees_production(o, periode, echeance):
@@ -4343,6 +4486,11 @@ def donnees_cyberincident(a):
 def donnees_cybersecurite(a):
     """Données d'un dossier « cybersecurite » préparées par le SERVEUR à partir d'une anomalie calculée."""
     return {**donnees_concentration(a), "regle": a["regle"] if a["regle"] in REGLES_CYS else "autre"}
+
+
+def donnees_dirigeants(a):
+    """Données d'un dossier « dirigeants » préparées par le SERVEUR (codes internes, jamais de nom)."""
+    return {**donnees_concentration(a), "regle": a["regle"] if a["regle"] in REGLES_DIR else "autre"}
 
 
 def donnees_redressement(a):
@@ -4490,6 +4638,7 @@ class Chaines:
         self.redressement = None     # plan de redressement des établissements systémiques (app/redressement.py)
         self.cyberincidents = None   # délais de notification des cyberincidents majeurs (app/cyberincidents.py)
         self.cybersecurite = None    # plan de mise en conformité cybersécurité (app/cybersecurite.py)
+        self.dirigeants = None       # administrateurs et dirigeants (app/dirigeants.py)
         self.zone_de = None      # filiale → zone réglementaire (umoa | cemac), fonction asynchrone branchée par main
         self.registre = None     # registre des connecteurs (lecture des états) ; par défaut celui des outils
         self.params = copy.deepcopy(PARAMETRES)
@@ -4675,7 +4824,7 @@ class Chaines:
         if not c:
             raise ChaineError("chaîne inconnue")
         if chaine in ("creances", "liquidite", "grands_risques", "solvabilite", "resistance", "change", "taux", "operationnel",
-                       "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement", "cyberincident", "cybersecurite") and not confiance:
+                       "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement", "cyberincident", "cybersecurite", "dirigeants") and not confiance:
             # signalement manuel : sa référence ne peut pas imiter celle d'une anomalie calculée (le dossier manuel
             # empêcherait l'ouverture du dossier calculé, qui porte le gestionnaire mis en cause)
             donnees = {k: v for k, v in (donnees or {}).items() if k != "reference_anomalie"}
@@ -4748,7 +4897,7 @@ class Chaines:
         rapport = {"le": now_iso(), "par": par, "kyc": 0, "recouvrement": 0, "fidelisation": 0, "commandes": 0,
                    "controles": 0, "etats": 0, "courriels": 0, "creances": 0, "liquidite": 0,
                    "grands_risques": 0, "solvabilite": 0, "obligations": 0, "change": 0, "taux": 0,
-                   "operationnel": 0, "concentration": 0, "intrajournalier": 0, "levier": 0, "coussins": 0, "parties_liees": 0, "immobilisations": 0, "redressement": 0, "cyberincident": 0, "cybersecurite": 0,
+                   "operationnel": 0, "concentration": 0, "intrajournalier": 0, "levier": 0, "coussins": 0, "parties_liees": 0, "immobilisations": 0, "redressement": 0, "cyberincident": 0, "cybersecurite": 0, "dirigeants": 0,
                    "regularisations": 0,
                    "ignores": 0, "erreurs": [],
                    "sources": [], "plafond": cfg["max_par_passage"], "filiale": filiale}
@@ -4909,6 +5058,7 @@ class Chaines:
         reste = await self._ouvrir_immobilisations(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_redressement(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_cybersecurite(cfg, rapport, registre, dans, reste, renouveler)
+        reste = await self._ouvrir_dirigeants(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_courriels(cfg, rapport, registre, dans, reste, renouveler)
         reste = await self._ouvrir_fidelisation(cfg, rapport, registre, dans, ouverts, reste, renouveler)
         if rapport["erreurs"]:
@@ -4923,7 +5073,7 @@ class Chaines:
                            concentration=rapport["concentration"], intrajournalier=rapport["intrajournalier"],
                            levier=rapport["levier"], coussins=rapport["coussins"], parties_liees=rapport["parties_liees"],
                            immobilisations=rapport["immobilisations"], redressement=rapport["redressement"],
-                           cyberincident=rapport["cyberincident"], cybersecurite=rapport["cybersecurite"],
+                           cyberincident=rapport["cyberincident"], cybersecurite=rapport["cybersecurite"], dirigeants=rapport["dirigeants"],
                            ignores=rapport["ignores"], erreurs=len(rapport["erreurs"]), filiale=filiale)
         return await self._rapport(rapport)
 
@@ -5740,6 +5890,48 @@ class Chaines:
                 rapport["erreurs"].append(f"écart du plan de cybersécurité non ouvert ({type(e).__name__}) : {self._sans_valeur(e)}")
         return reste
 
+    async def _ouvrir_dirigeants(self, cfg, rapport, registre, dans, reste, renouveler):
+        """Dossier pour chaque écart de gouvernance (administrateurs et dirigeants) de gravité suffisante ; un seul dossier ouvert par règle et objet."""
+        if self.dirigeants is None or not self.dirigeants.actif or reste <= 0:
+            return reste
+        gravites = ["normale", "elevee", "critique"]
+        seuil = gravites.index(self.dirigeants.p["gravite_min"])
+        await renouveler()
+        try:
+            r = await self.dirigeants.executer(registre, None, zone_de=self.zone_de, cal_de=self._cal_de)
+        except Exception as e:
+            rapport["erreurs"].append(f"suivi des dirigeants indisponible ({type(e).__name__})")
+            return reste
+        await renouveler()
+        rapport["erreurs"].extend(e for e in r.get("erreurs") or [] if not e.startswith("aucune source"))
+        deja, en_cours = set(), set()
+        for o in await self.store.list_objects_filtre(KIND, egal={"chaine": "dirigeants"}):
+            if o.get("did") and not o.get("illisible"):
+                deja |= {o.get("cle"), self._cle(o)}
+                if o.get("statut") in OUVERTS:   # un épisode suivi garde son dossier, même si sa date de début glisse
+                    x = o.get("donnees") or {}
+                    en_cours.add((self._filiale_effective(o.get("filiale")), x.get("objet")))   # imminence puis retard : un dossier
+        for a in r["anomalies"]:
+            if reste <= 0:
+                break
+            if gravites.index(a["gravite"]) < seuil or not dans(a.get("filiale")) or not a.get("lecture_complete", True):
+                continue
+            donnees = donnees_dirigeants(a)
+            k = self._cle(None, "dirigeants", a.get("filiale"), donnees)
+            if k in deja or (self._filiale_effective(a.get("filiale")), donnees["objet"]) in en_cours:
+                rapport["ignores"] += 1
+                continue
+            try:
+                await self.creer_systeme("dirigeants", donnees, a.get("filiale"), {
+                    "type": "suivi_dirigeants", "libelle": f"règle « {a['libelle']} »"}, k)
+                deja.add(k)
+                rapport["dirigeants"] += 1
+                reste -= 1
+                await renouveler()
+            except Exception as e:
+                rapport["erreurs"].append(f"écart de gouvernance non ouvert ({type(e).__name__}) : {self._sans_valeur(e)}")
+        return reste
+
     async def _ouvrir_parties_liees(self, cfg, rapport, registre, dans, reste, renouveler):
         """Dossier pour chaque écart sur partie liée de gravité suffisante ; un seul dossier ouvert par règle et objet."""
         if self.parties_liees is None or not self.parties_liees.actif or reste <= 0:
@@ -6050,6 +6242,7 @@ class Chaines:
                   "redressement": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "cyberincident": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "cybersecurite": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
+                  "dirigeants": x.get("reference_anomalie") or f"{x.get('regle')}:{x.get('objet')}",
                   "fidelisation": x.get("client_id") or x.get("client"),
                   "revue_etat": f"{x.get('code_etat')}:{x.get('periode')}",
                   "courrier": x.get("message_id"), "courrier_id": x.get("message_id")}.get(chaine, x.get("client"))
@@ -6065,7 +6258,7 @@ class Chaines:
         if chaine not in ("recouvrement", "kyc_revue", "fidelisation", "approvisionnement", "controle_comptable",
                           "revue_etat", "creances", "liquidite", "grands_risques",
                           "solvabilite", "resistance", "production_obligation", "change", "taux", "operationnel",
-                          "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement", "cyberincident", "cybersecurite"):
+                          "concentration", "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement", "cyberincident", "cybersecurite", "dirigeants"):
             return None
         cles = {self._cle(None, chaine, filiale, donnees)}
         if chaine == "fidelisation":
@@ -6362,7 +6555,7 @@ class Chaines:
         if d["chaine"] in ("recouvrement", "fidelisation", "controle_comptable", "revue_etat", "courrier", "creances",
                            "liquidite", "grands_risques", "solvabilite", "resistance",
                            "production_obligation", "change", "taux", "operationnel", "concentration",
-                           "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement", "cyberincident", "cybersecurite") \
+                           "intrajournalier", "levier", "coussins", "parties_liees", "immobilisations", "redressement", "cyberincident", "cybersecurite", "dirigeants") \
                 and statut == "termine":
             issue = d["donnees"].get("issue") or issue
         d.update(statut=statut, issue=issue, termine_le=now_iso(), etape=min(d["etape"], len(c["etapes"]) - 1))

@@ -224,6 +224,11 @@ def generate(entity, params, solution):
         from datetime import datetime as _dt, timezone as _tz
         from .. import settings as _st
         return _cyb_demo(_dt.now(_tz.utc), _st.DEMO_ZONE if _st.DEMO else "umoa")
+    if entity == "mandat":                      # registre FICTIF des mandats (UMOA), codes internes seulement
+        from ..dirigeants import generer_demo as _dir_demo
+        from datetime import datetime as _dt, timezone as _tz
+        from .. import settings as _st
+        return _dir_demo(_dt.now(_tz.utc).date(), _st.DEMO_ZONE if _st.DEMO else "umoa")
     if entity == "jalon_cybersecurite":         # suivi FICTIF du plan de cybersécurité (UMOA)
         from ..cybersecurite import generer_demo as _cys_demo
         from datetime import datetime as _dt, timezone as _tz

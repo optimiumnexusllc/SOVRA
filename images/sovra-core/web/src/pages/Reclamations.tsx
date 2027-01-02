@@ -76,7 +76,7 @@ export default function Reclamations(): JSX.Element {
         <Stat label="Réclamations ouvertes" value={somme('ouvertes')} icon={Timer} tone="#3b82f6" hint="en cours de traitement" />
         <Stat label="Au-delà du plafond" value={somme('en_retard')} icon={AlarmClock} tone="#ef4444" hint="sans réponse après l’échéance réglementaire" />
         <Stat label="Accusés de réception manquants" value={somme('accuses_manquants')} icon={MailCheck} tone="#f59e0b" hint="délai d’accusé dépassé" />
-        <Stat label="Réponses dans les délais, % sur 12 mois" value={t} icon={CheckCircle2} hint={`${somme('dans_les_delais_12_mois') ?? 0} sur ${somme('repondues_12_mois') ?? 0} réponses`} />
+        <Stat label="Réponses dans les délais, % sur 12 mois" value={t} decimals={1} icon={CheckCircle2} hint={`${somme('dans_les_delais_12_mois') ?? 0} sur ${somme('repondues_12_mois') ?? 0} réponses`} />
       </div>
       <div className="mt-4 grid gap-4 xl:grid-cols-5">
         <div className="space-y-4 xl:col-span-3">

@@ -8,7 +8,7 @@ id: umoa
 nom: "Pack réglementaire UMOA"
 zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
 autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
-version: "2027.01.4"
+version: "2027.01.5"
 veille_le: "2027-01-01"
 devise: XOF
 avertissement: >-
@@ -128,6 +128,7 @@ domaines:
     apport_sovra:
       - "Validation à quatre yeux et journal d'audit scellé : chaque décision engageante est attribuée, motivée et datée."
       - "Rapports de mission et historique des décisions disponibles pour les comités et pour l'inspection."
+      - "Page « Administrateurs et dirigeants » : part de ressortissants de l'Union dans l'organe délibérant et l'organe exécutif (au moins 50 % à tout moment, selon la presse), projetée sur les départs et arrivées prévus ; dérogations de nationalité (six ans, renouvellement demandé trois mois avant l'échéance), profils minimaux, incompatibilités et notification des nominations 30 jours ouvrés avant — personnes identifiées par code interne, à confirmer sur la circulaire n° 001-2026/CB/CS."
     vigilance:
       - "Circulaires n° 001, 002, 004 et 007-2026/CB/CS (dirigeants, gouvernance, conformité, commissariat aux comptes) applicables au 1er janvier 2027 (selon la presse spécialisée) : leurs exigences détaillées sont à reprendre du texte officiel (document numérisé, non lu par SOVRA) avant la prochaine revue de gouvernance ; les circulaires de 2017 sont « à confirmer »."
 

@@ -77,6 +77,9 @@ ENTITIES = {
     "jalon_plan_redressement": ["date", "evenement", "plan", "issue", "elements"],
     "incident_cyber": ["reference", "detection", "qualification", "qualifie_le", "notification_initiale", "point_36h",
                        "rapport_detaille", "rapport_post_incident", "cloture", "resume"],
+    "mandat": ["code", "organe", "fonction", "ressortissant_umoa", "debut", "fin", "derogation_du", "derogation_au",
+               "renouvellement_demande_le", "diplome_bac_plus", "experience_ans", "ancien_dirigeant", "mandat_politique",
+               "notification_le"],
     "jalon_cybersecurite": ["type", "reference", "periode", "libelle", "echeance", "statut", "remis_le", "approuve_le",
                             "realise_le", "responsable", "systeme", "fonction"],
     "reglement_intrajournalier": ["horodatage", "sens", "montant", "contrepartie", "systeme", "heure_limite", "devise"],
@@ -185,6 +188,9 @@ CAPABILITIES = {
     "securite.cyberincidents": ("incident_cyber", "Registre des cyberincidents : référence, détection, qualification "
                                                   "(majeur, non_majeur, a_qualifier), horodatages des notifications et "
                                                   "rapports, clôture (depuis)"),
+    "gouvernance.organes": ("mandat", "Registre des mandats des organes délibérant et exécutif, personnes identifiées par "
+                                      "code interne : fonction, nationalité UMOA (oui/non), dates, dérogation, diplôme, "
+                                      "expérience, incompatibilité, notification"),
     "securite.plan_cybersecurite": ("jalon_cybersecurite", "Suivi du plan de mise en conformité cybersécurité : bilan, "
                                                            "comptes rendus trimestriels, actions de correction, rapports "
                                                            "sur les tests d'intrusion, tests de restauration, évaluations "
