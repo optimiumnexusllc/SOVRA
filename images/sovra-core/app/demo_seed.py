@@ -419,3 +419,51 @@ async def seed_obligations(store, zone="umoa", today=None):
                                       if tardive else {})}
         data["realisations"] = reals
         await store.put_object(obligations.KIND, oid, data)
+
+
+async def seed_lbcft(store):
+    """Suivi LBC/FT FICTIF (références seulement) : une déclaration décidée non transmise depuis 30 heures, une
+    déclaration transmise à temps dont le dossier a reçu une nouvelle alerte, une correspondance avec une liste de
+    sanctions sans gel attesté, un dossier clos « soupçon déclaré » sans transmission tracée."""
+    if not hasattr(store, "approvals"):          # démonstration en mémoire seulement
+        return
+    now = datetime.now(timezone.utc)
+    iso = (lambda d: d.isoformat(timespec="seconds"))
+    # 1. décidée il y a 30 heures, non transmise
+    a1 = await store.create_approval({
+        "id": new_id("act_"), "kind": "declaration_soupcon", "title": "Déclaration de soupçon — opération OP-DEMO-7741",
+        "summary": "Fractionnement d'espèces sous le seuil, fictif.", "payload": {"reference": "OP-DEMO-7741"},
+        "risk": "critique", "requested_by": "Surveillance SOVRA", "requested_by_id": "service:surveillance",
+        "created_at": iso(now - timedelta(hours=34))})
+    await store.decide_approval(a1["id"], "approuvee", "Ibrahim Koné", "Soupçon fondé, déclaration décidée.")
+    store.approvals[a1["id"]]["decided_at"] = iso(now - timedelta(hours=30))
+    # 2. décidée et transmise à temps ; nouvelle alerte sur le dossier depuis
+    case = await store.create_case({"id": new_id("dos_"), "entite": "COMPTE-DEMO-0912", "titre": "COMPTE-DEMO-0912 — dossier fictif",
+                                    "statut": "en_instruction", "priorite": "critique", "score_max": 0.93,
+                                    "nb_alertes": 2, "echeance": now + timedelta(hours=10)})
+    a2 = await store.create_approval({
+        "id": new_id("act_"), "kind": "declaration_soupcon", "title": "Déclaration de soupçon — opération OP-DEMO-5520",
+        "summary": "Virements circulaires, fictif.", "payload": {"reference": "OP-DEMO-5520", "dossier_id": case["id"]},
+        "risk": "critique", "requested_by": "Surveillance SOVRA", "requested_by_id": "service:surveillance",
+        "created_at": iso(now - timedelta(days=3, hours=4))})
+    await store.decide_approval(a2["id"], "approuvee", "Aïcha Ba", "Déclaration décidée.")
+    store.approvals[a2["id"]]["decided_at"] = iso(now - timedelta(days=3))
+    await store.put_object("lbcft_attestation", new_id("lbc_"), {
+        "type": "transmission", "cible": a2["id"], "le": iso(now - timedelta(days=3) + timedelta(hours=6)),
+        "reference": "DS-DEMO-2027-0004", "par": "Ibrahim Koné", "par_id": "ibrahim.kone", "filiale": None,
+        "cree_le": iso(now - timedelta(days=2, hours=17))})
+    al = await store.add_alert({"id": new_id("al_"), "source": "demo-lbcft", "reference": "OP-DEMO-5531", "score": 0.88,
+                                "niveau": "élevé", "motifs": ["Virement circulaire (fictif)"], "details": {}})
+    if al:
+        await store.update_alert(al["id"], case_id=case["id"], created_at=iso(now - timedelta(hours=5)))
+    # 3. correspondance avec une liste de sanctions, sans gel attesté
+    al2 = await store.add_alert({"id": new_id("al_"), "source": "demo-lbcft", "reference": "OP-DEMO-6610", "score": 0.97,
+                                 "niveau": "critique", "motifs": ["Correspondance liste de sanctions (fictif)"],
+                                 "details": {"sanctions": [{"liste": "ONU (fictif)", "score": 0.96}]}})
+    if al2:
+        await store.update_alert(al2["id"], created_at=iso(now - timedelta(hours=9)))
+    # 4. dossier clos « soupçon déclaré » sans transmission tracée
+    c2 = await store.create_case({"id": new_id("dos_"), "entite": "COMPTE-DEMO-0417", "titre": "COMPTE-DEMO-0417 — dossier fictif",
+                                  "statut": "clos", "priorite": "élevée", "score_max": 0.81, "nb_alertes": 1,
+                                  "echeance": now - timedelta(days=2)})
+    await store.update_case(c2["id"], qualification="soupcon_declare", clos_le=now - timedelta(days=1))

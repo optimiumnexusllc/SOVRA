@@ -259,6 +259,9 @@ async def lifespan(app):
     STATE["cybersecurite"] = STATE["chaines"].cybersecurite = Cybersecurite(bank.get("cybersecurite"))
     from .dirigeants import Dirigeants
     STATE["dirigeants"] = STATE["chaines"].dirigeants = Dirigeants(bank.get("dirigeants"))
+    from .lbcft import valider_parametres as _lbcft_parametres
+    STATE["lbcft_p"] = _lbcft_parametres(bank.get("lbcft"))
+    STATE["lbcft_actif"] = (bank.get("lbcft") or {}).get("actif", True) is not False
     from .parties_liees import PartiesLiees
     STATE["parties_liees"] = STATE["chaines"].parties_liees = PartiesLiees(bank.get("parties_liees"))
     from . import resistance as _resistance
@@ -303,6 +306,8 @@ async def lifespan(app):
         await _safe(seed_etats(STATE["chaines"]), "revues d'états (démonstration)")
         from .demo_seed import seed_courriels
         await _safe(seed_courriels(STATE["chaines"]), "courriels (démonstration)")
+        from .demo_seed import seed_lbcft
+        await _safe(seed_lbcft(store), "suivi LBC/FT (démonstration)")
     from . import mcp_client
     if mcp_client.config():  # chaque instance tient sa propre liste d'outils tiers (actualisée toutes les 10 min)
         STATE["mcp_client"] = asyncio.create_task(mcp_client.loop())
@@ -3880,6 +3885,200 @@ async def reclamations_rapport_csv(periode: str,
     nom = "reclamations-" + "".join(c for c in periode if c.isalnum() or c == "-") + ".csv"
     return Response(R.en_csv(rapports), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{nom}"'})
+
+
+# ── Déclarations de soupçon et gel des avoirs : délais de transmission (UMOA, CEMAC) ─────────────────────────────────────
+LBCFT_ROLES = ("conformite", "direction")
+KIND_ATTESTATION = "lbcft_attestation"
+
+
+async def _lbcft_elements(user):
+    """Éléments du suivi, par filiale, préparés par le SERVEUR : références seulement (aucune identité servie)."""
+    fil = _normaliser_filiale
+    plafond = 200_000
+    atts = [o for o in await S["store"].list_objects_filtre(KIND_ATTESTATION)
+            if groupe.dans_filiale_active(user, o.get("filiale"))]
+    par_cible = {}
+    for o in atts:
+        par_cible.setdefault(o.get("cible"), []).append(o)
+    decls = [a for a in await S["store"].list_approvals()
+             if a.get("kind") == "declaration_soupcon" and groupe.dans_filiale_active(user, a.get("filiale"))]
+    out, tronques = {}, []
+
+    def b(f):
+        return out.setdefault(fil(f), {"declarations": [], "dossiers_declares": [], "alertes_sanctions": [],
+                                       "tronques": tronques})
+    transmises_par_dossier = {o.get("cible") for o in atts if o.get("type") == "transmission_dossier"}
+    for a in decls:
+        lst = par_cible.get(a["id"]) or []
+        tr = next((o for o in lst if o.get("type") == "transmission"), None)
+        dossier = (a.get("payload") or {}).get("dossier_id")
+        if tr and a.get("status") == "approuvee" and dossier:
+            transmises_par_dossier.add(dossier)
+        # alertes du dossier : utiles seulement après une transmission (compléments)
+        alertes = ([x.get("created_at") for x in await S["store"].alerts_for_case(dossier)]
+                   if dossier and tr and a.get("status") == "approuvee" else [])
+        # référence servie seulement pour la surveillance (référence d'opération) ; sinon l'identifiant de la demande
+        ref = (a.get("payload") or {}).get("reference") if a.get("assistant") == "surveillance" or \
+            a.get("requested_by_id") == "service:surveillance" else None
+        b(a.get("filiale"))["declarations"].append({
+            "id": a["id"], "reference": str(ref)[:60] if ref else None, "dossier_id": dossier,
+            "statut": a.get("status"), "cree_le": str(a.get("created_at") or ""), "decide_le": str(a.get("decided_at") or ""),
+            "transmission": {"le": tr["le"], "reference": tr.get("reference")} if tr else None,
+            "complements": [{"le": o["le"]} for o in lst if o.get("type") == "complement"],
+            "alertes_apres": [str(t) for t in alertes]})
+    cas = await S["store"].list_cases(statut="clos", limit=plafond)
+    if len(cas) >= plafond:
+        tronques.append("dossiers clos")
+    for c in cas:
+        if c.get("qualification") == "soupcon_declare" and groupe.dans_filiale_active(user, c.get("filiale")):
+            b(c.get("filiale"))["dossiers_declares"].append({"id": c["id"], "clos_le": str(c.get("clos_le") or ""),
+                                                            "transmission_attestee": c["id"] in transmises_par_dossier})
+    alertes = await S["store"].list_alerts(limit=plafond)
+    if len(alertes) >= plafond:
+        tronques.append("alertes")
+    for al in alertes:
+        if (al.get("details") or {}).get("sanctions") and groupe.dans_filiale_active(user, al.get("filiale")):
+            lst = par_cible.get(al["id"]) or []
+            b(al.get("filiale"))["alertes_sanctions"].append({
+                "id": al["id"], "reference": al.get("reference"), "cree_le": str(al.get("created_at") or ""),
+                "gels": [o.get("le") for o in lst if o.get("type") == "gel"],
+                "homonymies": [{"par": o.get("par"), "confirme_par": o.get("confirme_par"), "confirme_le": o.get("confirme_le")}
+                               for o in lst if o.get("type") == "homonymie"]})
+    if not out:
+        b(groupe.filiale_de(user) if groupe.actif() else None)
+    return out
+
+
+_LBCFT_VU = {}
+
+
+@app.get("/api/lbcft")
+async def lbcft_etat(user=Depends(auth.require(*LBCFT_ROLES))):
+    """Déclarations de soupçon et gel des avoirs : délais de transmission à la CENTIF ou à l'ANIF, compléments, gel ou
+    levée d'homonymie attestés. CONFIDENTIEL : références seulement ; SOVRA ne transmet rien."""
+    from . import lbcft
+    from datetime import datetime as _dt, timezone as _tz
+    p = S.get("lbcft_p") or lbcft.valider_parametres({})
+    maintenant = _dt.now(_tz.utc)
+    if not S.get("lbcft_actif", True):
+        return {"le": maintenant.isoformat(timespec="seconds"), "actif": False, "filiales": [], "anomalies": [],
+                "parametres": {"decision_alerte_heures": p["decision_alerte_heures"]}}
+    filiales = []
+    for f, el in sorted((await _lbcft_elements(user)).items(), key=lambda kv: str(kv[0] or "")):
+        z = await _zone_de(f)
+        r = lbcft.analyser(el, p, maintenant, z if z in ("umoa", "cemac") else "umoa")
+        for a in r["anomalies"]:
+            a["filiale"] = f
+            a["cle"] = f"{f}:{a['cle']}" if f else a["cle"]
+        filiales.append({"filiale": f, **r})
+    # consultation journalisée une fois par quart d'heure et par personne (la page se rafraîchit chaque minute)
+    qui = groupe.identite(user) or user.get("name")
+    if maintenant.timestamp() - _LBCFT_VU.get(qui, 0) > 900:
+        _LBCFT_VU[qui] = maintenant.timestamp()
+        await audit.record("lbcft.consultation", user.get("name"), None, filiales=len(filiales))
+    anomalies = sorted((a for f in filiales for a in f["anomalies"]),
+                       key=lambda a: (-lbcft.GRAVITES.index(a["gravite"]), a["cle"]))
+    return {"le": maintenant.isoformat(timespec="seconds"), "actif": True, "filiales": filiales, "anomalies": anomalies,
+            "parametres": {"decision_alerte_heures": p["decision_alerte_heures"]}}
+
+
+class _Attestation(BaseModel):
+    type: str = Field(min_length=3, max_length=30)
+    cible: str = Field(min_length=3, max_length=80)
+    le: str | None = Field(default=None, max_length=40)
+    reference: str | None = Field(default=None, max_length=80)
+    motif: str | None = Field(default=None, max_length=2000)
+
+
+@app.post("/api/lbcft/attestation")
+async def lbcft_attestation(body: _Attestation, user=Depends(auth.require("conformite"))):
+    """Attestation par la conformité : transmission d'une déclaration décidée, complément, gel des avoirs, levée
+    d'homonymie (confirmée par une SECONDE personne). Horodatage avec fuseau obligatoire, jamais deviné."""
+    from . import lbcft
+    from datetime import datetime as _dt, timezone as _tz
+    if body.type not in lbcft.TYPES_ATTESTATION:
+        raise HTTPException(422, "type : transmission, complement, gel, homonymie, homonymie_confirmation ou "
+                                 "transmission_dossier")
+    maintenant = _dt.now(_tz.utc)
+    qui = groupe.identite(user)
+    if not qui:
+        raise HTTPException(403, "identité de la personne indéterminée : attestation refusée (séparation des tâches)")
+    existantes = sorted((o for o in await S["store"].list_objects_filtre(KIND_ATTESTATION) if o.get("cible") == body.cible),
+                        key=lambda o: str(o.get("cree_le") or ""))
+    plancher = None
+    if body.type == "transmission_dossier":
+        c = await S["store"].get_case(body.cible)
+        if not c or not groupe.dans_filiale_active(user, c.get("filiale")):
+            raise HTTPException(404, "dossier d'enquête introuvable")
+        if c.get("statut") != "clos" or c.get("qualification") != "soupcon_declare":
+            raise HTTPException(409, "rattachement réservé aux dossiers clos « soupçon déclaré »")
+        if any(o.get("type") == "transmission_dossier" for o in existantes):
+            raise HTTPException(409, "transmission déjà attestée pour ce dossier")
+        depuis, filiale = None, c.get("filiale")
+    elif body.type in ("transmission", "complement"):
+        a = await S["store"].get_approval(body.cible)
+        if not a or a.get("kind") != "declaration_soupcon" or not groupe.dans_filiale_active(user, a.get("filiale")):
+            raise HTTPException(404, "déclaration introuvable")
+        if a.get("status") != "approuvee":
+            raise HTTPException(409, "déclaration non décidée : la transmission suit une décision approuvée à quatre yeux")
+        depuis = lbcft.instant(str(a.get("decided_at") or ""))
+        filiale = a.get("filiale")
+        if body.type == "transmission" and any(o.get("type") == "transmission" for o in existantes):
+            raise HTTPException(409, "transmission déjà attestée")
+        trans = next((o for o in existantes if o.get("type") == "transmission"), None)
+        if body.type == "complement" and not trans:
+            raise HTTPException(409, "complément sans transmission attestée de la déclaration")
+        if body.type == "complement":
+            plancher = lbcft.instant(trans.get("le") or "")      # un complément suit la transmission
+    else:
+        al = await S["store"].get_alert(body.cible)
+        if not al or not (al.get("details") or {}).get("sanctions") or not groupe.dans_filiale_active(user, al.get("filiale")):
+            raise HTTPException(404, "alerte de correspondance avec une liste de sanctions introuvable")
+        # un gel déjà en place (ordre antérieur) peut précéder l'alerte ; la levée d'homonymie, elle, la suit
+        depuis = None if body.type == "gel" else lbcft.instant(str(al.get("created_at") or ""))
+        filiale = al.get("filiale")
+        if body.type == "homonymie" and any(o.get("type") == "homonymie" and not o.get("confirme_par") for o in existantes):
+            raise HTTPException(409, "une levée d'homonymie attend déjà sa confirmation")
+    t = None
+    if body.type != "homonymie_confirmation":
+        if body.type in ("transmission", "complement", "gel", "transmission_dossier") or body.le:
+            t = lbcft.instant(body.le or "")
+            if t is None:
+                raise HTTPException(422, "date et heure ISO 8601 AVEC fuseau obligatoires (jamais devinées)")
+            if t > maintenant + timedelta(minutes=5):
+                raise HTTPException(422, "date future : saisir la date réelle")
+            if depuis and t < depuis:
+                raise HTTPException(422, "date antérieure à la décision ou à l'alerte")
+            if plancher and t < plancher:
+                raise HTTPException(422, "complément daté avant la transmission de la déclaration")
+        if body.type in ("transmission", "complement", "gel", "transmission_dossier") and len((body.reference or "").strip()) < 3:
+            raise HTTPException(422, "référence obligatoire (accusé de réception, numéro de déclaration, ordre de gel)")
+        if body.type == "homonymie" and len((body.motif or "").strip()) < 40:
+            raise HTTPException(422, "motif de la levée d'homonymie obligatoire (40 caractères au moins)")
+        donnees = {
+            "type": body.type, "cible": body.cible, "le": t.isoformat() if t else None,
+            "reference": (body.reference or "").strip()[:80] or None, "motif": (body.motif or "").strip()[:2000] or None,
+            "par": user.get("name"), "par_id": qui, "filiale": filiale, "cree_le": maintenant.isoformat()}
+        if body.type in ("transmission", "transmission_dossier"):
+            # identifiant DÉTERMINISTE : deux attestations simultanées n'en créent jamais deux
+            if not await S["store"].create_object_if_absent(KIND_ATTESTATION, f"{body.type}_{body.cible}", donnees):
+                raise HTTPException(409, "transmission déjà attestée")
+        else:
+            await S["store"].put_object(KIND_ATTESTATION, new_id("lbc_"), donnees)
+    else:
+        h = next((o for o in existantes if o.get("type") == "homonymie" and not o.get("confirme_par")), None)
+        if not h:
+            raise HTTPException(409, "aucune levée d'homonymie en attente de confirmation")
+        if not h.get("par_id") or h.get("par_id") == qui:
+            raise HTTPException(403, "séparation des tâches : la confirmation revient à une autre personne")
+        oid = h["id"]
+        h2 = {k: v for k, v in h.items() if k not in ("id", "owner", "created_at", "updated_at")}
+        h2.update(confirme_par=user.get("name"), confirme_par_id=qui, confirme_le=maintenant.isoformat())
+        await S["store"].put_object(KIND_ATTESTATION, oid, h2)
+    await audit.record("lbcft.attestation", user.get("name"), body.cible, type=body.type,
+                       empreinte_reference=audit.fp(body.reference or ""))
+    return {"ok": True}
 
 
 # ── Engagements sur parties liées (limite globale, déduction, autorisation, conditions) ─────────────────────────────────────

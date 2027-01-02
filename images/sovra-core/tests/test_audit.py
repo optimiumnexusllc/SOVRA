@@ -157,11 +157,13 @@ def test_end_to_end_journal_through_real_flows():
             list(s.iter_lines())
         c.post("/api/documents", files={"files": ("note.txt", b"Procedure interne de test.", "text/plain")},
                data={"collection": "sovra-docs", "espace": "general"})
+        ouverts = []
         for _ in range(60):                                    # la surveillance de démonstration ouvre des dossiers
-            if c.get("/api/dossiers").json()["dossiers"]:
+            ouverts = [x for x in c.get("/api/dossiers").json()["dossiers"] if x["statut"] == "ouvert"]
+            if ouverts:
                 break
             time.sleep(0.5)
-        d = c.get("/api/dossiers").json()["dossiers"][0]
+        d = ouverts[0]
         r = c.post(f"/api/dossiers/{d['id']}/cloture", json={"qualification": "soupcon_declare",
                                                               "motif": "Déclaration déposée auprès de la CENTIF"}).json()
         c.post(f"/api/approvals/{r['demande']['id']}/decision", json={"decision": "approuvee", "comment": "Validé par la conformité"})

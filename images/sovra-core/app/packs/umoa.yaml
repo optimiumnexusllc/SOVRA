@@ -8,7 +8,7 @@ id: umoa
 nom: "Pack réglementaire UMOA"
 zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
 autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
-version: "2027.01.5"
+version: "2027.01.6"
 veille_le: "2027-01-01"
 devise: XOF
 avertissement: >-
@@ -200,6 +200,7 @@ domaines:
     apport_sovra:
       - "Mission « Revue KYC (UMOA) » et mission « Analyse d'alerte LBC/FT/FP » : l'IA prépare, un analyste valide, la déclaration reste une décision humaine à quatre yeux."
       - "Les projets de déclaration de soupçon sont des documents internes confidentiels : jamais envoyés au client ni à un service externe."
+      - "Page « Déclarations de soupçon » : transmission à la CENTIF d'une déclaration décidée, compléments après un élément nouveau et gel des avoirs suivis « sans délai », soit 24 heures au plus (définition de l'instruction n° 001-03-2025) ; transmission, gel et levée d'homonymie (confirmée par une seconde personne) attestés par la conformité ; références seulement."
     vigilance:
       - "Vérifier la loi nationale de transposition et les seuils en vigueur dans l'État d'implantation."
 

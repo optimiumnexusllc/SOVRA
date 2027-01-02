@@ -48,11 +48,12 @@ import Cyberincidents from './pages/Cyberincidents'
 import Cybersecurite from './pages/Cybersecurite'
 import Reclamations from './pages/Reclamations'
 import Dirigeants from './pages/Dirigeants'
+import Lbcft from './pages/Lbcft'
 
 // pages de pilotage : rôles qui les voient (les mêmes que l'API)
 const PRUDENTIEL: readonly string[] = ['direction', 'conformite', 'responsable', 'analyste-risque']
 const ROLES_PILOTAGE: Readonly<Record<string, readonly string[]>> = {
-  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL, immobilisations: PRUDENTIEL, redressement: ['direction', 'conformite', 'responsable', 'analyste-risque'], cyberincidents: ['direction', 'conformite', 'responsable', 'analyste-risque'], cybersecurite: ['direction', 'conformite', 'responsable', 'analyste-risque'], reclamations: ['direction', 'conformite', 'responsable'], dirigeants: ['direction', 'conformite', 'responsable'],
+  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL, immobilisations: PRUDENTIEL, redressement: ['direction', 'conformite', 'responsable', 'analyste-risque'], cyberincidents: ['direction', 'conformite', 'responsable', 'analyste-risque'], cybersecurite: ['direction', 'conformite', 'responsable', 'analyste-risque'], reclamations: ['direction', 'conformite', 'responsable'], dirigeants: ['direction', 'conformite', 'responsable'], lbcft: ['direction', 'conformite'],
 }
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
@@ -92,6 +93,7 @@ const NAV = [
   { id: 'cybersecurite', label: 'Plan de cybersécurité', icon: LockKeyhole, section: 'Métier' },
   { id: 'reclamations', label: 'Réclamations', icon: MessageSquareWarning, section: 'Métier' },
   { id: 'dirigeants', label: 'Administrateurs et dirigeants', icon: Users, section: 'Métier' },
+  { id: 'lbcft', label: 'Déclarations de soupçon', icon: Siren, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
   { id: 'surveillance-flux', label: 'Surveillance', icon: Radar, section: 'Métier' },
@@ -184,6 +186,7 @@ export default function App({ config }: { config: Config }) {
       case 'cybersecurite': return <Cybersecurite />
       case 'reclamations': return <Reclamations />
       case 'dirigeants': return <Dirigeants />
+      case 'lbcft': return <Lbcft />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />
       case 'risque': return <Risk />

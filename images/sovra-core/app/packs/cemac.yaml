@@ -5,7 +5,7 @@ id: cemac
 nom: "Pack réglementaire CEMAC"
 zone: "Communauté Économique et Monétaire de l'Afrique Centrale (Cameroun, Centrafrique, Congo, Gabon, Guinée équatoriale, Tchad)"
 autorites: ["BEAC", "COBAC", "ANIF (dans chaque État)", "GABAC", "CNEF (dans chaque État)"]
-version: "2026.12.6"
+version: "2026.12.7"
 veille_le: "2026-12-02"
 devise: XAF
 avertissement: >-
@@ -126,6 +126,7 @@ domaines:
       - "La déclaration de soupçon et son contenu sont confidentiels."
     apport_sovra:
       - "Mission « Revue KYC (CEMAC) » et mission « Analyse d'alerte (ANIF) » : préparation par l'IA, décision humaine à quatre yeux."
+      - "Page « Déclarations de soupçon » : transmission à l'ANIF, compléments et gel des avoirs suivis selon le délai que la banque fixe pour « sans délai » (aucun texte lu ne le chiffre) ; attestations par la conformité ; références seulement."
 
   - id: change
     titre: "Réglementation des changes"

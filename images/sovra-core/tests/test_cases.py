@@ -142,7 +142,9 @@ def wait(pred, timeout=60):
 
 
 def test_api_case_lifecycle_with_ai_investigation(c):
-    d = wait(lambda: c.get("/api/dossiers").json()["dossiers"])[0]
+    # un dossier OUVERT par la surveillance de démonstration (le jeu LBC/FT fictif contient aussi des dossiers
+    # en instruction ou clos)
+    d = wait(lambda: [x for x in c.get("/api/dossiers").json()["dossiers"] if x["statut"] == "ouvert"])[0]
     full = c.get(f"/api/dossiers/{d['id']}").json()
     assert full["alertes"] and full["evenements"][0]["type"] == "ouverture"
     assert c.post(f"/api/dossiers/{d['id']}/affectation", json={}).json()["statut"] == "en_instruction"

@@ -2,6 +2,34 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.76.0 — Déclarations de soupçon et gel des avoirs : délais de transmission
+
+### Ajouté
+
+- Module `app/lbcft.py` et page « Déclarations de soupçon » (conformité et direction) : transmission à la CENTIF d'une déclaration décidée à quatre yeux, compléments après une nouvelle alerte sur le dossier, gel des avoirs après une correspondance avec une liste de sanctions — « sans délai », soit 24 heures au plus selon la définition de l'instruction BCEAO n° 001-03-2025 (UMOA) ; délai fixé par la banque en CEMAC (aucun texte lu ne chiffre « sans délai », paramétrage demandé sinon) ; dossiers clos « soupçon déclaré » sans transmission tracée ; propositions en attente au-delà d'un seuil de la banque.
+- Attestations de la conformité (`/api/lbcft/attestation`) : transmission, complément, gel, levée d'homonymie confirmée par une seconde personne ; horodatage avec fuseau obligatoire, date future ou antérieure refusée, référence ou motif exigés. Confidentiel : références seulement, aucune identité servie ; SOVRA ne transmet rien.
+- Packs UMOA 2027.01.6 et CEMAC 2026.12.7 : apport décrit dans le domaine LBC/FT/FP. Démonstration : suivi fictif (déclaration non transmise, complément attendu, gel à attester, dossier sans transmission tracée).
+
+### Corrigé après relecture indépendante
+
+- Gel des avoirs : toutes les attestations comptent ; une proposition de levée d'homonymie non confirmée n'annule plus un gel attesté (faux retard critique), une seule proposition en attente à la fois, et la confirmation vise toujours la proposition en attente.
+- Dossier clos « soupçon déclaré » : la conformité peut rattacher la transmission (y compris hors de SOVRA) ; l'écart critique n'est plus impossible à lever.
+- Gels, levées d'homonymie et compléments faits après le délai : signalés (ils passaient pour faits à temps) ; complément daté avant la transmission ignoré et refusé.
+- Lecture sans troncature silencieuse (écart signalé au-delà du plafond) ; alertes des dossiers lues seulement pour les déclarations transmises ; consultation journalisée une fois par quart d'heure et par personne ; module désactivable (`lbcft.actif`).
+- Référence d'une déclaration servie seulement pour la surveillance (référence d'opération) : une proposition de l'assistant peut contenir une identité.
+- Transmission attestée sous un identifiant déterminé (jamais deux en parallèle) ; gel antérieur à l'alerte accepté (ordre déjà en place) ; identité indéterminée refusée ; date illisible signalée côté console ; déclaration approuvée sans date de décision lisible signalée.
+- Tests de bout en bout des dossiers d'enquête et du journal d'audit : ils choisissent un dossier ouvert par la surveillance (le jeu fictif LBC/FT contient des dossiers en instruction ou clos).
+
+### Vérifié
+
+- Tests des délais (UMOA 24 heures, CEMAC paramétré), des compléments, du gel et de l'homonymie, des retards régularisés, des attestations (fuseau, dates, références, séparation des tâches, doublons, rattachement) et de la confidentialité ; suite complète du cœur, outillage, pyflakes, yamllint, compilation et tests de la console ; captures UMOA, CEMAC et marque ; contrôle d'accessibilité (axe-core, deux thèmes).
+
+### Limites connues
+
+- Point de départ de la transmission : la décision de déclarer ; le temps d'analyse avant la décision n'est jugé que par le seuil de la banque.
+- Une zone inconnue est traitée comme l'UMOA par le profil réglementaire (avertissement journalisé) ; les délais CEMAC ne sont jugés que s'ils sont fixés par la banque.
+- Une seconde proposition de déclaration sur le même dossier peut faire compter à la fois un complément et une nouvelle déclaration.
+
 ## 3.75.0 — Administrateurs et dirigeants : quota de ressortissants, dérogations, profils (UMOA)
 
 Les conditions d'exercice des fonctions d'administrateurs et de dirigeants sont refondues au 1er janvier 2027 (circulaire n° 001-2026/CB/CS de la Commission Bancaire de l'UMOA, texte publié numérisé). Les exigences suivies sont celles d'une analyse de presse, présentées comme à confirmer ; la banque peut seulement les resserrer.
