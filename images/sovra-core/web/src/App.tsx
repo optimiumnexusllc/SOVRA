@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useRef } from 'react'
 import Notifications from './components/Notifications'
 import {
-  Activity, ArrowLeftRight, LifeBuoy, Bug, LockKeyhole, MessageSquareWarning, Users, Umbrella, Handshake, Warehouse, Waves, Siren, Truck, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
+  Activity, ArrowLeftRight, LifeBuoy, Bug, LockKeyhole, MessageSquareWarning, Users, Umbrella, Handshake, Warehouse, Waves, Siren, Truck, Gavel, PieChart, Clock, Percent, BadgeCheck, CalendarDays, CloudLightning, Building2, Droplets, Network, ShieldCheck, Factory, FileCheck2, Inbox, Leaf, ScanSearch, BookOpenText, Bot, Command, Gauge, Landmark, LayoutDashboard, LogOut, Moon, FolderSearch, Plug, Radar, Rocket, Scale, Search, Server, ShieldAlert, Sun, Workflow,
 } from 'lucide-react'
 import { logout, setFiliale, type Config } from './lib/api'
 import { useHashRoute, usePoll, local } from './lib/hooks'
@@ -49,12 +49,13 @@ import Cybersecurite from './pages/Cybersecurite'
 import Reclamations from './pages/Reclamations'
 import Dirigeants from './pages/Dirigeants'
 import Fournisseurs from './pages/Fournisseurs'
+import Penalites from './pages/Penalites'
 import Lbcft from './pages/Lbcft'
 
 // pages de pilotage : rôles qui les voient (les mêmes que l'API)
 const PRUDENTIEL: readonly string[] = ['direction', 'conformite', 'responsable', 'analyste-risque']
 const ROLES_PILOTAGE: Readonly<Record<string, readonly string[]>> = {
-  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL, immobilisations: PRUDENTIEL, redressement: ['direction', 'conformite', 'responsable', 'analyste-risque'], cyberincidents: ['direction', 'conformite', 'responsable', 'analyste-risque'], cybersecurite: ['direction', 'conformite', 'responsable', 'analyste-risque'], reclamations: ['direction', 'conformite', 'responsable'], dirigeants: ['direction', 'conformite', 'responsable'], fournisseurs: ['direction', 'conformite', 'responsable'], lbcft: ['direction', 'conformite'],
+  prudentiel: PRUDENTIEL, resistance: PRUDENTIEL, calendrier: [...PRUDENTIEL, 'sovra-admin'], change: PRUDENTIEL, taux: PRUDENTIEL, operationnel: PRUDENTIEL, concentration: PRUDENTIEL, intrajournalier: PRUDENTIEL, levier: PRUDENTIEL, coussins: PRUDENTIEL, 'parties-liees': PRUDENTIEL, immobilisations: PRUDENTIEL, redressement: ['direction', 'conformite', 'responsable', 'analyste-risque'], cyberincidents: ['direction', 'conformite', 'responsable', 'analyste-risque'], cybersecurite: ['direction', 'conformite', 'responsable', 'analyste-risque'], reclamations: ['direction', 'conformite', 'responsable'], dirigeants: ['direction', 'conformite', 'responsable'], fournisseurs: ['direction', 'conformite', 'responsable'], penalites: ['direction', 'conformite', 'responsable'], lbcft: ['direction', 'conformite'],
 }
 import { appliquerMarque, Logo, themeInitial } from './lib/marque'
 
@@ -95,6 +96,7 @@ const NAV = [
   { id: 'reclamations', label: 'Réclamations', icon: MessageSquareWarning, section: 'Métier' },
   { id: 'dirigeants', label: 'Administrateurs et dirigeants', icon: Users, section: 'Métier' },
   { id: 'fournisseurs', label: 'Fournisseurs', icon: Truck, section: 'Métier' },
+  { id: 'penalites', label: 'Pénalités de retard', icon: Gavel, section: 'Métier' },
   { id: 'lbcft', label: 'Déclarations de soupçon', icon: Siren, section: 'Métier' },
   { id: 'connaissance', label: 'Connaissance', icon: BookOpenText, section: 'Métier', layer: 'codex' },
   { id: 'decisions', label: 'Décisions', icon: Workflow, section: 'Métier' },
@@ -189,6 +191,7 @@ export default function App({ config }: { config: Config }) {
       case 'reclamations': return <Reclamations />
       case 'dirigeants': return <Dirigeants />
       case 'fournisseurs': return <Fournisseurs />
+      case 'penalites': return <Penalites />
       case 'lbcft': return <Lbcft />
       case 'connaissance': return <Knowledge />
       case 'decisions': return <Decisions />

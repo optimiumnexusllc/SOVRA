@@ -143,7 +143,7 @@ def test_update_creates_new_versions_and_never_touches_pending_drafts(c, tmp_pat
             "id", "owner", "created_at", "updated_at")}, "statut": "en_validation", "demande_id": "act_x"})
     c.portal.call(freeze)
     a = c.post("/api/packs/umoa/installation", json={}).json()
-    assert "mise à jour de v2027.01.7" in a["title"]
+    assert "mise à jour de v2027.01.8" in a["title"]
     c.post(f"/api/approvals/{a['id']}/decision", json={"decision": "approuvee", "comment": "Mise à jour"})
     v = c.get("/api/packs/umoa").json()["installation"]
     assert v["version"] == "2027.01.9"

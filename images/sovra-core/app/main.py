@@ -261,6 +261,8 @@ async def lifespan(app):
     STATE["dirigeants"] = STATE["chaines"].dirigeants = Dirigeants(bank.get("dirigeants"))
     from .fournisseurs import Fournisseurs
     STATE["fournisseurs"] = Fournisseurs(bank.get("fournisseurs"))
+    from .penalites import valider_parametres as _penal_parametres
+    STATE["penalites"] = _penal_parametres({k: v for k, v in (bank.get("penalites") or {}).items() if k != "actif"})
     from .lbcft import valider_parametres as _lbcft_parametres
     STATE["lbcft_p"] = _lbcft_parametres(bank.get("lbcft"))
     STATE["lbcft_actif"] = (bank.get("lbcft") or {}).get("actif", True) is not False
@@ -310,6 +312,9 @@ async def lifespan(app):
         await _safe(seed_courriels(STATE["chaines"]), "courriels (démonstration)")
         from .demo_seed import seed_lbcft
         await _safe(seed_lbcft(store), "suivi LBC/FT (démonstration)")
+        if settings.DEMO_ZONE != "cemac":
+            from .demo_seed import seed_penalites
+            await _safe(seed_penalites(store), "pénalités de retard (démonstration)")
     from . import mcp_client
     if mcp_client.config():  # chaque instance tient sa propre liste d'outils tiers (actualisée toutes les 10 min)
         STATE["mcp_client"] = asyncio.create_task(mcp_client.loop())
@@ -4184,6 +4189,230 @@ async def fournisseurs_remise(body: _RemiseFournisseurs, user=Depends(auth.requi
         raise HTTPException(409, "remise déjà attestée pour cet exercice")
     _FOURN_CACHE.clear()
     await audit.record("fournisseurs.remise", user.get("name"), None, exercice=ex, empreinte_reference=audit.fp(ref))
+    return {"ok": True}
+
+
+# ── Pénalités de retard de transmission (UMOA, Instruction BCEAO n° 026-12-2026) ─────────────────────────────────────
+PENAL_ROLES = ("conformite", "responsable", "direction")
+KIND_MISE = "penalite_mise_en_demeure"
+KIND_NOTIF = "penalite_notification"
+
+
+def _penal_filiale(user):
+    return _normaliser_filiale(groupe.filiale_de(user)) if groupe.actif() else None
+
+
+async def _penal_etat(user):
+    from . import obligations, penalites as P
+    f = _penal_filiale(user)
+    zone = await _zone_de(f)
+    auj = obligations.today()
+    # filiale réécrite sur la filiale active normalisée : un enregistrement antérieur au mode groupe (None) se
+    # rapproche des échéances du calendrier et des notifications de la même filiale
+    mises = [{**m, "filiale": f} for m in await S["store"].list_objects_filtre(KIND_MISE)
+             if _normaliser_filiale(m.get("filiale")) == f]
+    notifs = [{**n, "filiale": f} for n in await S["store"].list_objects_filtre(KIND_NOTIF)
+              if _normaliser_filiale(n.get("filiale")) == f]
+    objets = {o.get("id"): o for o in await S["store"].list_objects(obligations.KIND, 500) if o.get("actif", True)}
+    cal_f = await _cal_de(f)
+    evts = obligations.evenements(list(objets.values()), [(f, zone, cal_f)], auj - timedelta(days=400), auj,
+                                  groupe.actif(), auj)
+    retards = [e for e in evts if e["statut"] == "en_retard"]
+    trans, a_confirmer = {}, set()
+    for m in mises:
+        o = objets.get(m.get("obligation"))
+        if o and m.get("periode"):
+            fait = obligations._realisations(o, f).get(m["periode"])
+            if fait:
+                d = P._date(str(fait.get("date_remise") or "")[:10])
+                if d:
+                    trans[(m["obligation"], m["periode"], f)] = d
+                else:
+                    a_confirmer.add((m["obligation"], m["periode"], f))
+    r = P.analyser(mises, notifs, retards, S["penalites"], auj, zone if zone in ("umoa", "cemac") else "umoa", trans,
+                   a_confirmer)
+    r["echeances"] = [{"obligation": e["obligation"], "periode": e["periode"], "libelle": e["libelle"],
+                       "echeance": e["echeance"]} for e in evts if e["statut"] in ("en_retard", "fait")][-200:]
+    return r, f
+
+
+@app.get("/api/penalites")
+async def penalites_etat(user=Depends(auth.require(*PENAL_ROLES))):
+    """Mises en demeure, pénalités estimées jour par jour et mois par mois, notifications mensuelles rapprochées,
+    autorisations de prélèvement et exposition des échéances en retard. SOVRA ne paie ni n'autorise rien."""
+    r, f = await _penal_etat(user)
+    await audit.record("penalites.consultation", user.get("name"), None)
+    gr = ("normale", "elevee", "critique")
+    r["anomalies"] = sorted(r["anomalies"], key=lambda a: (-gr.index(a["gravite"]), a["cle"]))
+    return {**r, "filiale": f, "le": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+def _penal_jour(v, quoi):
+    from . import penalites as P
+    d = P._date(v or "")
+    if d is None:
+        raise HTTPException(422, f"{quoi} : AAAA-MM-JJ (jamais devinée)")
+    return d
+
+
+def _penal_qui(user):
+    qui = groupe.identite(user)
+    if not qui:
+        raise HTTPException(403, "identité de la personne indéterminée : attestation refusée")
+    return qui
+
+
+def _penal_ref(v, quoi="référence"):
+    ref = (v or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{2,79}", ref):
+        raise HTTPException(422, f"{quoi} : 3 à 80 caractères (lettres, chiffres, espace, . _ / -)")
+    return ref
+
+
+class _MiseEnDemeure(BaseModel):
+    reference: str
+    document: str = Field(min_length=3, max_length=160)
+    recue_le: str
+    date_limite: str
+    obligation: str | None = Field(default=None, max_length=120)
+    periode: str | None = Field(default=None, max_length=7)
+
+
+@app.post("/api/penalites/mise-en-demeure")
+async def penalites_mise(body: _MiseEnDemeure, user=Depends(auth.require("conformite"))):
+    """Enregistre une mise en demeure reçue de la BCEAO ou de la Commission Bancaire (une par référence)."""
+    from . import obligations
+    qui, ref = _penal_qui(user), _penal_ref(body.reference)
+    recue, lim = _penal_jour(body.recue_le, "date de réception"), _penal_jour(body.date_limite, "date limite")
+    if recue > obligations.today():
+        raise HTTPException(422, "date de réception future")
+    if lim < recue:
+        raise HTTPException(422, "date limite antérieure à la réception de la mise en demeure")
+    if bool(body.obligation) != bool(body.periode):
+        raise HTTPException(422, "obligation et période du calendrier : les deux ou aucune")
+    f = _penal_filiale(user)
+    if body.obligation:
+        o = await S["store"].get_object(obligations.KIND, body.obligation)
+        if not o:
+            raise HTTPException(422, "obligation inconnue du calendrier")
+        if not any(x["periode"] == body.periode for x in obligations.periods(o, back=24, cal=await _cal_de(f), filiale=f)):
+            raise HTTPException(422, f"période {body.periode} inconnue pour cette obligation (libellé exact du calendrier)")
+    import hashlib
+    oid = "mise_" + hashlib.sha256(f"{f}|{ref.lower()}".encode()).hexdigest()[:24]
+    data = {"id": oid, "reference": ref, "document": body.document.strip(), "recue_le": recue.isoformat(),
+            "date_limite": lim.isoformat(), "obligation": body.obligation, "periode": body.periode, "filiale": f,
+            "par": user.get("name"), "par_id": qui, "cree_le": datetime.now(timezone.utc).isoformat()}
+    if not await S["store"].create_object_if_absent(KIND_MISE, oid, data):
+        raise HTTPException(409, "mise en demeure déjà enregistrée sous cette référence")
+    await audit.record("penalites.mise_en_demeure", user.get("name"), None, empreinte_reference=audit.fp(ref))
+    return {"ok": True, "id": oid}
+
+
+class _Transmission(BaseModel):
+    mise: str = Field(min_length=5, max_length=80)
+    le: str
+    motif: str | None = Field(default=None, max_length=500)
+
+
+KIND_PENAL_VERROU = "penalite_attestation"
+
+
+@app.post("/api/penalites/transmission")
+async def penalites_transmission(body: _Transmission, user=Depends(auth.require("conformite"))):
+    """Atteste la transmission du document réclamé par une mise en demeure (une seule fois, date non future). Une
+    date qui efface un retard déjà couru, ou déclarée plusieurs jours avant l'attestation, exige un motif écrit ;
+    une échéance liée déjà remise au calendrier fait foi."""
+    from . import obligations
+    qui = _penal_qui(user)
+    f = _penal_filiale(user)
+    m = await S["store"].get_object(KIND_MISE, body.mise)
+    if not m or _normaliser_filiale(m.get("filiale")) != f:
+        raise HTTPException(404, "mise en demeure inconnue dans votre filiale active")
+    if m.get("transmise_le"):
+        raise HTTPException(409, "transmission déjà attestée")
+    le = _penal_jour(body.le, "date de transmission")
+    auj = obligations.today()
+    if le > auj or le < date.fromisoformat(m["recue_le"]):
+        raise HTTPException(422, "date de transmission : ni future, ni antérieure à la réception de la mise en demeure")
+    if m.get("obligation") and m.get("periode"):
+        o = await S["store"].get_object(obligations.KIND, m["obligation"])
+        if o and obligations._realisations(o, f).get(m["periode"]):
+            raise HTTPException(409, "échéance liée déjà remise au calendrier : sa date de remise fait foi")
+    lim = date.fromisoformat(m["date_limite"])
+    efface = auj > lim and le <= lim
+    antidatee = (auj - le).days > obligations.DECLARATION_TARDIVE_JOURS
+    if (efface or antidatee) and len((body.motif or "").strip()) < 20:
+        raise HTTPException(422, "date qui efface un retard déjà couru ou déclarée plus de "
+                                 f"{obligations.DECLARATION_TARDIVE_JOURS} jours avant l'attestation : motif écrit "
+                                 "obligatoire (20 caractères au moins, preuve de l'envoi)")
+    if not await S["store"].create_object_if_absent(KIND_PENAL_VERROU, f"trans_{body.mise}", {"par_id": qui}):
+        raise HTTPException(409, "transmission déjà attestée")
+    await S["store"].put_object(KIND_MISE, body.mise, {**m, "transmise_le": le.isoformat(), "transmise_par": qui,
+                                                       "transmise_par_nom": user.get("name"),
+                                                       "motif_transmission": (body.motif or "").strip()[:500] or None})
+    await audit.record("penalites.transmission", user.get("name"), None, mise=body.mise, motif=bool(body.motif))
+    return {"ok": True}
+
+
+class _Notification(BaseModel):
+    reference: str
+    mois: str = Field(min_length=7, max_length=7)
+    montant: int | str
+    notifiee_le: str
+
+
+@app.post("/api/penalites/notification")
+async def penalites_notification(body: _Notification, user=Depends(auth.require("conformite"))):
+    """Enregistre la notification mensuelle des pénalités calculées par la BCEAO (montant en F CFA entiers)."""
+    from . import obligations, penalites as P
+    qui, ref = _penal_qui(user), _penal_ref(body.reference)
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", body.mois):
+        raise HTTPException(422, "mois : AAAA-MM")
+    mt = P.montant_entier(body.montant)
+    if mt is None:
+        raise HTTPException(422, "montant : F CFA entiers, sans décimale ni séparateur ambigu")
+    le = _penal_jour(body.notifiee_le, "date de notification")
+    if le > obligations.today() or le.isoformat()[:7] < body.mois:
+        raise HTTPException(422, "date de notification : ni future, ni antérieure au mois notifié")
+    f = _penal_filiale(user)
+    import hashlib
+    oid = "notif_" + hashlib.sha256(f"{f}|{body.mois}".encode()).hexdigest()[:24]     # une par filiale et par mois
+    data = {"id": oid, "reference": ref, "mois": body.mois, "montant": mt, "notifiee_le": le.isoformat(), "filiale": f,
+            "par": user.get("name"), "par_id": qui, "cree_le": datetime.now(timezone.utc).isoformat()}
+    if not await S["store"].create_object_if_absent(KIND_NOTIF, oid, data):
+        raise HTTPException(409, f"notification du mois {body.mois} déjà enregistrée : une notification rectificative "
+                                 "se traite avec la BCEAO, hors de SOVRA")
+    await audit.record("penalites.notification", user.get("name"), None, mois=body.mois, montant=mt)
+    return {"ok": True, "id": oid}
+
+
+class _Autorisation(BaseModel):
+    notification: str = Field(min_length=5, max_length=80)
+    le: str
+
+
+@app.post("/api/penalites/autorisation")
+async def penalites_autorisation(body: _Autorisation, user=Depends(auth.require("conformite", "responsable"))):
+    """Atteste l'autorisation de prélèvement émise HORS de SOVRA, par une autre personne que celle qui a enregistré la
+    notification (séparation des tâches)."""
+    from . import obligations
+    qui = _penal_qui(user)
+    n = await S["store"].get_object(KIND_NOTIF, body.notification)
+    if not n or _normaliser_filiale(n.get("filiale")) != _penal_filiale(user):
+        raise HTTPException(404, "notification inconnue dans votre filiale active")
+    if n.get("autorisee_le"):
+        raise HTTPException(409, "autorisation déjà attestée")
+    if n.get("par_id") == qui:
+        raise HTTPException(403, "séparation des tâches : l'autorisation s'atteste par une autre personne que celle qui "
+                                 "a enregistré la notification")
+    le = _penal_jour(body.le, "date d'autorisation")
+    if le > obligations.today() or le < date.fromisoformat(n["notifiee_le"]):
+        raise HTTPException(422, "date d'autorisation : ni future, ni antérieure à la notification")
+    if not await S["store"].create_object_if_absent(KIND_PENAL_VERROU, f"aut_{body.notification}", {"par_id": qui}):
+        raise HTTPException(409, "autorisation déjà attestée")
+    await S["store"].put_object(KIND_NOTIF, body.notification, {**n, "autorisee_le": le.isoformat(), "autorisee_par": qui,
+                                                                "autorisee_par_nom": user.get("name")})
+    await audit.record("penalites.autorisation", user.get("name"), None, notification=body.notification)
     return {"ok": True}
 
 # ── Engagements sur parties liées (limite globale, déduction, autorisation, conditions) ─────────────────────────────────────

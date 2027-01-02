@@ -2,6 +2,35 @@
 
 Toutes les évolutions de SOVRA, de la plus récente à la plus ancienne. Chaque version précise ce qui a été testé et ce qui reste à vérifier.
 
+## 3.78.0 — Pénalités de retard de transmission (UMOA, Instruction BCEAO n° 026-12-2026)
+
+### Ajouté
+
+- Module `app/penalites.py` et page « Pénalités de retard » (conformité, responsable, direction) : barème par jour calendaire de retard en trois tranches (jours 1 à 15, 16 à 30, au-delà) — 50 000 / 100 000 / 300 000 F CFA par jour pour les établissements de crédit et compagnies financières, 20 000 / 40 000 / 120 000 pour les établissements de monnaie électronique, 10 000 / 20 000 / 60 000 pour les établissements de paiement — décompté à partir de la date fixée par la mise en demeure, selon un résumé de veille et la presse (texte officiel numérisé, à confirmer).
+- Mises en demeure enregistrées et transmissions attestées par la conformité ; estimation jour par jour ventilée mois par mois (passage de mois et d'année) ; transmission reprise du calendrier réglementaire quand la mise en demeure est liée à une échéance ; notifications mensuelles de la BCEAO rapprochées de l'estimation ; autorisation de prélèvement attestée par une seconde personne, délai fixé par la banque ; exposition des échéances en retard sans mise en demeure.
+- Paramètres `penalites` (catégorie, convention de décompte « lendemain » ou « jour même » plus prudente, délai d'autorisation, imminence) ; barème non modifiable. Pack UMOA 2027.01.8 : référence de l'instruction et apport décrit. CEMAC : régime de la COBAC non repris.
+- Démonstration fictive, documentation `docs/penalites-de-retard.md`, README, captures et contrôle d'accessibilité de la page.
+
+### Corrigé après relecture indépendante
+
+- En mode groupe, un enregistrement antérieur (filiale absente) n'était rapproché ni des notifications ni des échéances de sa filiale : fausse différence d'estimation et double signalement. La filiale active normalisée est appliquée avant l'analyse.
+- La période d'une échéance liée n'était pas vérifiée : une saisie « 2026-t4 » empêchait de reprendre la remise du calendrier et laissait courir l'estimation. Seule une période existante de l'obligation est acceptée.
+- Plusieurs notifications pour un même mois étaient chacune rapprochées de l'estimation entière : une seule notification par filiale et par mois.
+- Une date de transmission pouvait effacer un retard déjà couru, ou contredire la remise attestée au calendrier, sans justification : motif écrit obligatoire (effacement d'un retard, date de plus de 5 jours avant l'attestation) et la remise du calendrier fait foi.
+- Une autorisation attestée après le délai effaçait l'alerte de prélèvement d'office : état « autorisé hors délai » signalé.
+- Attestations de transmission et d'autorisation rendues atomiques (verrou d'unicité) : deux attestations simultanées ne passent plus toutes deux.
+- Une remise du calendrier sans date lisible laissait la mise en demeure « en cours » sans explication : signalée « date de transmission à confirmer ».
+- La page ne permettait pas de lier une mise en demeure à une échéance du calendrier : sélecteur ajouté.
+
+### Vérifié
+
+- `tests/test_penalites.py` (10 tests : paramètres, tranches, ventilation mensuelle et annuelle, montants entiers, états, calendrier, rapprochement, autorisation, filiale, période, motif, API) ; suites complètes du cœur et de l'outillage, lint, captures UMOA, CEMAC et marque, contrôle d'accessibilité.
+
+### Limites connues
+
+- Barème et mécanisme rapportés par des sources secondaires concordantes : le texte officiel, numérisé, n'a pas été lu ; documents incomplets ou erronés, plafond éventuel et exemptions non repris.
+- Les notifications et mises en demeure se saisissent : aucune réception automatique. SOVRA n'autorise ni ne paie aucun prélèvement.
+
 ## 3.77.0 — Fournisseurs dépendants et significatifs : déclaration annuelle (UMOA)
 
 ### Ajouté

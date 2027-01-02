@@ -467,3 +467,37 @@ async def seed_lbcft(store):
                                   "statut": "clos", "priorite": "élevée", "score_max": 0.81, "nb_alertes": 1,
                                   "echeance": now - timedelta(days=2)})
     await store.update_case(c2["id"], qualification="soupcon_declare", clos_le=now - timedelta(days=1))
+
+
+async def seed_penalites(store):
+    """Pénalités de retard FICTIVES (UMOA) : une mise en demeure échue non transmise, une transmission tardive,
+    une notification mensuelle dont le montant diffère de l'estimation, une mise en demeure à échéance proche."""
+    if not hasattr(store, "approvals"):          # démonstration en mémoire seulement
+        return
+    from datetime import date as _d
+    auj = datetime.now(timezone.utc).date()
+    j = (lambda n: (auj + timedelta(days=n)).isoformat())
+    quand = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    mises = [
+        {"id": "mise_demo_1", "reference": "MED-DEMO-2027-001", "document": "État de la position de liquidité (fictif)",
+         "recue_le": j(-27), "date_limite": j(-20)},
+        {"id": "mise_demo_2", "reference": "MED-DEMO-2026-014", "document": "Reporting des grands risques (fictif)",
+         "recue_le": j(-40), "date_limite": j(-33), "transmise_le": j(-29), "transmise_par": "aicha.ba"},
+        {"id": "mise_demo_3", "reference": "MED-DEMO-2027-002", "document": "Rapport sur le contrôle interne (fictif)",
+         "recue_le": j(-2), "date_limite": j(3)},
+    ]
+    for m in mises:
+        await store.put_object("penalite_mise_en_demeure", m["id"], {**m, "filiale": None, "obligation": None,
+                                                                    "periode": None, "par": "Ibrahim Koné",
+                                                                    "par_id": "ibrahim.kone", "cree_le": quand})
+    # notification du mois de la transmission tardive : la BCEAO compte un jour de plus (50 000 F CFA) que
+    # l'estimation SOVRA de ce mois, toutes mises en demeure confondues (fictif)
+    from .penalites import decompte
+    d2 = _d.fromisoformat(j(-32))
+    mois = f"{d2.year:04d}-{d2.month:02d}"
+    estime = sum(decompte(_d.fromisoformat(m["date_limite"]), _d.fromisoformat(m.get("transmise_le") or auj.isoformat()),
+                          "etablissement_credit")["par_mois"].get(mois, 0) for m in mises)
+    await store.put_object("penalite_notification", "notif_demo_1", {
+        "id": "notif_demo_1", "reference": "NOT-DEMO-PEN-001", "mois": mois,
+        "montant": estime + 50_000, "notifiee_le": j(-1), "filiale": None, "par": "Ibrahim Koné", "par_id": "ibrahim.kone",
+        "cree_le": quand})

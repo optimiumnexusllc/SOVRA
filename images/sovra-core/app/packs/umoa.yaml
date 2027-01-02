@@ -8,7 +8,7 @@ id: umoa
 nom: "Pack réglementaire UMOA"
 zone: "Union Monétaire Ouest Africaine (Bénin, Burkina Faso, Côte d'Ivoire, Guinée-Bissau, Mali, Niger, Sénégal, Togo)"
 autorites: ["BCEAO", "Commission Bancaire de l'UMOA", "CENTIF (dans chaque État)", "Ministère chargé des Finances (finances extérieures)"]
-version: "2027.01.7"
+version: "2027.01.8"
 veille_le: "2027-01-01"
 devise: XOF
 avertissement: >-
@@ -58,6 +58,8 @@ references:
   - {code: I-003-05-2017, titre: "Instruction n°003-05-2017 relative à la déclaration des états périodiques des établissements de crédit", date: "2017-05-05", autorite: BCEAO, domaine: reporting, statut: en_vigueur}
   - {code: I-026-11-2016, titre: "Instruction n°026-11-2016 relative à la comptabilisation et à l'évaluation des engagements en souffrance", date: "2016-11-15", autorite: BCEAO, domaine: risques, statut: en_vigueur, note: "Classement et dépréciations minimales contrôlés par SOVRA (docs/creances-en-souffrance.md)."}
   - {code: I-035-11-2016, titre: "Instruction n°035-11-2016 relative à l'établissement et à la publication des états financiers individuels et consolidés", date: "2016-11", autorite: BCEAO, domaine: reporting, statut: en_vigueur}
+  - {code: I-026-12-2026, titre: "Instruction n° 026-12-2026 relative aux pénalités de retard en matière de transmission de documents et renseignements à la Banque Centrale et à la Commission Bancaire de l'UMOA", date: "2026-12-01", autorite: BCEAO, domaine: reporting, statut: en_vigueur,
+     note: "En vigueur le 1er janvier 2027 ; abroge l'instruction n° 013-12/2010/RB. Barème (par jour calendaire, tranches 1-15 / 16-30 / au-delà, décompte à partir de la mise en demeure) rapporté par la veille réglementaire et la presse : texte officiel numérisé, à confirmer."}
   - {code: AVIS-002-03-2026, titre: "Avis n°002-03-2026 relatif aux modalités de déclaration automatisée des états financiers", date: "2026-03", autorite: BCEAO, domaine: reporting, statut: en_vigueur}
   - {code: LU-LBCFTFP, titre: "Loi uniforme relative à la lutte contre le blanchiment de capitaux, le financement du terrorisme et de la prolifération (version adoptée par le Conseil des Ministres le 31 mars 2023)", date: "2023-03-31", autorite: "Conseil des Ministres de l'UMOA / États", domaine: lbcft, statut: en_vigueur,
      note: "Applicable dans chaque État après transposition : vérifier la loi nationale."}
@@ -129,6 +131,7 @@ domaines:
       - "Validation à quatre yeux et journal d'audit scellé : chaque décision engageante est attribuée, motivée et datée."
       - "Rapports de mission et historique des décisions disponibles pour les comités et pour l'inspection."
       - "Page « Administrateurs et dirigeants » : part de ressortissants de l'Union dans l'organe délibérant et l'organe exécutif (au moins 50 % à tout moment, selon la presse), projetée sur les départs et arrivées prévus ; dérogations de nationalité (six ans, renouvellement demandé trois mois avant l'échéance), profils minimaux, incompatibilités et notification des nominations 30 jours ouvrés avant — personnes identifiées par code interne, à confirmer sur la circulaire n° 001-2026/CB/CS."
+      - "Page « Pénalités de retard » : mises en demeure de la BCEAO ou de la Commission Bancaire, pénalités estimées jour par jour et mois par mois selon le barème de l'instruction n° 026-12-2026 (tranches 1-15, 16-30 et au-delà de 30 jours), rapprochement des notifications mensuelles, autorisation de prélèvement attestée par une seconde personne, exposition des échéances en retard — barème à confirmer sur le texte."
       - "Page « Fournisseurs » : fournisseurs dépendants (plus de 10 % de leur chiffre d'affaires avec l'établissement) et significatifs (plus de 10 % des achats, prestataires de services critiques, qualification par la Commission Bancaire) de l'exercice, liens avec un administrateur ou un dirigeant (code interne), tableau de la déclaration annuelle (CSV) et remise attestée — selon la presse, à confirmer sur la circulaire n° 001-2026/CB/CS."
     vigilance:
       - "Circulaires n° 001, 002, 004 et 007-2026/CB/CS (dirigeants, gouvernance, conformité, commissariat aux comptes) applicables au 1er janvier 2027 (selon la presse spécialisée) : leurs exigences détaillées sont à reprendre du texte officiel (document numérisé, non lu par SOVRA) avant la prochaine revue de gouvernance ; les circulaires de 2017 sont « à confirmer »."
